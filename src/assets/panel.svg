@@ -1,0 +1,18 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="351" height="630" viewBox="0 0 351 630" fill="none" xmlns="http://www.w3.org/2000/svg">
+<foreignObject x="-21" y="-25" width="393" height="672"><div xmlns="http://www.w3.org/1999/xhtml" style="backdrop-filter:blur(12.5px);clip-path:url(#bgblur_0_0_18_clip_path);height:100%;width:100%"></div></foreignObject><g id="Vector" opacity="0.83" filter="url(#filter0_d_0_18)" data-figma-bg-blur-radius="25">
+<path d="M26.8558 3.2876C49.6415 -1.2155 74.1468 7.79071 99.9419 11.0072C126.167 14.2237 150.242 14.867 176.037 13.5804C204.842 12.2938 229.777 4.57421 256.002 2.001C283.517 -0.572203 307.592 -1.2155 323.929 11.6505C338.976 23.2299 344.135 44.4589 345.425 70.8342C347.145 109.432 346.285 162.826 346.285 214.29V530.151C346.285 567.463 338.976 595.125 323.069 608.634C310.172 619.57 292.975 621.5 272.769 621.5H78.446C54.8005 621.5 36.314 620.213 24.2763 606.061C10.089 589.335 4.92996 564.246 4.50004 530.795V71.4775C4.50004 39.9558 10.089 18.0835 26.8558 3.2876Z" fill="white" fill-opacity="0.03" stroke="white" stroke-opacity="0.11" shape-rendering="crispEdges"/>
+</g>
+<defs>
+<filter id="filter0_d_0_18" x="-21" y="-25" width="393" height="672" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+<feOffset dy="4"/>
+<feGaussianBlur stdDeviation="2"/>
+<feComposite in2="hardAlpha" operator="out"/>
+<feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.25 0"/>
+<feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow_0_18"/>
+<feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow_0_18" result="shape"/>
+</filter>
+<clipPath id="bgblur_0_0_18_clip_path" transform="translate(21 25)"><path d="M26.8558 3.2876C49.6415 -1.2155 74.1468 7.79071 99.9419 11.0072C126.167 14.2237 150.242 14.867 176.037 13.5804C204.842 12.2938 229.777 4.57421 256.002 2.001C283.517 -0.572203 307.592 -1.2155 323.929 11.6505C338.976 23.2299 344.135 44.4589 345.425 70.8342C347.145 109.432 346.285 162.826 346.285 214.29V530.151C346.285 567.463 338.976 595.125 323.069 608.634C310.172 619.57 292.975 621.5 272.769 621.5H78.446C54.8005 621.5 36.314 620.213 24.2763 606.061C10.089 589.335 4.92996 564.246 4.50004 530.795V71.4775C4.50004 39.9558 10.089 18.0835 26.8558 3.2876Z"/>
+</clipPath></defs>
+</svg>

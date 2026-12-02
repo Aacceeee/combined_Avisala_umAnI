@@ -1,0 +1,898 @@
+import flet as ft
+from pathlib import Path
+import sys
+
+
+FRAME_WIDTH = 393
+FRAME_HEIGHT = 852
+DESKTOP_BREAKPOINT = 900
+
+BACKGROUND_ASSET = "background.png"
+LOGO_ASSET = "logo.png"
+PANEL_ASSET = "panel.svg"
+CHECK_ASSET = "check.svg"
+
+# The visible content in the original 677 px-wide logo is shifted 7 px right.
+LOGO_VISIBLE_OFFSET = 7 / 677
+# Bounds of the visible artwork within assets/logo.png, excluding transparent padding.
+LOGO_VISIBLE_BOUNDS = (209 / 677, 51 / 369, 482 / 677, 290 / 369)
+LOGO_MARK_BOUNDS = (250 / 677, 51 / 369, 440 / 677, 220 / 369)
+
+
+def positioned(
+    control: ft.Control,
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+    scale: float = 1.0,
+) -> ft.Container:
+    return ft.Container(
+        left=x * scale,
+        top=y * scale,
+        width=width * scale,
+        height=height * scale,
+        padding=0,
+        content=control,
+    )
+
+
+def text_shadow(scale: float) -> ft.TextStyle:
+    return ft.TextStyle(
+        shadow=ft.BoxShadow(
+            color=ft.Colors.with_opacity(0.25, ft.Colors.BLACK),
+            blur_radius=4 * scale,
+            offset=ft.Offset(0, 4 * scale),
+        )
+    )
+
+
+def box_shadow(scale: float) -> ft.BoxShadow:
+    return ft.BoxShadow(
+        color=ft.Colors.with_opacity(0.25, ft.Colors.BLACK),
+        blur_radius=4 * scale,
+        offset=ft.Offset(0, 4 * scale),
+    )
+
+
+def build_mobile_layout(scale: float, on_get_started=None) -> ft.Stack:
+    width = FRAME_WIDTH * scale
+    height = FRAME_HEIGHT * scale
+
+    layers: list[ft.Control] = [
+        positioned(
+            ft.Container(
+                blur=ft.Blur(12.5 * scale, 12.5 * scale),
+                border_radius=52 * scale,
+                clip_behavior=ft.ClipBehavior.HARD_EDGE,
+            ),
+            26, 79, 342, 621, scale,
+        ),
+    ]
+
+    panel_width, panel_height = 342, 621
+    overflow_x = panel_width * 0.0132
+    overflow_bottom = panel_height * 0.0137
+
+    panel = ft.Stack(
+        width=panel_width * scale,
+        height=panel_height * scale,
+        clip_behavior=ft.ClipBehavior.NONE,
+        controls=[
+            ft.Container(
+                left=-overflow_x * scale,
+                top=0,
+                width=(panel_width + 2 * overflow_x) * scale,
+                height=(panel_height + overflow_bottom) * scale,
+                content=ft.Image(
+                    src=PANEL_ASSET,
+                    fit=ft.BoxFit.FILL,
+                ),
+            )
+        ],
+    )
+    layers.append(positioned(panel, 26, 79, panel_width, panel_height, scale))
+
+    logo_width = 333 * scale
+    logo_height = 182 * scale
+    logo_left = (
+        (width - logo_width) / 2
+        - logo_width * LOGO_VISIBLE_OFFSET
+    )
+    mark_left, mark_top, mark_right, mark_bottom = LOGO_MARK_BOUNDS
+
+    mobile_header = ft.Container(
+        left=0,
+        top=79 * scale,
+        width=width,
+        height=182 * scale,
+        content=ft.Stack(
+            width=width,
+            height=182 * scale,
+            controls=[
+                ft.Container(
+                    left=logo_left + logo_width * mark_left,
+                    top=logo_height * mark_top,
+                    width=logo_width * (mark_right - mark_left),
+                    height=logo_height * (mark_bottom - mark_top),
+                    border_radius=41 * scale,
+                    shadow=[box_shadow(scale)],
+                ),
+                ft.Container(
+                    left=logo_left,
+                    top=0,
+                    width=logo_width,
+                    height=logo_height,
+                    content=ft.Image(
+                        src=LOGO_ASSET,
+                        fit=ft.BoxFit.COVER,
+                    ),
+                ),
+                ft.Container(
+                    left=0,
+                    top=163 * scale,
+                    width=width,
+                    height=24 * scale,
+                    alignment=ft.Alignment.CENTER,
+                    content=ft.Text(
+                        "Smarter Choices for Every Palay Harvest.",
+                        size=16 * scale,
+                        color="#FFFFFF",
+                        font_family="Inter",
+                        weight=ft.FontWeight.W_300,
+                        italic=True,
+                        no_wrap=True,
+                        text_align=ft.TextAlign.CENTER,
+                        style=text_shadow(scale),
+                    ),
+                ),
+            ],
+        ),
+    )
+    layers.append(mobile_header)
+
+    layers.extend(
+        [
+            positioned(
+                ft.Text(
+                    "Find and compare\n"
+                    "palay buyers based\n"
+                    "on what matters\n"
+                    "most to you.",
+                    size=24 * scale,
+                    color="#FFFFFF",
+                    font_family="Inter",
+                    weight=ft.FontWeight.W_300,
+                    text_align=ft.TextAlign.CENTER,
+                    style=text_shadow(scale),
+                ),
+                74, 320, 245, 152, scale,
+            ),
+            positioned(
+                ft.Container(
+                    bgcolor="#265304",
+                    border=ft.Border.all(width=scale, color="#FFFFFF"),
+                    border_radius=24 * scale,
+                    shadow=[box_shadow(scale), box_shadow(scale)],
+                ),
+                72, 773, 250, 50, scale,
+            ),
+            positioned(
+                ft.Text(
+                    "Get Started",
+                    size=20 * scale,
+                    color="#FFFFFF",
+                    font_family="Inter",
+                    weight=ft.FontWeight.W_600,
+                    no_wrap=True,
+                    text_align=ft.TextAlign.CENTER,
+                    style=text_shadow(scale),
+                ),
+                141, 786, 113, 24, scale,
+            ),
+        ]
+    )
+    layers.append(positioned(ft.Container(bgcolor="#00000000", on_click=on_get_started), 65, 765, 264, 62, scale))
+
+    feature_texts = [
+        ("Compare prices", 118, 519, 132),
+        ("Check distance", 60, 553, 245),
+        ("See payment terms", 74, 584, 245),
+        ("Make better decision", 118, 617, 168),
+    ]
+
+    for label, x, y, text_width in feature_texts:
+        layers.append(
+            positioned(
+                ft.Text(
+                    label,
+                    size=15 * scale,
+                    color="#FFFFFF",
+                    font_family="Inter",
+                    weight=ft.FontWeight.W_300,
+                    no_wrap=True,
+                    text_align=ft.TextAlign.CENTER,
+                    style=text_shadow(scale),
+                ),
+                x, y, text_width, 24, scale,
+            )
+        )
+
+    for y in (519, 553, 585, 618):
+        layers.append(
+            positioned(
+                ft.Image(src=CHECK_ASSET, fit=ft.BoxFit.CONTAIN),
+                107, y, 16, 16, scale,
+            )
+        )
+
+    return ft.Stack(
+        width=width,
+        height=height,
+        clip_behavior=ft.ClipBehavior.NONE,
+        controls=layers,
+    )
+
+
+def build_desktop_layout(width: float, height: float, on_get_started=None) -> ft.Stack:
+    card_width = min(width * 0.79, 1500)
+    card_height = min(height * 0.8, 900)
+    card_left = (width - card_width) / 2
+
+    design_scale = min(card_width / 1140, card_height / 626)
+    text_scale = max(0.72, min(design_scale, 1.2))
+    button_width = min(card_width * 0.27, 310 * text_scale)
+    button_height = 54 * text_scale
+    button_gap = 18 * text_scale
+    card_top = max((height - card_height - button_gap - button_height) / 2, 0)
+
+    card_layers: list[ft.Control] = [
+        ft.Container(
+            left=0,
+            top=0,
+            width=card_width,
+            height=card_height,
+            blur=ft.Blur(12.5 * text_scale, 12.5 * text_scale),
+            border_radius=58 * text_scale,
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
+        ),
+        ft.Container(
+            left=0,
+            top=0,
+            width=card_width,
+            height=card_height,
+            content=ft.Image(
+                src=PANEL_ASSET,
+                width=card_width,
+                height=card_height,
+                fit=ft.BoxFit.FILL,
+            ),
+        ),
+    ]
+
+    # Shift the transparent image box so its visible artwork is centered.
+    logo_width = min(card_width * 0.36, 400 * text_scale)
+    logo_height = logo_width * 182 / 333
+    logo_left = (
+        (card_width - logo_width) / 2
+        - logo_width * LOGO_VISIBLE_OFFSET
+    )
+    logo_top = card_height * 0.02
+
+    mark_left, mark_top, mark_right, mark_bottom = LOGO_MARK_BOUNDS
+    card_layers.append(
+        ft.Container(
+            left=logo_left + logo_width * mark_left,
+            top=logo_top + logo_height * mark_top,
+            width=logo_width * (mark_right - mark_left),
+            height=logo_height * (mark_bottom - mark_top),
+            border_radius=50 * text_scale,
+            shadow=[box_shadow(text_scale)],
+        )
+    )
+    card_layers.append(
+        ft.Container(
+            left=logo_left,
+            top=logo_top,
+            width=logo_width,
+            height=logo_height,
+            content=ft.Image(
+                src=LOGO_ASSET,
+                width=logo_width,
+                height=logo_height,
+                fit=ft.BoxFit.COVER,
+            ),
+        )
+    )
+
+    subtitle_top = logo_top + logo_height * LOGO_VISIBLE_BOUNDS[3] + 12 * text_scale
+    card_layers.append(
+        ft.Container(
+            left=0,
+            top=subtitle_top,
+            width=card_width,
+            height=30 * text_scale,
+            alignment=ft.Alignment.CENTER,
+            content=ft.Text(
+                "Smarter Choices for Every Palay Harvest.",
+                size=18 * text_scale,
+                color="#FFFFFF",
+                font_family="Inter",
+                weight=ft.FontWeight.W_300,
+                italic=True,
+                no_wrap=True,
+                text_align=ft.TextAlign.CENTER,
+                style=text_shadow(text_scale),
+            ),
+        )
+    )
+
+    description_width = card_width * 0.62
+    card_layers.append(
+        ft.Container(
+            left=(card_width - description_width) / 2,
+            top=card_height * 0.46,
+            width=description_width,
+            height=card_height * 0.24,
+            alignment=ft.Alignment.TOP_CENTER,
+            content=ft.Text(
+                "Find and compare\n"
+                "palay buyers based\n"
+                "on what matters\n"
+                "most to you.",
+                size=24 * text_scale,
+                color="#FFFFFF",
+                font_family="Inter",
+                weight=ft.FontWeight.W_300,
+                text_align=ft.TextAlign.CENTER,
+                style=text_shadow(text_scale),
+            ),
+        )
+    )
+
+    feature_rows = [
+        ("Compare prices", 0.70),
+        ("Check distance", 0.745),
+        ("See payment terms", 0.79),
+        ("Make better decision", 0.835),
+    ]
+    feature_group_width = min(card_width * 0.62, 220 * text_scale)
+    feature_left = (card_width - feature_group_width) / 2
+
+    for label, y_fraction in feature_rows:
+        card_layers.append(
+            ft.Container(
+                left=feature_left,
+                top=card_height * y_fraction,
+                width=feature_group_width,
+                height=28 * text_scale,
+                alignment=ft.Alignment.CENTER_LEFT,
+                content=ft.Row(
+                    alignment=ft.MainAxisAlignment.START,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=10 * text_scale,
+                    controls=[
+                        ft.Icon(
+                            ft.Icons.CHECK,
+                            color="#A2E66C",
+                            size=20 * text_scale,
+                        ),
+                        ft.Text(
+                            label,
+                            size=18 * text_scale,
+                            color="#FFFFFF",
+                            font_family="Inter",
+                            weight=ft.FontWeight.W_300,
+                            no_wrap=True,
+                            style=text_shadow(text_scale),
+                        ),
+                    ],
+                ),
+            )
+        )
+
+    button_left = (card_width - button_width) / 2
+    button_top = card_top + card_height + button_gap
+    get_started_button = ft.Stack(
+        width=button_width,
+        height=button_height,
+        controls=[
+            ft.Container(
+                width=button_width,
+                height=button_height,
+                bgcolor="#265304",
+                border=ft.Border.all(width=text_scale, color="#FFFFFF"),
+                border_radius=24 * text_scale,
+                shadow=[box_shadow(text_scale), box_shadow(text_scale)],
+            ),
+            ft.Container(
+                width=button_width,
+                height=button_height,
+                alignment=ft.Alignment.CENTER,
+                content=ft.Text(
+                    "Get Started",
+                    size=22 * text_scale,
+                    color="#FFFFFF",
+                    font_family="Inter",
+                    weight=ft.FontWeight.W_600,
+                    no_wrap=True,
+                    text_align=ft.TextAlign.CENTER,
+                    style=text_shadow(text_scale),
+                ),
+            ),
+            ft.Container(
+                width=button_width,
+                height=button_height,
+                bgcolor="#00000000",
+                on_click=on_get_started,
+            ),
+        ],
+    )
+
+    card = ft.Container(
+        width=card_width,
+        height=card_height,
+        border_radius=58 * text_scale,
+        clip_behavior=ft.ClipBehavior.HARD_EDGE,
+        content=ft.Stack(
+            width=card_width,
+            height=card_height,
+            clip_behavior=ft.ClipBehavior.NONE,
+            controls=card_layers,
+        ),
+    )
+
+    return ft.Stack(
+        expand=True,
+        controls=[
+            ft.Image(
+                src=BACKGROUND_ASSET,
+                width=width,
+                height=height,
+                fit=ft.BoxFit.COVER,
+            ),
+            ft.Container(
+                left=card_left,
+                top=card_top,
+                width=card_width,
+                height=card_height,
+                content=card,
+            ),
+            ft.Container(
+                left=card_left + button_left,
+                top=button_top,
+                width=button_width,
+                height=button_height,
+                content=get_started_button,
+            ),
+        ],
+    )
+def main(page: ft.Page, *, start_view: str = "welcome") -> None:
+    farmer_portal_dir = str(Path(__file__).resolve().parent / "farmer_portal")
+    if farmer_portal_dir not in sys.path:
+        sys.path.insert(0, farmer_portal_dir)
+
+    import re
+    from admin_portal import login as admin_app
+    from admin_portal.data import AdminBuyer
+    from buyer_portal import login as buyer_app
+    from buyer_portal import common as buyer_common
+    from buyer_portal.dashboard import BuyerAccount, PurchasingOffer
+    import login as shared_login
+    import register as farmer_register
+    from buyer_portal import register as buyer_register
+    import account_preview
+    import offer_preview
+
+    mobile_welcome_startup = start_view == "welcome"
+    if mobile_welcome_startup:
+        page.window.maximized = False
+        page.window.width = FRAME_WIDTH
+        page.window.height = FRAME_HEIGHT
+
+    page.padding = 0
+    page.spacing = 0
+    page.bgcolor = "#080B06"
+    page.fonts = {"Inter": "fonts/Inter-Variable.ttf"}
+    page.theme = ft.Theme(font_family="Inter")
+    state = {
+        "view": start_view,
+        "identifier": "",
+        "password": "",
+        "password_visible": False,
+        "farmer_values": {key: "" for key in ("full_name", "email", "username", "password", "confirm_password")},
+        "buyer_values": {key: "" for key in ("business_name", "business_type", "address", "contact_number", "email", "username", "password", "confirm_password")},
+        "message": "",
+    }
+    root = ft.Stack(expand=True, clip_behavior=ft.ClipBehavior.NONE)
+    page.add(root)
+
+    def return_to_shared_login() -> None:
+        page.clean()
+        main(page, start_view="login")
+
+    def enter_role(account) -> None:
+        page.clean()
+        if account.role == "admin":
+            registered = []
+            for item in account_preview.REGISTERED_BUYERS:
+                record = offer_preview.get_offer(item.identifier or item.email)
+                offer_status = "Inactive"
+                offer_price = accepted_quantity = payment_conditions = None
+                last_confirmation = offer_requirements = None
+                offer_submitted = record is not None
+                if record is not None:
+                    offer_status = (
+                        "Verified"
+                        if record.status == offer_preview.VERIFIED
+                        else "Needs Confirmation"
+                        if record.status == offer_preview.NEEDS_CONFIRMATION
+                        else "Pending"
+                    )
+                    offer_price = f"₱{float(record.buying_price):,.2f} / kg"
+                    accepted_quantity = (
+                        f"{int(record.accepted_quantity):,} kg"
+                    )
+                    payment_conditions = record.payment_method
+                    last_confirmation = record.last_updated
+                    offer_requirements = record.requirements
+                registered.append(
+                    AdminBuyer(
+                        business_name=item.business_name,
+                        business_type=item.business_type,
+                        active=True,
+                        offer_status=offer_status,
+                        address=item.address,
+                        contact_number=item.contact_number,
+                        email=item.email,
+                        buyer_verification_status=item.verification_status,
+                        buyer_verification_reason=item.verification_reason,
+                        offer_price=offer_price,
+                        accepted_quantity=accepted_quantity,
+                        payment_conditions=payment_conditions,
+                        last_confirmation=last_confirmation,
+                        offer_submitted=offer_submitted,
+                        account_identifier=item.identifier,
+                        offer_requirements=offer_requirements,
+                    )
+                )
+            admin_app.main(page, initial_view="dashboard", additional_buyers=registered,
+                           on_shared_logout=return_to_shared_login)
+        elif account.role == "buyer":
+            record = offer_preview.get_offer(account.identifier or account.email)
+            if record is None:
+                offer = PurchasingOffer(
+                    buying_price="Not submitted",
+                    accepted_quantity="Not submitted",
+                    payment_method="Not submitted",
+                    requirements="Not submitted",
+                    status=(
+                        "Not Submitted"
+                        if account.verification_status == account_preview.VERIFIED
+                        else "Pending Buyer Verification"
+                    ),
+                    status_note="",
+                    last_updated="",
+                )
+            else:
+                offer = PurchasingOffer(
+                    buying_price=f"₱{float(record.buying_price):,.2f} / kg",
+                    accepted_quantity=f"Up to {int(record.accepted_quantity):,} kg",
+                    payment_method=record.payment_method,
+                    requirements=record.requirements,
+                    status=record.status,
+                    status_note=record.status_note,
+                    last_updated=record.last_updated,
+                )
+            buyer_account = BuyerAccount(
+                business_name=account.business_name or "Buyer Account",
+                business_type=account.business_type or "Other",
+                location=account.address or "",
+                verification_status=account.verification_status,
+                verification_reason=account.verification_reason,
+                offer=offer,
+                contact_number=account.contact_number,
+                email=account.email,
+                account_identifier=account.identifier,
+            )
+            buyer_app.main(page, initial_view="dashboard", initial_buyer=buyer_account,
+                           on_shared_logout=return_to_shared_login)
+        else:
+            import farmer_dashboard
+            farmer_dashboard.main(
+                page,
+                on_start=lambda _e=None: launch_farmer_screen("harvest_details"),
+                on_history=lambda _e=None: launch_farmer_screen("comparison_history"),
+                on_profile=lambda _e: launch_farmer_screen("farmer_profile"),
+                on_settings=lambda _e: launch_farmer_screen("app_settings"),
+                on_view_result=lambda record: launch_farmer_screen("comparison_history", record),
+                on_shared_logout=return_to_shared_login,
+            )
+
+    def launch_farmer_screen(screen_name: str, record=None) -> None:
+        page.clean()
+        import ai_assistant
+        ai_assistant.set_navigation_callbacks(
+            home=lambda _e: return_to_farmer_dashboard(),
+            history=lambda _e: launch_farmer_screen("comparison_history"),
+            profile=lambda _e: launch_farmer_screen("farmer_profile"),
+            settings=lambda _e: launch_farmer_screen("app_settings"),
+        )
+        if screen_name == "harvest_details":
+            import harvest_details
+            harvest_details.main(page, on_continue=lambda _event: launch_farmer_screen("location"))
+        elif screen_name == "location":
+            import location
+            location.main(page, on_continue=lambda _event: launch_farmer_screen("ai_assistant"))
+        elif screen_name == "ai_assistant":
+            import ai_assistant
+            ai_assistant.main(page, on_exit=lambda _event: launch_farmer_screen("location"),
+                              on_complete=lambda _event: launch_farmer_screen("comparison_results"),
+                              on_home=lambda _e: return_to_farmer_dashboard(),
+                              on_history=lambda _e: launch_farmer_screen("comparison_history"),
+                              on_profile=lambda _e: launch_farmer_screen("farmer_profile"),
+                              on_settings=lambda _e: launch_farmer_screen("app_settings"))
+        elif screen_name == "comparison_results":
+            import comparison_results
+            comparison_results.main(page, on_back_callback=lambda _event: return_to_farmer_dashboard())
+        elif screen_name == "comparison_history":
+            import comparison_history
+            comparison_history.main(
+                page,
+                initial_record=record,
+                on_home=lambda _event: return_to_farmer_dashboard(),
+                on_start=lambda _event: launch_farmer_screen("harvest_details"),
+            )
+        elif screen_name == "farmer_profile":
+            import farmer_profile
+            farmer_profile.main(page, on_home=lambda: return_to_farmer_dashboard(),
+                                on_settings=lambda: launch_farmer_screen("app_settings"))
+        elif screen_name == "app_settings":
+            import app_settings
+            app_settings.main(page, on_home=lambda: return_to_farmer_dashboard(),
+                              on_logout=return_to_shared_login,
+                              on_about=lambda _event: launch_farmer_screen("about_umani"))
+        elif screen_name == "about_umani":
+            import about_umani
+            about_umani.main(
+                page,
+                on_back=lambda _event: launch_farmer_screen("app_settings"),
+                on_home=lambda _event: return_to_farmer_dashboard(),
+            )
+
+    def return_to_farmer_dashboard() -> None:
+        import farmer_dashboard
+        page.clean()
+        farmer_dashboard.main(
+            page,
+            on_start=lambda _e=None: launch_farmer_screen("harvest_details"),
+            on_history=lambda _e=None: launch_farmer_screen("comparison_history"),
+            on_profile=lambda _e: launch_farmer_screen("farmer_profile"),
+            on_settings=lambda _e: launch_farmer_screen("app_settings"),
+            on_view_result=lambda record: launch_farmer_screen("comparison_history", record),
+            on_shared_logout=return_to_shared_login,
+        )
+
+    def on_get_started(_event=None) -> None:
+        state["view"] = "login"
+        render()
+
+    def on_identifier_change(event: ft.ControlEvent) -> None:
+        state["identifier"] = event.control.value or ""
+
+    def on_password_change(event: ft.ControlEvent) -> None:
+        state["password"] = event.control.value or ""
+
+    def on_toggle_password(_event: ft.ControlEvent) -> None:
+        state["password_visible"] = not state["password_visible"]
+        render()
+
+    def on_sign_in(_event: ft.ControlEvent) -> None:
+        account = account_preview.find_account(state["identifier"])
+        if account is None or account.password != state["password"]:
+            state["message"] = "Preview sign-in failed. Use a provisioned account or an account registered in this session."
+            render()
+            return
+        if account.role == "buyer" and not account.active:
+            state["message"] = "This buyer account has been deactivated. Contact an administrator."
+            render()
+            return
+        enter_role(account)
+
+    def on_forgot_password(_event: ft.ControlEvent) -> None:
+        state["message"] = "Password recovery requires a connected authentication service."
+        render()
+
+    def on_google_sign_in(_event: ft.ControlEvent) -> None:
+        state["message"] = "Google Sign-In requires a connected authentication provider."
+        render()
+
+    def on_create_account(_event: ft.ControlEvent) -> None:
+        state["view"] = "registration_choice"
+        state["message"] = ""
+        render()
+
+    def on_registration_choice(role: str) -> None:
+        state["view"] = "farmer_registration" if role == "farmer" else "buyer_registration"
+        state["message"] = ""
+        render()
+
+    def on_registration_change(target: str, key: str, event: ft.ControlEvent) -> None:
+        state[target][key] = event.control.value or ""
+
+    def valid_credentials(values: dict[str, str]) -> str | None:
+        if not all(values.get(key, "").strip() for key in values):
+            return "Complete all required fields."
+        email = values.get("email", "")
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            return "Enter a valid email address."
+        if values.get("password", "") != values.get("confirm_password", ""):
+            return "The passwords do not match."
+        if len(values.get("password", "")) < 8:
+            return "Use a password with at least 8 characters."
+        if account_preview.find_account(values.get("username", "")):
+            return "That username is already in use."
+        if account_preview.find_account(values.get("email", "")):
+            return "That email address is already in use."
+        return None
+
+    def on_register_farmer(_event: ft.ControlEvent) -> None:
+        values = state["farmer_values"]
+        error = valid_credentials(values)
+        if error:
+            state["message"] = error
+            render()
+            return
+        account = account_preview.PreviewAccount(
+            "farmer", values["username"], values["password"],
+            email=values["email"], username=values["username"], full_name=values["full_name"],
+        )
+        account_preview.ACCOUNTS[account.identifier] = account
+        state["farmer_values"] = {key: "" for key in state["farmer_values"]}
+        state["identifier"] = ""
+        state["password"] = ""
+        state["view"] = "login"
+        state["message"] = "Farmer account created in this frontend preview. Sign in to continue."
+        render()
+
+    def on_register_buyer(_event: ft.ControlEvent) -> None:
+        values = state["buyer_values"]
+        error = valid_credentials(values)
+        if error:
+            state["message"] = error
+            render()
+            buyer_common.show_feedback(page, error)
+            return
+        account = account_preview.PreviewAccount(
+            "buyer", values["username"], values["password"],
+            verification_status=account_preview.PENDING_VERIFICATION,
+            business_name=values["business_name"].strip(),
+            business_type=values["business_type"], address=values["address"].strip(),
+            contact_number=values["contact_number"].strip(), email=values["email"].strip(),
+            username=values["username"].strip(),
+        )
+        account_preview.ACCOUNTS[account.identifier] = account
+        account_preview.REGISTERED_BUYERS.append(account)
+        state["buyer_values"] = {key: "" for key in state["buyer_values"]}
+        state["identifier"] = ""
+        state["password"] = ""
+        state["view"] = "login"
+        state["message"] = "Buyer account created. Sign in to view your dashboard; an administrator must verify your account before buyer offers are available."
+        render()
+
+    def build_registration_choice(width: float, height: float) -> ft.Control:
+        compact = width < 720
+        scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, 1.15) if compact else max(0.72, min(width / 1100, height / 800, 1.1))
+        chooser = ft.Container(
+            width=(340 if compact else 620) * scale,
+            padding=22 * scale,
+            bgcolor=ft.Colors.with_opacity(0.76, "#24320D"),
+            border=ft.Border.all(scale, ft.Colors.with_opacity(0.22, "#FFFFFF")),
+            border_radius=36 * scale,
+            blur=ft.Blur(12 * scale, 12 * scale),
+            content=ft.Column(
+                tight=True, spacing=14 * scale,
+                controls=[
+                    ft.Text("Create an Account", size=23 * scale, color="#FFFFFF", font_family="Inter", weight=ft.FontWeight.W_800),
+                    ft.Text("Choose your account type", size=13 * scale, color="#FFFFFF", font_family="Inter"),
+                    ft.Container(height=42 * scale, bgcolor="#245B15", border=ft.Border.all(scale, "#FFFFFF"), border_radius=24 * scale, alignment=ft.Alignment.CENTER, on_click=lambda _e: on_registration_choice("farmer"), content=ft.Text("Register as Farmer", size=14 * scale, color="#FFFFFF", font_family="Inter", weight=ft.FontWeight.W_700)),
+                    ft.Container(height=42 * scale, bgcolor="#245B15", border=ft.Border.all(scale, "#FFFFFF"), border_radius=24 * scale, alignment=ft.Alignment.CENTER, on_click=lambda _e: on_registration_choice("buyer"), content=ft.Text("Register as Buyer", size=14 * scale, color="#FFFFFF", font_family="Inter", weight=ft.FontWeight.W_700)),
+                    ft.TextButton("Back to Sign In", on_click=lambda _e: set_view("login"), style=ft.ButtonStyle(color="#FFFFFF")),
+                ],
+            ),
+        )
+        return chooser
+
+    def set_view(name: str) -> None:
+        state["view"] = name
+        state["message"] = ""
+        render()
+
+    def pending_verification(width: float, height: float) -> ft.Control:
+        scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, 1.15) if width < 720 else max(0.72, min(width / 1100, height / 800, 1.1))
+        rejected = state["message"].startswith("Your buyer account was rejected")
+        card = ft.Container(
+            width=(340 if width < 720 else 580) * scale,
+            padding=22 * scale, bgcolor=ft.Colors.with_opacity(0.80, "#24320D"),
+            border=ft.Border.all(scale, ft.Colors.with_opacity(0.22, "#FFFFFF")),
+            border_radius=32 * scale, blur=ft.Blur(12 * scale, 12 * scale),
+            content=ft.Column(tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=12 * scale, controls=[
+                ft.Icon(ft.Icons.HOURGLASS_TOP, size=36 * scale, color="#F2C75C"),
+                ft.Text("Buyer Account Rejected" if rejected else "Buyer Account Pending Verification", size=20 * scale, color="#FFFFFF", font_family="Inter", weight=ft.FontWeight.W_800, text_align=ft.TextAlign.CENTER),
+                ft.Text(state["message"] or "Your account is awaiting administrator review.", size=13 * scale, color="#FFFFFF", font_family="Inter", text_align=ft.TextAlign.CENTER),
+                ft.TextButton("Back to Sign In", on_click=lambda _e: set_view("login"), style=ft.ButtonStyle(color="#FFFFFF")),
+            ]),
+        )
+        return ft.Stack(expand=True, alignment=ft.Alignment.CENTER, controls=[card])
+
+    def render(_event=None) -> None:
+        nonlocal mobile_welcome_startup
+        page_width, page_height = page.width, page.height
+        width, height = page_width or FRAME_WIDTH, page_height or FRAME_HEIGHT
+        page.fonts = {"Inter": "fonts/Inter-Variable.ttf"}
+        page.theme = ft.Theme(font_family="Inter")
+        if state["view"] == "welcome":
+            if mobile_welcome_startup and page_width is not None and page_width < DESKTOP_BREAKPOINT:
+                mobile_welcome_startup = False
+            force_mobile = mobile_welcome_startup and width >= DESKTOP_BREAKPOINT
+            if width < DESKTOP_BREAKPOINT or force_mobile:
+                scale = (
+                    min(1.0, height / FRAME_HEIGHT)
+                    if force_mobile
+                    else min(width / FRAME_WIDTH, height / FRAME_HEIGHT, 1.15)
+                )
+                content = build_mobile_layout(scale, on_get_started)
+                root.controls = [
+                    ft.Image(src=BACKGROUND_ASSET, width=width, height=height, fit=ft.BoxFit.COVER),
+                    ft.Container(
+                        left=(width - FRAME_WIDTH * scale) / 2,
+                        top=(height - FRAME_HEIGHT * scale) / 2,
+                        width=FRAME_WIDTH * scale,
+                        height=FRAME_HEIGHT * scale,
+                        clip_behavior=ft.ClipBehavior.HARD_EDGE,
+                        content=content,
+                    ),
+                ]
+            else:
+                root.controls = [build_desktop_layout(width, height, on_get_started)]
+        elif state["view"] == "login":
+            scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, 1.15)
+            screen = shared_login.build_login_content(
+                scale, use_mobile_background_crop=False,
+                on_identifier_change=on_identifier_change, on_password_change=on_password_change,
+                on_toggle_password=on_toggle_password,
+                on_forgot_password=on_forgot_password, on_sign_in=on_sign_in,
+                on_google_sign_in=on_google_sign_in, on_create_account=on_create_account,
+                identifier=state["identifier"], password=state["password"],
+                password_visible=state["password_visible"],
+            )
+            if state["message"]:
+                screen.controls.append(ft.Container(left=30*scale, top=120*scale, width=333*scale, alignment=ft.Alignment.CENTER, content=ft.Text(state["message"], size=10*scale, color="#FFFFFF", font_family="Inter", text_align=ft.TextAlign.CENTER)))
+            root.controls = [ft.Image(src=BACKGROUND_ASSET, width=width, height=height, fit=ft.BoxFit.COVER),
+                             ft.Container(width=width, height=height, bgcolor=ft.Colors.with_opacity(0.38,"#6F3A3A")),
+                             ft.Container(left=(width-FRAME_WIDTH*scale)/2, top=(height-FRAME_HEIGHT*scale)/2, width=FRAME_WIDTH*scale, height=FRAME_HEIGHT*scale, clip_behavior=ft.ClipBehavior.HARD_EDGE, content=screen)]
+        elif state["view"] == "registration_choice":
+            root.controls = [ft.Image(src=BACKGROUND_ASSET, width=width, height=height, fit=ft.BoxFit.COVER), ft.Container(width=width, height=height, bgcolor=ft.Colors.with_opacity(0.38,"#6F3A3A")), ft.Container(expand=True, alignment=ft.Alignment.CENTER, content=build_registration_choice(width,height))]
+        elif state["view"] == "farmer_registration":
+            scale = min(width/FRAME_WIDTH,height/FRAME_HEIGHT,1.15)
+            screen = farmer_register.build_register_content(scale, use_reference_background=False,
+                desktop_factor=1.0 if width >= 720 else 0.0,
+                values=state["farmer_values"], on_change=lambda key,event:on_registration_change("farmer_values",key,event),
+                on_submit=on_register_farmer, on_sign_in=lambda _e:set_view("login"), on_back=lambda _e:set_view("registration_choice"))
+            root.controls = [ft.Image(src=BACKGROUND_ASSET,width=width,height=height,fit=ft.BoxFit.COVER),ft.Container(width=width,height=height,bgcolor=ft.Colors.with_opacity(0.38,"#6F3A3A")),ft.Container(left=(width-FRAME_WIDTH*scale)/2,top=(height-FRAME_HEIGHT*scale)/2,width=FRAME_WIDTH*scale,height=FRAME_HEIGHT*scale,clip_behavior=ft.ClipBehavior.HARD_EDGE,content=screen)]
+            if width >= 720:
+                root.controls.append(ft.Container(left=20 * scale, top=20 * scale, width=42 * scale,
+                    height=36 * scale, on_click=lambda _e: set_view("registration_choice"),
+                    content=ft.Image(src="register/register_back.svg", fit=ft.BoxFit.CONTAIN)))
+        elif state["view"] == "buyer_registration":
+            root.controls = [buyer_register.build_screen(width,height,state["buyer_values"],on_change=lambda key,event:on_registration_change("buyer_values",key,event),on_submit=on_register_buyer,on_back=lambda _e:set_view("registration_choice"),on_sign_in=lambda _e:set_view("login"))]
+        elif state["view"] == "buyer_pending":
+            root.controls = [ft.Image(src=BACKGROUND_ASSET,width=width,height=height,fit=ft.BoxFit.COVER),ft.Container(width=width,height=height,bgcolor=ft.Colors.with_opacity(0.38,"#6F3A3A")),pending_verification(width,height)]
+        page.update()
+
+    page.on_resize = render
+    render()
+
+
+if __name__ == "__main__":
+    ft.run(main, assets_dir=str(Path(__file__).resolve().parent / "assets"))
