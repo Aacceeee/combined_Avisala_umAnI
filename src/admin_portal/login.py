@@ -1,0 +1,1145 @@
+from __future__ import annotations
+
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import flet as ft
+
+from admin_portal import common
+
+
+FRAME_WIDTH = common.FRAME_WIDTH
+FRAME_HEIGHT = common.FRAME_HEIGHT
+MOBILE_BREAKPOINT = common.MOBILE_BREAKPOINT
+
+
+@dataclass
+class AdminLoginState:
+    identifier: str = ""
+    password: str = ""
+    password_visible: bool = False
+
+
+def _login_field(
+    scale: float,
+    *,
+    width: float,
+    value: str,
+    hint: str,
+    icon_asset: str,
+    icon_width: float,
+    icon_height: float,
+    on_change: Callable[[ft.ControlEvent], None],
+    password: bool = False,
+    visible: bool = False,
+    on_toggle: Callable[[ft.ControlEvent], None] | None = None,
+    on_submit: Callable[[ft.ControlEvent], None] | None = None,
+) -> ft.Container:
+    field = ft.TextField(
+        value=value,
+        expand=True,
+        height=46 * scale,
+        hint_text=hint,
+        hint_style=ft.TextStyle(
+            size=15 * scale,
+            color=ft.Colors.with_opacity(0.42, "#173D12"),
+            font_family="Inter",
+        ),
+        text_style=ft.TextStyle(
+            size=15 * scale,
+            color="#173D12",
+            font_family="Inter",
+        ),
+        text_vertical_align=ft.VerticalAlignment.CENTER,
+        offset=ft.Offset(0, 0.14),
+        border=ft.NoInputBorder(),
+        content_padding=0,
+        filled=False,
+        dense=True,
+        password=password and not visible,
+        can_reveal_password=False,
+        autocorrect=False,
+        enable_suggestions=False,
+        on_change=on_change,
+        on_submit=on_submit,
+    )
+    children: list[ft.Control] = [
+        ft.Container(width=20 * scale),
+        ft.Image(
+            src=icon_asset,
+            width=icon_width * scale,
+            height=icon_height * scale,
+            fit=ft.BoxFit.CONTAIN,
+        ),
+        ft.Container(width=17 * scale),
+        ft.Container(
+            width=1 * scale,
+            height=29 * scale,
+            bgcolor=ft.Colors.with_opacity(0.38, "#434543"),
+        ),
+        ft.Container(width=12 * scale),
+        field,
+    ]
+    if password:
+        children.extend(
+            [
+                ft.Container(
+                    padding=4 * scale,
+                    on_click=on_toggle,
+                    content=(
+                        ft.Icon(
+                            ft.Icons.VISIBILITY,
+                            size=21 * scale,
+                            color="#111111",
+                        )
+                        if visible
+                        else ft.Image(
+                            src=common.EYE_OFF_ASSET,
+                            width=20 * scale,
+                            height=20 * scale,
+                            fit=ft.BoxFit.CONTAIN,
+                        )
+                    ),
+                ),
+                ft.Container(width=8 * scale),
+            ]
+        )
+    return ft.Container(
+        width=width,
+        height=50 * scale,
+        bgcolor="#D9D9D9",
+        border=ft.Border.all(1 * scale, "#347500"),
+        border_radius=999 * scale,
+        shadow=common.shadow(scale, blur=5, offset_y=4),
+        content=ft.Row(
+            spacing=0,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=children,
+        ),
+    )
+
+
+def _sign_in_button(
+    scale: float,
+    *,
+    width: float,
+    on_click: Callable[[ft.ControlEvent], None],
+) -> ft.Container:
+    return ft.Container(
+        width=width,
+        height=50 * scale,
+        bgcolor="#265304",
+        border=ft.Border.all(1 * scale, "#FFFFFF"),
+        border_radius=30 * scale,
+        alignment=ft.Alignment.CENTER,
+        shadow=common.shadow(scale, blur=6, offset_y=4),
+        on_click=on_click,
+        content=ft.Row(
+            alignment=ft.MainAxisAlignment.CENTER,
+            spacing=14 * scale,
+            controls=[
+                ft.Text(
+                    "Sign In",
+                    size=18 * scale,
+                    color="#FFFFFF",
+                    font_family="Inter",
+                    weight=ft.FontWeight.W_800,
+                    style=common.text_shadow(scale),
+                ),
+                ft.Icon(ft.Icons.ARROW_FORWARD, size=25 * scale, color="#FFFFFF"),
+            ],
+        ),
+    )
+
+
+def _mobile_panel(
+    scale: float,
+    state: AdminLoginState,
+    on_identifier_change: Callable[[ft.ControlEvent], None],
+    on_password_change: Callable[[ft.ControlEvent], None],
+    on_toggle_password: Callable[[ft.ControlEvent], None],
+    on_sign_in: Callable[[ft.ControlEvent], None],
+) -> ft.Container:
+    panel_width = 329 * scale
+    panel_height = 445 * scale
+    field_width = 281 * scale
+    return ft.Container(
+        left=(FRAME_WIDTH - 329) / 2 * scale,
+        top=176 * scale,
+        width=panel_width,
+        height=panel_height,
+        bgcolor="#4D182006",
+        border=ft.Border.all(scale, ft.Colors.with_opacity(0.11, "#FFFFFF")),
+        border_radius=52 * scale,
+        blur=ft.Blur(16 * scale, 16 * scale),
+        clip_behavior=ft.ClipBehavior.HARD_EDGE,
+        shadow=common.shadow(scale, blur=12, offset_y=8),
+        content=ft.Stack(
+            width=panel_width,
+            height=panel_height,
+            controls=[
+                ft.Container(
+                    left=0,
+                    top=106 * scale,
+                    width=panel_width,
+                    alignment=ft.Alignment.CENTER,
+                    content=ft.Text(
+                        "Admin Portal",
+                        size=27 * scale,
+                        color="#FFFFFF",
+                        font_family="Inter",
+                        weight=ft.FontWeight.W_800,
+                        style=common.text_shadow(scale),
+                    ),
+                ),
+                ft.Container(
+                    left=0,
+                    top=145 * scale,
+                    width=panel_width,
+                    alignment=ft.Alignment.CENTER,
+                    content=ft.Text(
+                        "Restricted Administrator Access",
+                        size=15 * scale,
+                        color="#FFFFFF",
+                        font_family="Inter",
+                        weight=ft.FontWeight.W_500,
+                        no_wrap=True,
+                        style=common.text_shadow(scale),
+                    ),
+                ),
+                ft.Container(
+                    left=(329 - 281) / 2 * scale,
+                    top=194 * scale,
+                    content=_login_field(
+                        scale,
+                        width=field_width,
+                        value=state.identifier,
+                        hint="Admin Email or Username",
+                        icon_asset=common.USER_ICON_ASSET,
+                        icon_width=19,
+                        icon_height=20,
+                        on_change=on_identifier_change,
+                        on_submit=on_sign_in,
+                    ),
+                ),
+                ft.Container(
+                    left=(329 - 281) / 2 * scale,
+                    top=267 * scale,
+                    content=_login_field(
+                        scale,
+                        width=field_width,
+                        value=state.password,
+                        hint="Password",
+                        icon_asset=common.PASSWORD_ICON_ASSET,
+                        icon_width=21,
+                        icon_height=23,
+                        on_change=on_password_change,
+                        password=True,
+                        visible=state.password_visible,
+                        on_toggle=on_toggle_password,
+                        on_submit=on_sign_in,
+                    ),
+                ),
+                ft.Container(
+                    left=(329 - 281) / 2 * scale,
+                    top=334 * scale,
+                    content=_sign_in_button(
+                        scale,
+                        width=field_width,
+                        on_click=on_sign_in,
+                    ),
+                ),
+            ],
+        ),
+    )
+
+
+def mobile_screen(
+    scale: float,
+    state: AdminLoginState,
+    on_identifier_change: Callable[[ft.ControlEvent], None],
+    on_password_change: Callable[[ft.ControlEvent], None],
+    on_toggle_password: Callable[[ft.ControlEvent], None],
+    on_sign_in: Callable[[ft.ControlEvent], None],
+) -> ft.Stack:
+    return ft.Stack(
+        width=FRAME_WIDTH * scale,
+        height=FRAME_HEIGHT * scale,
+        clip_behavior=ft.ClipBehavior.HARD_EDGE,
+        controls=[
+            _mobile_panel(
+                scale,
+                state,
+                on_identifier_change,
+                on_password_change,
+                on_toggle_password,
+                on_sign_in,
+            ),
+            *common.mobile_brand(scale, mark_only=True),
+        ],
+    )
+
+
+def desktop_screen(
+    width: float,
+    height: float,
+    state: AdminLoginState,
+    on_identifier_change: Callable[[ft.ControlEvent], None],
+    on_password_change: Callable[[ft.ControlEvent], None],
+    on_toggle_password: Callable[[ft.ControlEvent], None],
+    on_sign_in: Callable[[ft.ControlEvent], None],
+) -> ft.Stack:
+    scale = common.clamp(min(width / 1366, height / 900), 0.78, 1.2)
+    panel_width = min(500 * scale, width - 48 * scale)
+    panel_height = 490 * scale
+    left = (width - panel_width) / 2
+    top = max((height - panel_height) / 2 + 32 * scale, 30 * scale)
+    field_width = min(380 * scale, panel_width - 56 * scale)
+    panel = ft.Container(
+        left=left,
+        top=top,
+        width=panel_width,
+        height=panel_height,
+        bgcolor="#4D182006",
+        border=ft.Border.all(scale, ft.Colors.with_opacity(0.11, "#FFFFFF")),
+        border_radius=52 * scale,
+        blur=ft.Blur(16 * scale, 16 * scale),
+        shadow=common.shadow(scale, blur=12, offset_y=8),
+        padding=28 * scale,
+        content=ft.Column(
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            alignment=ft.MainAxisAlignment.CENTER,
+            spacing=16 * scale,
+            controls=[
+                ft.Text(
+                    "Admin Portal",
+                    size=31 * scale,
+                    color="#FFFFFF",
+                    font_family="Inter",
+                    weight=ft.FontWeight.W_800,
+                    style=common.text_shadow(scale),
+                ),
+                ft.Text(
+                    "Restricted Administrator Access",
+                    size=17 * scale,
+                    color="#FFFFFF",
+                    font_family="Inter",
+                    style=common.text_shadow(scale),
+                ),
+                ft.Container(height=4 * scale),
+                _login_field(
+                    scale,
+                    width=field_width,
+                    value=state.identifier,
+                    hint="Admin Email or Username",
+                    icon_asset=common.USER_ICON_ASSET,
+                    icon_width=19,
+                    icon_height=20,
+                    on_change=on_identifier_change,
+                    on_submit=on_sign_in,
+                ),
+                _login_field(
+                    scale,
+                    width=field_width,
+                    value=state.password,
+                    hint="Password",
+                    icon_asset=common.PASSWORD_ICON_ASSET,
+                    icon_width=21,
+                    icon_height=23,
+                    on_change=on_password_change,
+                    password=True,
+                    visible=state.password_visible,
+                    on_toggle=on_toggle_password,
+                    on_submit=on_sign_in,
+                ),
+                _sign_in_button(scale, width=field_width, on_click=on_sign_in),
+            ],
+        ),
+    )
+    mark_size = 104 * scale
+    return ft.Stack(
+        width=width,
+        height=height,
+        clip_behavior=ft.ClipBehavior.NONE,
+        controls=[
+            panel,
+            ft.Image(
+                src=common.MARK_ASSET,
+                left=(width - mark_size) / 2,
+                top=top - 48 * scale,
+                width=mark_size,
+                height=91 * scale,
+                fit=ft.BoxFit.CONTAIN,
+            ),
+        ],
+    )
+
+
+def main(
+    page: ft.Page,
+    *,
+    initial_view: str = "login",
+    additional_buyers=None,
+    on_shared_logout=None,
+) -> None:
+    from admin_portal import (
+        buyer_details as buyer_details_screen,
+        buyers as buyers_screen,
+        dashboard,
+        edit_buyer as edit_buyer_screen,
+        offer_verification,
+        offer_management,
+        pending_offer_submissions,
+        settings as settings_screen,
+    )
+    from admin_portal.register_buyer import BuyerRegistrationState
+    from admin_portal.buyer_repository import InMemoryBuyerRepository
+    from admin_portal.buyer_viewmodel import BuyerRecordsViewModel
+    from admin_portal.data import (
+        AdminActivity,
+        AdminBuyer,
+        PendingOffer,
+        SAMPLE_MANAGED_OFFERS,
+        SAMPLE_ACTIVITIES,
+        SAMPLE_BUYERS,
+        SAMPLE_PENDING_OFFERS,
+    )
+    import account_preview
+    import offer_preview
+
+    common.configure_page(page, "umAnI – Admin Login")
+    state = AdminLoginState()
+    sample_pending_offers = list(SAMPLE_PENDING_OFFERS)
+    buyer_repository = InMemoryBuyerRepository(
+        [*SAMPLE_BUYERS, *(additional_buyers or ())]
+    )
+    buyer_viewmodel = BuyerRecordsViewModel(buyer_repository)
+    buyers = buyer_repository.list_buyers()
+    buyer_total = {"value": 28 + len(additional_buyers or ())}
+    edit_buyer_state = {"value": BuyerRegistrationState()}
+    settings_page = {"value": "main"}
+    password_change_state = {"current": "", "new": "", "confirm": ""}
+    selected_pending_offer = {"value": None}
+    pending_return_view = {"name": "offers"}
+    offer_management_state = {"status": "All", "query": "", "business_type": "All Types"}
+    current_buyer = {"value": buyers[0]}
+    buyer_query = {"text": ""}
+    activities = list(SAMPLE_ACTIVITIES)
+    counts = {"active_offers": 24}
+    current_view = {"name": initial_view}
+    root = ft.Container(expand=True, padding=0)
+    page.add(root)
+
+    def refresh_buyers() -> None:
+        buyers[:] = buyer_repository.list_buyers()
+
+    def buyer_for_identifier(identifier: str) -> AdminBuyer | None:
+        key = identifier.strip().casefold()
+        return next(
+            (
+                buyer
+                for buyer in buyers
+                if key
+                and key
+                in {
+                    buyer.account_identifier.strip().casefold(),
+                    buyer.email.strip().casefold(),
+                }
+            ),
+            None,
+        )
+
+    def offer_business_details(identifier: str) -> tuple[str, str]:
+        buyer = buyer_for_identifier(identifier)
+        if buyer is not None:
+            return buyer.business_name, buyer.business_type
+        account = account_preview.find_account(identifier)
+        if account is not None:
+            return account.business_name or account.username, account.business_type or "Other"
+        return identifier, "Other"
+
+    def format_offer_price(value: str) -> str:
+        return f"₱{float(value):,.2f} / kg"
+
+    def format_offer_quantity(value: str) -> str:
+        return f"{int(value):,} kg"
+
+    def pending_offers() -> list[PendingOffer]:
+        shared = []
+        for record in offer_preview.all_offers():
+            if record.status != offer_preview.PENDING_ADMIN_VERIFICATION:
+                continue
+            buyer_name, business_type = offer_business_details(
+                record.buyer_identifier
+            )
+            shared.append(
+                PendingOffer(
+                    buyer_name=buyer_name,
+                    business_type=business_type,
+                    buying_price=format_offer_price(record.buying_price),
+                    accepted_quantity=format_offer_quantity(
+                        record.accepted_quantity
+                    ),
+                    payment_conditions=record.payment_method,
+                    submitted_at=record.submitted_at,
+                    last_updated=record.last_updated,
+                    buyer_identifier=record.buyer_identifier,
+                    requirements=record.requirements,
+                )
+            )
+        return [*sample_pending_offers, *shared]
+
+    def managed_offers():
+        shared = []
+        for record in offer_preview.all_offers():
+            buyer_name, business_type = offer_business_details(
+                record.buyer_identifier
+            )
+            shared.append(
+                offer_management.ManagedOffer(
+                    buyer_name=buyer_name,
+                    business_type=business_type,
+                    status=record.status,
+                    buying_price=format_offer_price(record.buying_price),
+                    accepted_quantity=format_offer_quantity(
+                        record.accepted_quantity
+                    ),
+                    last_updated=record.last_updated,
+                    payment_conditions=record.payment_method,
+                    requirements=record.requirements,
+                )
+            )
+        return [*SAMPLE_MANAGED_OFFERS, *shared]
+
+    def sync_buyer_offer_view(record) -> None:
+        key = record.buyer_identifier.strip().casefold()
+        for index, buyer in enumerate(buyers):
+            identifiers = {
+                buyer.account_identifier.strip().casefold(),
+                buyer.email.strip().casefold(),
+            }
+            if not key or key not in identifiers:
+                continue
+            offer_status = (
+                "Verified"
+                if record.status == offer_preview.VERIFIED
+                else "Needs Confirmation"
+                if record.status == offer_preview.NEEDS_CONFIRMATION
+                else "Pending"
+            )
+            updated = replace(
+                buyer,
+                offer_status=offer_status,
+                offer_price=format_offer_price(record.buying_price),
+                accepted_quantity=format_offer_quantity(
+                    record.accepted_quantity
+                ),
+                payment_conditions=record.payment_method,
+                last_confirmation=record.last_updated,
+                offer_submitted=True,
+                offer_requirements=record.requirements,
+            )
+            buyers[index] = updated
+            if current_buyer["value"] is buyer:
+                current_buyer["value"] = updated
+            return
+
+    def on_identifier_change(event: ft.ControlEvent) -> None:
+        state.identifier = event.control.value or ""
+
+    def on_password_change(event: ft.ControlEvent) -> None:
+        state.password = event.control.value or ""
+
+    def on_toggle_password(_event: ft.ControlEvent) -> None:
+        state.password_visible = not state.password_visible
+        render()
+
+    def on_sign_in(_event: ft.ControlEvent) -> None:
+        if not state.identifier.strip() or not state.password.strip():
+            common.show_feedback(page, "Enter your admin email or username and password.")
+            return
+        current_view["name"] = "dashboard"
+        render()
+        common.show_feedback(
+            page,
+            "Admin sign-in preview only; connect the separate admin authentication service.",
+        )
+
+    def on_dashboard(_event: ft.ControlEvent) -> None:
+        current_view["name"] = "dashboard"
+        render()
+
+    def on_open_settings(_event: ft.ControlEvent | None = None) -> None:
+        settings_page["value"] = "main"
+        current_view["name"] = "settings"
+        render()
+
+    def on_settings_subpage(name: str) -> None:
+        settings_page["value"] = name
+        render()
+
+    def on_settings_detail_back(_event: ft.ControlEvent | None = None) -> None:
+        settings_page["value"] = "main"
+        render()
+
+    def on_settings_password_change(key: str, event: ft.ControlEvent) -> None:
+        password_change_state[key] = event.control.value or ""
+
+    def on_submit_password_change(_event: ft.ControlEvent) -> None:
+        current_password = password_change_state["current"]
+        new_password = password_change_state["new"]
+        confirm_password = password_change_state["confirm"]
+        if not current_password or not new_password or not confirm_password:
+            common.show_feedback(page, "Complete all password fields.")
+        elif len(new_password) < 8:
+            common.show_feedback(page, "Use at least 8 characters for the new password.")
+        elif new_password != confirm_password:
+            common.show_feedback(page, "The new passwords do not match.")
+        else:
+            common.show_feedback(page, "Password changes are unavailable until authentication is connected.")
+
+    def on_logout(_event: ft.ControlEvent) -> None:
+        if on_shared_logout is not None:
+            on_shared_logout()
+            return
+        state.identifier = ""
+        state.password = ""
+        state.password_visible = False
+        current_view["name"] = "login"
+        render()
+
+    def on_buyers(_event: ft.ControlEvent | None = None) -> None:
+        current_view["name"] = "buyers"
+        render()
+
+    def on_search_buyers(event: ft.ControlEvent) -> None:
+        buyer_query["text"] = event.control.value or ""
+        render()
+
+    def show_buyer_details(buyer) -> None:
+        current_buyer["value"] = buyer
+        current_view["name"] = "buyer_details"
+        render()
+
+    def on_buyer_details(buyer):
+        return lambda _event: show_buyer_details(buyer)
+
+    def on_edit_buyer(_event: ft.ControlEvent) -> None:
+        buyer = current_buyer["value"]
+        edit_buyer_state["value"] = BuyerRegistrationState(
+            business_name=buyer.business_name,
+            business_type=buyer.business_type,
+            address=buyer.address,
+            contact_number=buyer.contact_number,
+            email=buyer.email,
+            account_active=buyer.active,
+            buyer_verification_status=buyer.buyer_verification_status,
+        )
+        current_view["name"] = "edit_buyer"
+        render()
+
+    def on_edit_buyer_field_change(key: str, event: ft.ControlEvent) -> None:
+        setattr(edit_buyer_state["value"], key, event.control.value or "")
+
+    def on_edit_buyer_type_change(event: ft.ControlEvent) -> None:
+        edit_buyer_state["value"].business_type = event.control.value or ""
+
+    def on_edit_buyer_setting(key: str, value: bool | str) -> None:
+        setattr(edit_buyer_state["value"], key, value)
+        render()
+
+    def on_cancel_edit_buyer(_event: ft.ControlEvent | None = None) -> None:
+        current_view["name"] = "buyer_details"
+        render()
+
+    def on_save_edit_buyer(_event: ft.ControlEvent) -> None:
+        buyer = current_buyer["value"]
+        form = edit_buyer_state["value"]
+        values = (form.business_name.strip(), form.business_type.strip(), form.address.strip(),
+                  form.contact_number.strip(), form.email.strip())
+        if not all(values):
+            common.show_feedback(page, "Complete all required buyer information.")
+            return
+        if "@" not in form.email or "." not in form.email.rsplit("@", 1)[-1]:
+            common.show_feedback(page, "Enter a valid email address.")
+            return
+        updated = replace(
+            buyer,
+            business_name=form.business_name.strip(),
+            business_type=form.business_type,
+            address=form.address.strip(),
+            contact_number=form.contact_number.strip(),
+            email=form.email.strip(),
+            active=form.account_active,
+            buyer_verification_status=form.buyer_verification_status,
+            buyer_verification_reason=(
+                buyer.buyer_verification_reason
+                if form.buyer_verification_status == "Rejected"
+                else ""
+            ),
+        )
+        try:
+            buyer_viewmodel.update_buyer(buyer, updated)
+        except ValueError as error:
+            common.show_feedback(page, str(error))
+            return
+        refresh_buyers()
+        current_buyer["value"] = updated
+        account_preview.set_buyer_verification(
+            buyer.email,
+            updated.buyer_verification_status,
+            updated.buyer_verification_reason,
+        )
+        current_view["name"] = "buyer_details"
+        render()
+        common.show_feedback(page, f"{updated.business_name} details updated in this preview.")
+
+    def on_deactivate_buyer(_event: ft.ControlEvent) -> None:
+        buyer = current_buyer["value"]
+        account_identifier = buyer.account_identifier or buyer.email
+        account_updated = account_preview.set_buyer_active(
+            account_identifier, False
+        )
+        if buyer.account_identifier and not account_updated:
+            common.show_feedback(
+                page,
+                "The buyer account could not be found in this preview.",
+            )
+            return
+        updated = replace(buyer, active=False)
+        buyer_viewmodel.update_buyer(buyer, updated)
+        refresh_buyers()
+        current_buyer["value"] = updated
+        render()
+        common.show_feedback(page, f"{buyer.business_name} was deactivated in this preview.")
+
+    def update_buyer_verification(status: str, reason: str = "") -> None:
+        buyer = current_buyer["value"]
+        updated = replace(
+            buyer,
+            buyer_verification_status=status,
+            buyer_verification_reason=reason,
+        )
+        buyer_viewmodel.update_buyer(buyer, updated)
+        refresh_buyers()
+        current_buyer["value"] = updated
+        account_preview.set_buyer_verification(buyer.email, status, reason)
+        render()
+        common.show_feedback(page, f"{buyer.business_name} verification set to {status} in this preview.")
+
+    def on_approve_buyer_verification(_event: ft.ControlEvent) -> None:
+        update_buyer_verification("Verified")
+
+    def on_reject_buyer_verification(_event: ft.ControlEvent) -> None:
+        update_buyer_verification("Rejected", "Rejected by administrator; contact umAnI support for next steps.")
+
+    def on_review_offers(_event: ft.ControlEvent | None = None) -> None:
+        selected_pending_offer["value"] = None
+        current_view["name"] = "offers"
+        render()
+
+    def on_offers_navigation(_event: ft.ControlEvent | None = None) -> None:
+        selected_pending_offer["value"] = None
+        current_view["name"] = "offer_management"
+        render()
+
+    def on_pending_submissions(_event: ft.ControlEvent | None = None) -> None:
+        pending_return_view["name"] = "offers"
+        current_view["name"] = "pending_submissions"
+        render()
+
+    def on_pending_back(_event: ft.ControlEvent | None = None) -> None:
+        current_view["name"] = pending_return_view["name"]
+        render()
+
+    def on_offer_status_change(status: str) -> None:
+        offer_management_state["status"] = status
+        render()
+
+    def on_offer_search(event: ft.ControlEvent) -> None:
+        offer_management_state["query"] = event.control.value or ""
+        render()
+
+    def on_offer_business_type(event: ft.ControlEvent) -> None:
+        offer_management_state["business_type"] = event.control.value or "All Types"
+        render()
+
+    def on_open_pending_offer(offer):
+        selected_pending_offer["value"] = offer
+        current_view["name"] = "offers"
+        render()
+
+    def pending_detail_back(_event: ft.ControlEvent | None = None) -> None:
+        if selected_pending_offer["value"] is not None:
+            on_pending_submissions()
+        else:
+            on_dashboard(_event)
+
+    def active_pending_offer():
+        selected = selected_pending_offer["value"]
+        available = pending_offers()
+        if selected is not None:
+            if selected.buyer_identifier:
+                return next(
+                    (
+                        offer
+                        for offer in available
+                        if offer.buyer_identifier == selected.buyer_identifier
+                    ),
+                    None,
+                )
+            if selected in available:
+                return selected
+        return available[0] if available else None
+
+    def on_approve(_event: ft.ControlEvent) -> None:
+        if not pending_offers():
+            return
+        reviewed = active_pending_offer()
+        if reviewed is None:
+            return
+        return_to_pending_list = selected_pending_offer["value"] is not None
+        if reviewed.buyer_identifier:
+            record = offer_preview.set_offer_status(
+                reviewed.buyer_identifier, offer_preview.VERIFIED
+            )
+            sync_buyer_offer_view(record)
+        else:
+            sample_pending_offers.remove(reviewed)
+        selected_pending_offer["value"] = None
+        if return_to_pending_list:
+            current_view["name"] = "pending_submissions"
+        counts["active_offers"] += 1
+        activities.insert(
+            0,
+            AdminActivity(
+                "Offer verified",
+                f"{reviewed.buyer_name}'s palay offer was approved by the administrator.",
+                "Just now",
+            ),
+        )
+        render()
+        common.show_feedback(page, "Offer approved in this frontend preview.")
+
+    def on_return(_event: ft.ControlEvent) -> None:
+        if not pending_offers():
+            return
+        returned = active_pending_offer()
+        if returned is None:
+            return
+        return_to_pending_list = selected_pending_offer["value"] is not None
+        if returned.buyer_identifier:
+            record = offer_preview.set_offer_status(
+                returned.buyer_identifier, offer_preview.NEEDS_CONFIRMATION
+            )
+            sync_buyer_offer_view(record)
+        else:
+            sample_pending_offers.remove(returned)
+        selected_pending_offer["value"] = None
+        if return_to_pending_list:
+            current_view["name"] = "pending_submissions"
+        activities.insert(
+            0,
+            AdminActivity(
+                "Offer returned for correction",
+                f"{returned.buyer_name}'s offer was returned to the buyer.",
+                "Just now",
+            ),
+        )
+        render()
+        common.show_feedback(page, "Offer returned in this frontend preview.")
+
+    def render(_event: ft.ControlEvent | None = None) -> None:
+        width = page.width or FRAME_WIDTH
+        height = page.height or FRAME_HEIGHT
+        view = current_view["name"]
+        if view == "login":
+            if width < MOBILE_BREAKPOINT:
+                scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, common.MAX_SCALE)
+                screen = mobile_screen(
+                    scale,
+                    state,
+                    on_identifier_change,
+                    on_password_change,
+                    on_toggle_password,
+                    on_sign_in,
+                )
+                layout = common.mobile_background(width, height, scale, screen)
+            else:
+                screen = desktop_screen(
+                    width,
+                    height,
+                    state,
+                    on_identifier_change,
+                    on_password_change,
+                    on_toggle_password,
+                    on_sign_in,
+                )
+                layout = common.desktop_background(width, height, screen)
+        elif view == "offer_management":
+            management_args = dict(
+                status=offer_management_state["status"],
+                query=offer_management_state["query"],
+                business_type=offer_management_state["business_type"],
+                on_back=on_dashboard,
+                on_status_change=on_offer_status_change,
+                on_search=on_offer_search,
+                on_business_type=on_offer_business_type,
+                on_dashboard=on_dashboard,
+                on_buyers=on_buyers,
+                on_offers=on_offers_navigation,
+            )
+            if width < MOBILE_BREAKPOINT:
+                scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, common.MAX_SCALE)
+                screen = offer_management.mobile_screen(
+                    scale,
+                    managed_offers(),
+                    **management_args,
+                )
+                layout = common.mobile_background(
+                    width, height, scale, screen
+                )
+            else:
+                screen = offer_management.desktop_screen(
+                    width,
+                    height,
+                    managed_offers(),
+                    **management_args,
+                )
+                layout = common.desktop_background(width, height, screen)
+        elif view == "pending_submissions":
+            if width < MOBILE_BREAKPOINT:
+                scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, common.MAX_SCALE)
+                screen = pending_offer_submissions.mobile_screen(
+                    scale,
+                    pending_offers(),
+                    on_back=on_pending_back,
+                    on_select=lambda offer: lambda _event: on_open_pending_offer(offer),
+                    on_dashboard=on_dashboard,
+                    on_buyers=on_buyers,
+                    on_offers=on_offers_navigation,
+                )
+                layout = common.mobile_background(width, height, scale, screen)
+            else:
+                screen = pending_offer_submissions.desktop_screen(
+                    width,
+                    height,
+                    pending_offers(),
+                    on_back=on_pending_back,
+                    on_select=lambda offer: lambda _event: on_open_pending_offer(offer),
+                    on_dashboard=on_dashboard,
+                    on_buyers=on_buyers,
+                    on_offers=on_offers_navigation,
+                )
+                layout = common.desktop_background(width, height, screen)
+        elif view == "offers":
+            if width < MOBILE_BREAKPOINT:
+                scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, common.MAX_SCALE)
+                screen = offer_verification.mobile_screen(
+                    scale,
+                    pending_offers(),
+                    on_back=pending_detail_back,
+                    on_approve=on_approve,
+                    on_return=on_return,
+                    on_view_all=on_pending_submissions,
+                    on_select=lambda offer: lambda _event: on_open_pending_offer(offer),
+                    current_offer=selected_pending_offer["value"],
+                )
+                layout = common.mobile_background(width, height, scale, screen)
+            else:
+                screen = offer_verification.desktop_screen(
+                    width,
+                    height,
+                    pending_offers(),
+                    on_back=pending_detail_back,
+                    on_approve=on_approve,
+                    on_return=on_return,
+                    on_view_all=on_pending_submissions,
+                    on_select=lambda offer: lambda _event: on_open_pending_offer(offer),
+                    current_offer=selected_pending_offer["value"],
+                    on_dashboard=on_dashboard,
+                    on_buyers=on_buyers,
+                    on_offers=on_offers_navigation,
+                )
+                layout = common.desktop_background(width, height, screen)
+        elif view == "buyers":
+            visible_buyers = buyer_viewmodel.search(buyer_query["text"])
+            if width < MOBILE_BREAKPOINT:
+                scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, common.MAX_SCALE)
+                screen = buyers_screen.mobile_screen(
+                    scale,
+                    visible_buyers,
+                    total_count=buyer_total["value"],
+                    query="",
+                    on_search=on_search_buyers,
+                    on_details=on_buyer_details,
+                    on_dashboard=on_dashboard,
+                    on_buyers=on_buyers,
+                    on_offers=on_offers_navigation,
+                )
+                layout = common.mobile_background(width, height, scale, screen)
+            else:
+                screen = buyers_screen.desktop_screen(
+                    width,
+                    height,
+                    visible_buyers,
+                    total_count=buyer_total["value"],
+                    query="",
+                    on_search=on_search_buyers,
+                    on_details=on_buyer_details,
+                    on_dashboard=on_dashboard,
+                    on_buyers=on_buyers,
+                    on_offers=on_offers_navigation,
+                )
+                layout = common.desktop_background(width, height, screen)
+        elif view == "buyer_details":
+            buyer = current_buyer["value"]
+            if width < MOBILE_BREAKPOINT:
+                scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, common.MAX_SCALE)
+                screen = buyer_details_screen.mobile_screen(
+                    scale,
+                    buyer,
+                    on_back=on_buyers,
+                    on_edit=on_edit_buyer,
+                    on_deactivate=on_deactivate_buyer,
+                    on_approve_verification=on_approve_buyer_verification,
+                    on_reject_verification=on_reject_buyer_verification,
+                    on_dashboard=on_dashboard,
+                    on_buyers=on_buyers,
+                    on_offers=on_offers_navigation,
+                )
+                layout = common.mobile_background(width, height, scale, screen)
+            else:
+                screen = buyer_details_screen.desktop_screen(
+                    width,
+                    height,
+                    buyer,
+                    on_back=on_buyers,
+                    on_edit=on_edit_buyer,
+                    on_deactivate=on_deactivate_buyer,
+                    on_approve_verification=on_approve_buyer_verification,
+                    on_reject_verification=on_reject_buyer_verification,
+                    on_dashboard=on_dashboard,
+                    on_buyers=on_buyers,
+                    on_offers=on_offers_navigation,
+                )
+                layout = common.desktop_background(width, height, screen)
+        elif view == "edit_buyer":
+            buyer = current_buyer["value"]
+            form = edit_buyer_state["value"]
+            edit_args = dict(
+                on_back=on_cancel_edit_buyer,
+                on_field_change=on_edit_buyer_field_change,
+                on_type_change=on_edit_buyer_type_change,
+                on_setting=on_edit_buyer_setting,
+                on_save=on_save_edit_buyer,
+                on_dashboard=on_dashboard,
+                on_buyers=on_buyers,
+                on_offers=on_offers_navigation,
+            )
+            if width < MOBILE_BREAKPOINT:
+                scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, common.MAX_SCALE)
+                screen = edit_buyer_screen.mobile_screen(scale, buyer, form, **edit_args)
+                layout = common.mobile_background(width, height, scale, screen)
+            else:
+                screen = edit_buyer_screen.desktop_screen(width, height, buyer, form, **edit_args)
+                layout = common.desktop_background(width, height, screen)
+        elif view == "settings":
+            settings_page_name = settings_page["value"]
+            if settings_page_name == "account_info":
+                screen = settings_screen.account_information_screen(
+                    width, height, state.identifier, on_back=on_settings_detail_back,
+                    on_dashboard=on_dashboard, on_buyers=on_buyers, on_offers=on_offers_navigation,
+                )
+                layout = screen
+            elif settings_page_name == "change_password":
+                screen = settings_screen.change_password_screen(
+                    width, height,
+                    current_password=password_change_state["current"],
+                    new_password=password_change_state["new"],
+                    confirm_password=password_change_state["confirm"],
+                    on_current_change=lambda event: on_settings_password_change("current", event),
+                    on_new_change=lambda event: on_settings_password_change("new", event),
+                    on_confirm_change=lambda event: on_settings_password_change("confirm", event),
+                    on_submit=on_submit_password_change,
+                    on_back=on_settings_detail_back, on_dashboard=on_dashboard,
+                    on_buyers=on_buyers, on_offers=on_offers_navigation,
+                )
+                layout = screen
+            elif settings_page_name == "about":
+                screen = settings_screen.about_screen(
+                    width, height, on_back=on_settings_detail_back,
+                    on_dashboard=on_dashboard, on_buyers=on_buyers, on_offers=on_offers_navigation,
+                )
+                layout = screen
+            else:
+                settings_args = dict(
+                    on_back=on_dashboard,
+                    on_account_info=lambda _event: on_settings_subpage("account_info"),
+                    on_change_password=lambda _event: on_settings_subpage("change_password"),
+                    on_about=lambda _event: on_settings_subpage("about"),
+                    on_logout=on_logout,
+                    on_dashboard=on_dashboard,
+                    on_buyers=on_buyers,
+                    on_offers=on_offers_navigation,
+                )
+                if width < MOBILE_BREAKPOINT:
+                    scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, common.MAX_SCALE)
+                    screen = settings_screen.mobile_screen(scale, **settings_args)
+                    layout = common.mobile_background(width, height, scale, screen)
+                else:
+                    screen = settings_screen.desktop_screen(width, height, **settings_args)
+                    layout = common.desktop_background(width, height, screen)
+        else:
+            activities_to_show = activities[:2]
+            if width < MOBILE_BREAKPOINT:
+                scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, common.MAX_SCALE)
+                screen = dashboard.mobile_screen(
+                    scale,
+                    pending_count=sum(
+                        b.buyer_verification_status.casefold()
+                        in {"pending", "pending verification"}
+                        for b in buyers
+                    ),
+                    active_offer_count=counts["active_offers"],
+                    activities=activities_to_show,
+                    on_settings=on_open_settings,
+                    on_review_offers=on_review_offers,
+                    on_dashboard=on_dashboard,
+                    on_buyers=on_buyers,
+                    on_offers=on_offers_navigation,
+                )
+                layout = common.mobile_background(width, height, scale, screen)
+            else:
+                screen = dashboard.desktop_screen(
+                    width,
+                    height,
+                    pending_count=sum(
+                        b.buyer_verification_status.casefold()
+                        in {"pending", "pending verification"}
+                        for b in buyers
+                    ),
+                    active_offer_count=counts["active_offers"],
+                    activities=activities_to_show,
+                    on_settings=on_open_settings,
+                    on_review_offers=on_review_offers,
+                    on_dashboard=on_dashboard,
+                    on_buyers=on_buyers,
+                    on_offers=on_offers_navigation,
+                )
+                layout = common.desktop_background(width, height, screen)
+        root.content = layout
+        page.update()
+
+    page.on_resize = render
+    render()
+
+
+if __name__ == "__main__":
+    ft.run(main, assets_dir=str(common.ASSETS_DIR))
+

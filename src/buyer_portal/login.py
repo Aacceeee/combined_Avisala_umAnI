@@ -1,0 +1,931 @@
+from __future__ import annotations
+
+"""
+buyer_portal.login
+------------------
+Buyer Login screen matching the Buyer Login Figma design:
+  - Wavy-top frosted glass card with overlapping brand mark
+  - 'Welcome Back!' + 'Log in to continue your umAnI account.'
+  - 'Email or Username' pill input
+  - 'Password' pill input with show/hide toggle
+  - 'Forgot Password?' link
+  - 'Sign In ->' primary action button
+  - No Google sign-in and no farmer self-registration block
+"""
+
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import flet as ft
+from buyer_portal import common
+
+
+FRAME_WIDTH = common.FRAME_WIDTH
+FRAME_HEIGHT = common.FRAME_HEIGHT
+MOBILE_BREAKPOINT = common.MOBILE_BREAKPOINT
+
+
+@dataclass
+class BuyerLoginState:
+    identifier: str = ""
+    password: str = ""
+    password_visible: bool = False
+    error_message: str = ""
+
+
+# ---------------------------------------------------------------------------
+# Form components
+# ---------------------------------------------------------------------------
+
+def _pill_field(
+    scale: float,
+    *,
+    width: float,
+    height: float,
+    icon_asset: str,
+    icon_width: float,
+    icon_height: float,
+    placeholder: str,
+    value: str,
+    on_change: Callable[[ft.ControlEvent], None],
+    on_submit: Callable[[ft.ControlEvent], None],
+    is_password: bool = False,
+    password_visible: bool = False,
+    on_toggle_password: Callable[[ft.ControlEvent], None] | None = None,
+) -> ft.Container:
+    field = ft.TextField(
+        value=value,
+        expand=True,
+        height=max(32 * scale, height - 2 * scale),
+        hint_text=placeholder,
+        hint_style=ft.TextStyle(
+            size=14 * scale,
+            color=ft.Colors.with_opacity(0.45, "#022400"),
+            font_family="Inter",
+            weight=ft.FontWeight.W_500,
+        ),
+        text_style=ft.TextStyle(
+            size=14 * scale,
+            color="#022400",
+            font_family="Inter",
+            weight=ft.FontWeight.W_500,
+        ),
+        text_vertical_align=ft.VerticalAlignment.CENTER,
+        offset=ft.Offset(0, 0.14),
+        cursor_color="#336A09",
+        border=ft.NoInputBorder(),
+        content_padding=0,
+        filled=False,
+        dense=True,
+        password=is_password and not password_visible,
+        can_reveal_password=False,
+        autocorrect=False,
+        enable_suggestions=False,
+        on_change=on_change,
+        on_submit=on_submit,
+    )
+
+    row_controls: list[ft.Control] = [
+        ft.Container(width=18 * scale),
+        ft.Image(
+            src=icon_asset,
+            width=icon_width * scale,
+            height=icon_height * scale,
+            fit=ft.BoxFit.CONTAIN,
+        ),
+        ft.Container(width=16 * scale),
+        ft.Container(
+            width=1 * scale,
+            height=28 * scale,
+            bgcolor=ft.Colors.with_opacity(0.35, ft.Colors.BLACK),
+        ),
+        ft.Container(width=13 * scale),
+        field,
+    ]
+    if is_password:
+        row_controls.extend(
+            [
+                ft.Container(width=6 * scale),
+                ft.Container(
+                    padding=4 * scale,
+                    on_click=on_toggle_password,
+                    content=ft.Icon(
+                        ft.Icons.VISIBILITY
+                        if password_visible
+                        else ft.Icons.VISIBILITY_OFF,
+                        size=20 * scale,
+                        color="#1B2A16",
+                    )
+                    if password_visible
+                    else ft.Image(
+                        src=common.EYE_ASSET,
+                        width=20 * scale,
+                        height=20 * scale,
+                        fit=ft.BoxFit.CONTAIN,
+                    ),
+                ),
+                ft.Container(width=10 * scale),
+            ]
+        )
+    else:
+        row_controls.append(ft.Container(width=14 * scale))
+
+    return ft.Container(
+        width=width,
+        height=height,
+        bgcolor="#D9D9D9",
+        border=ft.Border.all(scale, "#336A09"),
+        border_radius=999 * scale,
+        shadow=common.shadow(scale),
+        padding=0,
+        content=ft.Row(
+            spacing=0,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=row_controls,
+        ),
+    )
+
+
+def _sign_in_button(
+    scale: float,
+    *,
+    width: float,
+    height: float,
+    on_click: Callable[[ft.ControlEvent], None],
+) -> ft.Container:
+    return ft.Container(
+        width=width,
+        height=height,
+        bgcolor="#265304",
+        border=ft.Border.all(scale, "#FFFFFF"),
+        border_radius=999 * scale,
+        alignment=ft.Alignment.CENTER,
+        shadow=common.shadow(scale, blur=6, offset_y=4),
+        on_click=on_click,
+        content=ft.Row(
+            alignment=ft.MainAxisAlignment.CENTER,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=12 * scale,
+            controls=[
+                ft.Text(
+                    "Sign In",
+                    size=16 * scale,
+                    color="#FFFFFF",
+                    font_family="Inter",
+                    weight=ft.FontWeight.W_800,
+                    no_wrap=True,
+                ),
+                ft.Image(
+                    src=common.ARROW_ASSET,
+                    width=22 * scale,
+                    height=15 * scale,
+                    fit=ft.BoxFit.CONTAIN,
+                ),
+            ],
+        ),
+    )
+
+
+def _login_card(
+    scale: float,
+    state: BuyerLoginState,
+    on_identifier_change: Callable[[ft.ControlEvent], None],
+    on_password_change: Callable[[ft.ControlEvent], None],
+    on_toggle_password: Callable[[ft.ControlEvent], None],
+    on_forgot_password: Callable[[ft.ControlEvent], None],
+    on_sign_in: Callable[[ft.ControlEvent], None],
+    *,
+    card_width: float,
+) -> ft.Stack:
+    """
+    Wavy-top frosted glass card with overlapping brand mark.
+    Clips the SVG panel at bottom rounded corners so the top wave stays
+    undistorted even though this card is shorter than the farmer login card.
+    """
+    field_width = min(281 * scale, card_width - 48 * scale)
+    field_height = 50 * scale
+    mark_width = 104 * scale
+    mark_height = 90 * scale
+    mark_top_overflow = 38 * scale
+
+    form_controls: list[ft.Control] = [
+        ft.Text(
+            "Welcome Back!",
+            size=26 * scale,
+            color="#FFFFFF",
+            font_family="Inter",
+            weight=ft.FontWeight.W_800,
+            text_align=ft.TextAlign.CENTER,
+            no_wrap=True,
+            style=common.text_shadow(scale),
+        ),
+        ft.Text(
+            "Log in to continue your umAnI account.",
+            size=14 * scale,
+            color="#FFFFFF",
+            font_family="Inter",
+            weight=ft.FontWeight.W_500,
+            text_align=ft.TextAlign.CENTER,
+            max_lines=2,
+            style=common.text_shadow(scale),
+        ),
+        ft.Container(height=6 * scale),
+        _pill_field(
+            scale,
+            width=field_width,
+            height=field_height,
+            icon_asset=common.USER_ASSET,
+            icon_width=19,
+            icon_height=20,
+            placeholder="Email or Username",
+            value=state.identifier,
+            on_change=on_identifier_change,
+            on_submit=on_sign_in,
+        ),
+        ft.Container(height=4 * scale),
+        _pill_field(
+            scale,
+            width=field_width,
+            height=field_height,
+            icon_asset=common.PASSWORD_ASSET,
+            icon_width=21,
+            icon_height=23,
+            placeholder="Password",
+            value=state.password,
+            on_change=on_password_change,
+            on_submit=on_sign_in,
+            is_password=True,
+            password_visible=state.password_visible,
+            on_toggle_password=on_toggle_password,
+        ),
+        ft.Container(
+            width=field_width,
+            alignment=ft.Alignment.CENTER_RIGHT,
+            padding=ft.Padding.only(top=2 * scale, right=4 * scale),
+            on_click=on_forgot_password,
+            content=ft.Text(
+                "Forgot Password?",
+                size=13 * scale,
+                color="#FFFFFF",
+                font_family="Inter",
+                weight=ft.FontWeight.W_500,
+                no_wrap=True,
+                style=ft.TextStyle(
+                    shadow=common.shadow(scale),
+                    decoration=ft.TextDecoration.UNDERLINE,
+                ),
+            ),
+        ),
+    ]
+
+    if state.error_message:
+        form_controls.append(
+            ft.Container(
+                width=field_width,
+                bgcolor=ft.Colors.with_opacity(0.24, "#FFFFFF"),
+                border=ft.Border.all(
+                    scale,
+                    ft.Colors.with_opacity(0.45, "#FFD2D2"),
+                ),
+                border_radius=14 * scale,
+                padding=ft.Padding.symmetric(
+                    horizontal=12 * scale,
+                    vertical=6 * scale,
+                ),
+                content=ft.Text(
+                    state.error_message,
+                    size=11 * scale,
+                    color="#FFEAEA",
+                    font_family="Inter",
+                    weight=ft.FontWeight.W_600,
+                    text_align=ft.TextAlign.CENTER,
+                ),
+            )
+        )
+
+    form_controls.extend(
+        [
+            ft.Container(height=6 * scale),
+            _sign_in_button(
+                scale,
+                width=field_width,
+                height=field_height,
+                on_click=on_sign_in,
+            ),
+        ]
+    )
+
+    body_height = (424 if not state.error_message else 472) * scale
+    svg_scale_w = card_width + 8 * scale
+    svg_full_height = svg_scale_w * (611 / 340)
+
+    panel_backdrop = ft.Container(
+        left=0,
+        top=mark_top_overflow,
+        width=card_width,
+        height=body_height,
+        border_radius=ft.BorderRadius.only(
+            top_left=38 * scale,
+            top_right=38 * scale,
+            bottom_left=46 * scale,
+            bottom_right=46 * scale,
+        ),
+        clip_behavior=ft.ClipBehavior.HARD_EDGE,
+        blur=ft.Blur(12.5 * scale, 12.5 * scale),
+        shadow=common.shadow(scale, blur=12, offset_y=6),
+        content=ft.Stack(
+            width=card_width,
+            height=body_height,
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
+            controls=[
+                ft.Image(
+                    src=common.PANEL_ASSET,
+                    left=-4 * scale,
+                    top=0,
+                    width=svg_scale_w,
+                    height=svg_full_height,
+                    fit=ft.BoxFit.FILL,
+                ),
+                ft.Container(
+                    left=0,
+                    top=0,
+                    width=card_width,
+                    height=body_height,
+                    padding=ft.Padding.only(
+                        left=24 * scale,
+                        right=24 * scale,
+                        top=68 * scale,
+                        bottom=28 * scale,
+                    ),
+                    content=ft.Column(
+                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=8 * scale,
+                        controls=form_controls,
+                    ),
+                ),
+            ],
+        ),
+    )
+
+    brand_mark = ft.Container(
+        left=(card_width - mark_width) / 2,
+        top=0,
+        width=mark_width,
+        height=mark_height,
+        border_radius=44 * scale,
+        shadow=[common.shadow(scale)],
+        content=ft.Image(
+            src=common.BRAND_MARK_ASSET,
+            fit=ft.BoxFit.CONTAIN,
+            filter_quality=ft.FilterQuality.HIGH,
+        ),
+    )
+
+    return ft.Stack(
+        width=card_width,
+        height=mark_top_overflow + body_height,
+        clip_behavior=ft.ClipBehavior.NONE,
+        controls=[panel_backdrop, brand_mark],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Mobile & Desktop layouts
+# ---------------------------------------------------------------------------
+
+def mobile_screen(
+    scale: float,
+    state: BuyerLoginState,
+    on_identifier_change: Callable[[ft.ControlEvent], None],
+    on_password_change: Callable[[ft.ControlEvent], None],
+    on_toggle_password: Callable[[ft.ControlEvent], None],
+    on_forgot_password: Callable[[ft.ControlEvent], None],
+    on_sign_in: Callable[[ft.ControlEvent], None],
+) -> ft.Stack:
+    card_width = 332 * scale
+    card = _login_card(
+        scale,
+        state,
+        on_identifier_change,
+        on_password_change,
+        on_toggle_password,
+        on_forgot_password,
+        on_sign_in,
+        card_width=card_width,
+    )
+    card_top = (FRAME_HEIGHT * scale - card.height) / 2 - 20 * scale
+    return ft.Stack(
+        width=FRAME_WIDTH * scale,
+        height=FRAME_HEIGHT * scale,
+        clip_behavior=ft.ClipBehavior.HARD_EDGE,
+        controls=[
+            ft.Container(
+                left=(FRAME_WIDTH * scale - card_width) / 2,
+                top=max(90 * scale, card_top),
+                content=card,
+            )
+        ],
+    )
+
+
+def desktop_screen(
+    width: float,
+    height: float,
+    state: BuyerLoginState,
+    on_identifier_change: Callable[[ft.ControlEvent], None],
+    on_password_change: Callable[[ft.ControlEvent], None],
+    on_toggle_password: Callable[[ft.ControlEvent], None],
+    on_forgot_password: Callable[[ft.ControlEvent], None],
+    on_sign_in: Callable[[ft.ControlEvent], None],
+) -> ft.Control:
+    scale = common.clamp(min(width / 1366, height / 900), 0.72, 1.12)
+    card_width = min(400 * scale, width - 48)
+    card = _login_card(
+        scale,
+        state,
+        on_identifier_change,
+        on_password_change,
+        on_toggle_password,
+        on_forgot_password,
+        on_sign_in,
+        card_width=card_width,
+    )
+
+    intro = ft.Column(
+        spacing=12 * scale,
+        horizontal_alignment=(
+            ft.CrossAxisAlignment.START
+            if width >= 980
+            else ft.CrossAxisAlignment.CENTER
+        ),
+        controls=[
+            common.desktop_brand(scale),
+            ft.Container(height=2 * scale),
+            common.portal_badge(scale),
+            ft.Text(
+                "Manage palay purchasing offers, track verification status, "
+                "and connect with local farmers.",
+                width=min(380 * scale, width - 64),
+                size=15 * scale,
+                color="#EBF4E5",
+                font_family="Inter",
+                weight=ft.FontWeight.W_400,
+                text_align=(
+                    ft.TextAlign.LEFT
+                    if width >= 980
+                    else ft.TextAlign.CENTER
+                ),
+                style=common.text_shadow(scale),
+            ),
+        ],
+    )
+
+    body: ft.Control
+    if width >= 980:
+        body = ft.Row(
+            alignment=ft.MainAxisAlignment.CENTER,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=clamp_gap(width),
+            controls=[intro, card],
+        )
+    else:
+        body = ft.Column(
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            alignment=ft.MainAxisAlignment.CENTER,
+            spacing=22 * scale,
+            controls=[intro, card],
+        )
+
+    return ft.Container(
+        width=width,
+        height=height,
+        padding=ft.Padding.symmetric(horizontal=24 * scale, vertical=20 * scale),
+        alignment=ft.Alignment.CENTER,
+        content=ft.Column(
+            alignment=ft.MainAxisAlignment.CENTER,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            scroll=ft.ScrollMode.AUTO,
+            controls=[body],
+        ),
+    )
+
+
+def clamp_gap(width: float) -> float:
+    return common.clamp(width * 0.07, 36, 96)
+
+
+# ---------------------------------------------------------------------------
+# Standalone main (transitions to Buyer Dashboard preview on Sign In)
+# ---------------------------------------------------------------------------
+
+def main(page: ft.Page, *, initial_view: str = "login", initial_buyer=None,
+         on_shared_logout=None) -> None:
+    from dataclasses import replace
+
+    from buyer_portal import dashboard as buyer_dashboard
+    from buyer_portal import manage_offer, profile as buyer_profile
+    from buyer_portal import settings as buyer_settings
+    import offer_preview
+
+    common.configure_page(
+        page,
+        title="umAnI – Buyer Login",
+        bgcolor="#080B06",
+    )
+    login_state = BuyerLoginState()
+    buyer = initial_buyer or buyer_dashboard.SAMPLE_BUYER
+    profile_data = buyer_profile.BuyerProfile(
+        business_name=buyer.business_name,
+        business_type=buyer.business_type,
+        location=buyer.location,
+        verification_status=buyer.verification_status,
+        contact_number=buyer.contact_number or "0912 345 6789",
+        email=buyer.email or "abctraders@example.com",
+        member_since="November 2026",
+        verification_reason=buyer.verification_reason,
+    )
+    profile_values = {
+        "business_name": profile_data.business_name,
+        "business_type": profile_data.business_type,
+        "location": profile_data.location,
+        "contact_number": profile_data.contact_number,
+        "email": profile_data.email,
+    }
+    buyer_identifier = buyer.account_identifier or buyer.email
+    shared_offer = offer_preview.get_offer(buyer_identifier) if buyer_identifier else None
+    payment_method = (
+        shared_offer.payment_method
+        if shared_offer
+        else buyer.offer.payment_method
+    )
+    if payment_method not in manage_offer.PAYMENT_METHODS:
+        payment_method = manage_offer.PAYMENT_METHODS[0]
+    requirements = (
+        shared_offer.requirements if shared_offer else buyer.offer.requirements
+    )
+    if requirements.strip().casefold() == "not submitted":
+        requirements = "No additional requirements"
+    offer_values = {
+        "buying_price": shared_offer.buying_price if shared_offer else "23.50",
+        "accepted_quantity": (
+            shared_offer.accepted_quantity if shared_offer else "2000"
+        ),
+        "payment_method": payment_method,
+        "requirements": requirements,
+    }
+    nav_state = {"view": initial_view}
+
+    root = ft.Stack(expand=True, clip_behavior=ft.ClipBehavior.NONE)
+    page.add(root)
+
+    def on_identifier_change(event: ft.ControlEvent) -> None:
+        login_state.identifier = event.control.value or ""
+        if login_state.error_message:
+            login_state.error_message = ""
+            render()
+
+    def on_password_change(event: ft.ControlEvent) -> None:
+        login_state.password = event.control.value or ""
+        if login_state.error_message:
+            login_state.error_message = ""
+            render()
+
+    def on_toggle_password(_event: ft.ControlEvent) -> None:
+        login_state.password_visible = not login_state.password_visible
+        render()
+
+    def on_forgot_password(_event: ft.ControlEvent) -> None:
+        common.show_feedback(
+            page,
+            "Forgot Password is a frontend preview for buyer accounts.",
+        )
+
+    def on_sign_in(_event: ft.ControlEvent) -> None:
+        if not login_state.identifier.strip() or not login_state.password.strip():
+            login_state.error_message = (
+                "Please enter your email or username and password."
+            )
+            render()
+            return
+        login_state.error_message = ""
+        nav_state["view"] = "dashboard"
+        render()
+
+    def on_offers(_event: ft.ControlEvent) -> None:
+        nav_state["view"] = "offer"
+        render()
+
+    def on_profile(_event: ft.ControlEvent) -> None:
+        nav_state["view"] = "profile"
+        render()
+
+    def on_settings(_event: ft.ControlEvent) -> None:
+        nav_state["view"] = "settings"
+        render()
+
+    def on_settings_preview(label: str) -> Callable[[ft.ControlEvent], None]:
+        def show_preview(_event: ft.ControlEvent) -> None:
+            common.show_feedback(
+                page,
+                f"{label} is a frontend preview and isn't connected yet.",
+            )
+
+        return show_preview
+
+    def on_edit_profile(_event: ft.ControlEvent) -> None:
+        nav_state["view"] = "profile_edit"
+        render()
+
+    def on_manage_offer(_event: ft.ControlEvent) -> None:
+        nav_state["view"] = "offer"
+        render()
+
+    def on_offer_change(key: str, event: ft.ControlEvent) -> None:
+        offer_values[key] = event.control.value or ""
+
+    def on_submit_offer(_event: ft.ControlEvent) -> None:
+        nonlocal buyer
+        try:
+            price = float(offer_values["buying_price"].replace(",", "").strip())
+            quantity = int(offer_values["accepted_quantity"].replace(",", "").strip())
+        except (ValueError, KeyError):
+            common.show_feedback(page, "Enter a valid buying price and accepted quantity.")
+            return
+        if (
+            price <= 0
+            or quantity <= 0
+            or offer_values.get("payment_method")
+            not in manage_offer.PAYMENT_METHODS
+        ):
+            common.show_feedback(
+                page,
+                "Enter a valid price, quantity, and payment method.",
+            )
+            return
+        if not buyer_identifier:
+            common.show_feedback(
+                page,
+                "A buyer account identifier is required to submit an offer.",
+            )
+            return
+        raw_price = offer_values["buying_price"].replace(",", "").strip()
+        raw_quantity = str(quantity)
+        try:
+            shared_offer = offer_preview.save_offer(
+                buyer_identifier,
+                buying_price=raw_price,
+                accepted_quantity=raw_quantity,
+                payment_method=offer_values["payment_method"],
+                requirements=(
+                    offer_values.get("requirements", "").strip()
+                    or "No additional requirements"
+                ),
+            )
+        except ValueError as exc:
+            common.show_feedback(page, str(exc))
+            return
+        buyer_offer = replace(
+            buyer.offer,
+            buying_price=f"₱{float(shared_offer.buying_price):,.2f} / kg",
+            accepted_quantity=(
+                f"Up to {int(shared_offer.accepted_quantity):,} kg"
+            ),
+            payment_method=shared_offer.payment_method,
+            requirements=shared_offer.requirements,
+            status=shared_offer.status,
+            status_note=shared_offer.status_note,
+            last_updated=shared_offer.last_updated,
+        )
+        buyer = replace(buyer, offer=buyer_offer)
+        nav_state["view"] = "dashboard"
+        render()
+        common.show_feedback(page, "Offer submitted for admin verification.")
+
+    def on_profile_change(key: str, event: ft.ControlEvent) -> None:
+        profile_values[key] = event.control.value or ""
+
+    def on_save_profile(_event: ft.ControlEvent) -> None:
+        nonlocal buyer, profile_data
+        required = ("business_name", "business_type", "location", "contact_number", "email")
+        if any(not profile_values.get(key, "").strip() for key in required):
+            common.show_feedback(page, "Complete all profile fields before saving.")
+            return
+        if "@" not in profile_values["email"]:
+            common.show_feedback(page, "Enter a valid email address.")
+            return
+        profile_data = replace(
+            profile_data,
+            business_name=profile_values["business_name"].strip(),
+            business_type=profile_values["business_type"].strip(),
+            location=profile_values["location"].strip(),
+            contact_number=profile_values["contact_number"].strip(),
+            email=profile_values["email"].strip(),
+        )
+        buyer = replace(
+            buyer,
+            business_name=profile_data.business_name,
+            business_type=profile_data.business_type,
+            location=profile_data.location,
+        )
+        nav_state["view"] = "profile"
+        render()
+        common.show_feedback(page, "Profile changes saved.")
+
+    def on_logout(_event: ft.ControlEvent) -> None:
+        if on_shared_logout is not None:
+            on_shared_logout()
+            return
+        nav_state["view"] = "login"
+        render()
+
+    def on_dashboard(_event: ft.ControlEvent) -> None:
+        nav_state["view"] = "dashboard"
+        render()
+
+    def render(_event: ft.ControlEvent | None = None) -> None:
+        width = page.width or FRAME_WIDTH
+        height = page.height or FRAME_HEIGHT
+
+        if nav_state["view"] != "login":
+            page.bgcolor = "#337302"
+            if width < MOBILE_BREAKPOINT:
+                scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, common.MAX_SCALE)
+                if buyer.verification_status != "Verified" and nav_state["view"] not in {"dashboard", "profile", "profile_edit", "settings"}:
+                    screen = buyer_dashboard.pending_verification_mobile(
+                        scale, buyer, on_logout=on_logout, on_dashboard=on_dashboard,
+                    )
+                elif nav_state["view"] == "offer":
+                    screen = manage_offer.mobile_screen(
+                        scale,
+                        buyer,
+                        offer_values,
+                        on_change=on_offer_change,
+                        on_submit=on_submit_offer,
+                        on_back=on_dashboard,
+                        on_dashboard=on_dashboard,
+                        on_offers=on_offers,
+                        on_profile=on_profile,
+                        on_settings=on_settings,
+                    )
+                elif nav_state["view"] == "profile_edit":
+                    screen = buyer_profile.edit_mobile_screen(
+                        scale,
+                        profile_data,
+                        profile_values,
+                        on_change=on_profile_change,
+                        on_save=on_save_profile,
+                        on_dashboard=on_dashboard,
+                        on_offers=on_offers,
+                        on_profile=on_profile,
+                        on_settings=on_settings,
+                    )
+                elif nav_state["view"] == "profile":
+                    screen = buyer_profile.mobile_screen(
+                        scale,
+                        profile_data,
+                        on_edit=on_edit_profile,
+                        on_dashboard=on_dashboard,
+                        on_offers=on_offers,
+                        on_profile=on_profile,
+                        on_settings=on_settings,
+                    )
+                elif nav_state["view"] == "settings":
+                    screen = buyer_settings.mobile_screen(
+                        scale,
+                        on_dashboard=on_dashboard,
+                        on_offers=on_offers,
+                        on_profile=on_profile,
+                        on_settings=on_settings,
+                        on_logout=on_logout,
+                        on_preview=on_settings_preview,
+                    )
+                else:
+                    screen = buyer_dashboard.mobile_screen(
+                        scale,
+                        buyer,
+                        on_view_profile=on_profile,
+                        on_manage_offer=on_manage_offer,
+                        on_offers=on_offers,
+                        on_profile=on_profile,
+                        on_settings=on_settings,
+                    )
+                layout = common.mobile_background(width, height, scale, screen)
+            else:
+                if buyer.verification_status != "Verified" and nav_state["view"] not in {"dashboard", "profile", "profile_edit", "settings"}:
+                    screen = buyer_dashboard.pending_verification_desktop(
+                        width, height, buyer, on_logout=on_logout, on_dashboard=on_dashboard,
+                    )
+                elif nav_state["view"] == "offer":
+                    screen = manage_offer.desktop_screen(
+                        width,
+                        height,
+                        buyer,
+                        offer_values,
+                        on_change=on_offer_change,
+                        on_submit=on_submit_offer,
+                        on_back=on_dashboard,
+                        on_dashboard=on_dashboard,
+                        on_offers=on_offers,
+                        on_profile=on_profile,
+                        on_settings=on_settings,
+                    )
+                elif nav_state["view"] == "profile_edit":
+                    screen = buyer_profile.edit_desktop_screen(
+                        width,
+                        height,
+                        profile_data,
+                        profile_values,
+                        on_change=on_profile_change,
+                        on_save=on_save_profile,
+                        on_dashboard=on_dashboard,
+                        on_offers=on_offers,
+                        on_profile=on_profile,
+                        on_settings=on_settings,
+                    )
+                elif nav_state["view"] == "profile":
+                    screen = buyer_profile.desktop_screen(
+                        width,
+                        height,
+                        profile_data,
+                        on_edit=on_edit_profile,
+                        on_dashboard=on_dashboard,
+                        on_offers=on_offers,
+                        on_profile=on_profile,
+                        on_settings=on_settings,
+                    )
+                elif nav_state["view"] == "settings":
+                    screen = buyer_settings.desktop_screen(
+                        width,
+                        height,
+                        on_dashboard=on_dashboard,
+                        on_offers=on_offers,
+                        on_profile=on_profile,
+                        on_settings=on_settings,
+                        on_logout=on_logout,
+                        on_preview=on_settings_preview,
+                    )
+                else:
+                    screen = buyer_dashboard.desktop_screen(
+                        width,
+                        height,
+                        buyer,
+                        on_view_profile=on_profile,
+                        on_manage_offer=on_manage_offer,
+                        on_offers=on_offers,
+                        on_profile=on_profile,
+                        on_settings=on_settings,
+                    )
+                layout = common.desktop_background(width, height, screen)
+        else:
+            page.bgcolor = "#080B06"
+            if width < MOBILE_BREAKPOINT:
+                scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, common.MAX_SCALE)
+                screen = mobile_screen(
+                    scale,
+                    login_state,
+                    on_identifier_change,
+                    on_password_change,
+                    on_toggle_password,
+                    on_forgot_password,
+                    on_sign_in,
+                )
+                layout = common.mobile_background(
+                    width,
+                    height,
+                    scale,
+                    screen,
+                    show_gradient=False,
+                    show_wash=False,
+                )
+            else:
+                screen = desktop_screen(
+                    width,
+                    height,
+                    login_state,
+                    on_identifier_change,
+                    on_password_change,
+                    on_toggle_password,
+                    on_forgot_password,
+                    on_sign_in,
+                )
+                layout = common.desktop_background(
+                    width,
+                    height,
+                    screen,
+                    show_gradient=False,
+                )
+
+        root.controls = [layout]
+        page.update()
+
+    page.on_resize = render
+    render()
+
+
+if __name__ == "__main__":
+    ft.run(main, assets_dir=str(common.ASSETS_DIR))
