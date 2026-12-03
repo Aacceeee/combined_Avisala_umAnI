@@ -244,12 +244,15 @@ def comparison_card(
     width: float,
     record: comparison_records.ComparisonRecord,
     on_view_result: Callable[[comparison_records.ComparisonRecord], None],
+    on_delete: Callable[[comparison_records.ComparisonRecord], None],
     *,
     desktop: bool = False,
 ) -> ft.Container:
     height = (104 if desktop else 100) * scale
     image_size = (84 if desktop else 82) * scale
     button_width = (112 if desktop else 82) * scale
+    view_height = (58 if desktop else 48) * scale
+    delete_height = (28 if desktop else 24) * scale
     return ft.Container(
         width=width,
         height=height,
@@ -322,38 +325,69 @@ def comparison_card(
                         ),
                     ],
                 ),
-                ft.Container(
-                    width=button_width,
-                    height=(70 if desktop else 62) * scale,
-                    bgcolor="#A7C6A0",
-                    border_radius=32 * scale,
-                    alignment=ft.Alignment.CENTER,
-                    shadow=shadow(scale, blur=4),
-                    on_click=lambda _event: on_view_result(record),
-                    content=ft.Row(
-                        alignment=ft.MainAxisAlignment.CENTER,
-                        spacing=1 * scale,
-                        controls=[
-                            ft.Text(
-                                "View Result",
-                                size=(12 if desktop else 9) * scale,
-                                color="#043108",
-                                font_family="Inter",
-                                weight=ft.FontWeight.W_800,
-                                no_wrap=True,
+                ft.Column(
+                    spacing=3 * scale,
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    controls=[
+                        ft.Container(
+                            width=button_width,
+                            height=view_height,
+                            bgcolor="#A7C6A0",
+                            border_radius=32 * scale,
+                            alignment=ft.Alignment.CENTER,
+                            shadow=shadow(scale, blur=4),
+                            on_click=lambda _event: on_view_result(record),
+                            content=ft.Row(
+                                alignment=ft.MainAxisAlignment.CENTER,
+                                spacing=1 * scale,
+                                controls=[
+                                    ft.Text(
+                                        "View Result",
+                                        size=(12 if desktop else 9) * scale,
+                                        color="#043108",
+                                        font_family="Inter",
+                                        weight=ft.FontWeight.W_800,
+                                        no_wrap=True,
+                                    ),
+                                    ft.Icon(
+                                        ft.Icons.CHEVRON_RIGHT,
+                                        size=18 * scale,
+                                        color="#043108",
+                                    ),
+                                ],
                             ),
-                            ft.Icon(
-                                ft.Icons.CHEVRON_RIGHT,
-                                size=18 * scale,
-                                color="#043108",
-                            ),
-                        ],
-                    ),
+                        ),
+                        ft.Container(
+    width=button_width,
+    height=delete_height,
+    alignment=ft.Alignment.CENTER,
+    on_click=lambda _event: on_delete(record),
+    content=ft.Row(
+        alignment=ft.MainAxisAlignment.CENTER,
+        spacing=4 * scale,
+        controls=[
+            ft.Icon(
+                ft.Icons.DELETE_OUTLINE,
+                size=(15 if desktop else 13) * scale,
+                color="#8A3933",
+            ),
+            ft.Text(
+                "Delete",
+                size=(11 if desktop else 9) * scale,
+                color="#8A3933",
+                font_family="Inter",
+                weight=ft.FontWeight.W_700,
+                no_wrap=True,
+            ),
+        ],
+    ),
+),
+                    ],
                 ),
             ],
         ),
     )
-
 
 def mobile_history(
     scale: float,
@@ -367,6 +401,7 @@ def mobile_history(
     on_view_result: (
         Callable[[comparison_records.ComparisonRecord], None] | None
     ) = None,
+    on_delete: Callable[[comparison_records.ComparisonRecord], None] | None = None,
 ) -> ft.Stack:
     ordered_records = comparison_records.newest_first(records)
     glass = ft.Container(
@@ -467,6 +502,7 @@ def mobile_history(
                 328 * scale,
                 record,
                 on_view_result or (lambda _record: None),
+                on_delete or (lambda _record: None),
             )
             for record in ordered_records
         ]
@@ -659,6 +695,7 @@ def desktop_history(
     on_view_result: (
         Callable[[comparison_records.ComparisonRecord], None] | None
     ) = None,
+    on_delete: Callable[[comparison_records.ComparisonRecord], None] | None = None,
 ) -> ft.Control:
     ordered_records = comparison_records.newest_first(records)
     scale = clamp(min(width / 1360, height / 900), 0.65, 1.12)
@@ -693,6 +730,7 @@ def desktop_history(
                         card_width - 8 * scale,
                         record,
                         on_view_result or (lambda _record: None),
+                        on_delete or (lambda _record: None),
                         desktop=True,
                     )
                     for record in ordered_records
@@ -829,12 +867,70 @@ def main(page: ft.Page, *, initial_record=None, on_home=None, on_start=None) -> 
         "view": "details" if initial_record is not None else "history",
         "record": initial_record,
         "buyer": None,
+        "records": comparison_records.SAMPLE_COMPARISONS,
     }
 
     def on_view_result(record: comparison_records.ComparisonRecord) -> None:
         state["record"] = record
         state["view"] = "details"
         render()
+
+    def on_delete(record: comparison_records.ComparisonRecord) -> None:
+        dialog: ft.AlertDialog
+
+        def close_dialog(_event: ft.ControlEvent) -> None:
+            dialog.open = False
+            dialog.update()
+
+        def confirm_delete(_event: ft.ControlEvent) -> None:
+            close_dialog(_event)
+            current_records = state["records"]
+            if isinstance(current_records, tuple):
+                state["records"] = tuple(
+                    item
+                    for item in current_records
+                    if item.id != record.id
+                )
+
+            current_record = state.get("record")
+            if (
+                isinstance(current_record, comparison_records.ComparisonRecord)
+                and current_record.id == record.id
+            ):
+                state["record"] = None
+                if state["view"] == "details":
+                    state["view"] = "history"
+            render()
+
+        dialog = ft.AlertDialog(
+            modal=True,
+            title=ft.Text(
+                "Delete comparison?",
+                color="#043108",
+                font_family="Inter",
+                weight=ft.FontWeight.W_800,
+            ),
+            content=ft.Text(
+                f"Remove {record.crop} · {record.quantity_label} from your history?",
+                color="#31562C",
+                font_family="Inter",
+            ),
+            bgcolor="#D9D9D9",
+            actions=[
+                ft.TextButton(
+                    "Cancel",
+                    on_click=close_dialog,
+                    style=ft.ButtonStyle(color="#31562C"),
+                ),
+                ft.TextButton(
+                    "Delete",
+                    on_click=confirm_delete,
+                    style=ft.ButtonStyle(color="#8A1F1A"),
+                ),
+            ],
+            actions_alignment=ft.MainAxisAlignment.END,
+        )
+        page.show_dialog(dialog)
 
     def on_back_to_history(_event: ft.ControlEvent) -> None:
         state["view"] = "history"
@@ -918,9 +1014,15 @@ def main(page: ft.Page, *, initial_record=None, on_home=None, on_start=None) -> 
                 inner = mobile_history(
                     scale,
                     on_start_comparing,
+                    records=(
+                        state["records"]
+                        if isinstance(state["records"], tuple)
+                        else comparison_records.SAMPLE_COMPARISONS
+                    ),
                     on_back=on_back,
                     on_home=on_home,
                     on_view_result=on_view_result,
+                    on_delete=on_delete,
                 )
 
             layers: list[ft.Control] = [
@@ -993,9 +1095,15 @@ def main(page: ft.Page, *, initial_record=None, on_home=None, on_start=None) -> 
                     width,
                     height,
                     on_start_comparing,
+                    records=(
+                        state["records"]
+                        if isinstance(state["records"], tuple)
+                        else comparison_records.SAMPLE_COMPARISONS
+                    ),
                     on_back=on_back,
                     on_home=on_home,
                     on_view_result=on_view_result,
+                    on_delete=on_delete,
                 )
 
             layers = [
