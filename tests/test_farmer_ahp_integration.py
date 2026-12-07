@@ -616,8 +616,8 @@ def _find_action_button(page: FakePage, label: str):
 
 
 @patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
-def test_stage2_review_button_hidden_until_all_six_valid_and_final_cod_vs_bank_transfer(mock_interpret):
-    """Review Preferences is hidden for Q1-Q5, appears after valid Q6 (CoD > Bank Transfer), and opens review."""
+def test_stage2_sixth_answer_opens_review_automatically(mock_interpret):
+    """The sixth valid answer opens review without requiring another button press."""
     # C2: price > dist (STRONG=5), price > pay (STRONG=5), dist == pay (EQUAL)
     # P11: cash_upon_weighing == bank_transfer (EQUAL), cash_upon_weighing < cod (RIGHT, STRONG=5),
     #      bank_transfer < cod (RIGHT, STRONG=5) -> "I prefer Cash on Delivery compared to Bank Transfer"
@@ -637,10 +637,7 @@ def test_stage2_review_button_hidden_until_all_six_valid_and_final_cod_vs_bank_t
     page = FakePage()
     ai_assistant.main(page, on_complete=on_complete)
 
-    # Hidden before any answers
-    assert _find_action_button(page, "Review Preferences") is None
-
-    # Answer Q1..Q5 — Review Preferences must remain hidden
+    # Answer Q1..Q5 — the interview remains in the conversation.
     for msg in [
         "Offered price is strongly more important than distance.",
         "Offered price is strongly more important than payment.",
@@ -649,21 +646,19 @@ def test_stage2_review_button_hidden_until_all_six_valid_and_final_cod_vs_bank_t
         "I strongly prefer Cash on Delivery over Cash upon Weighing.",
     ]:
         _send_chat_message(page, msg)
-        assert _find_action_button(page, "Review Preferences") is None
+        assert "Review Your Preferences" not in _extract_texts(page)
         assert not captured.get("confirmed")
 
     # Answer Q6 with explicit Cash on Delivery vs Bank Transfer
     _send_chat_message(page, "I prefer Cash on Delivery compared to Bank Transfer")
 
-    # Still in conversation view, Review Preferences is now visible, ranking not yet triggered
-    review_btn = _find_action_button(page, "Review Preferences")
-    assert review_btn is not None
-    assert not captured.get("confirmed")
-
-    # Click Review Preferences -> opens review screen with all 6 validated answers
-    review_btn.on_click(_make_fake_event(page))
+    # The sixth answer automatically opens review; ranking still requires confirmation.
     texts = _extract_texts(page)
     assert "Review Your Preferences" in texts
+    assert _find_action_button(page, "Review Preferences") is None
+    assert not captured.get("confirmed")
+
+    # Review contains all six answers and a separate confirmation action.
     assert "Your preferences are ready for review" in texts
     assert "Some preferences need clarification" not in texts
     assert any("Cash on Delivery over Bank Transfer" in t for t in texts)
@@ -688,18 +683,16 @@ def test_stage2_review_button_hidden_until_all_six_valid_and_final_cod_vs_bank_t
 
 
 @patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
-def test_stage2_invalid_final_answer_hides_review_blocks_ranking_and_allows_retry(mock_interpret):
-    """Intransitive Q6 (Q4=EQUAL, Q5=EQUAL, Q6=CoD>Bank) fails validation, hides Review, and allows retry."""
+def test_stage2_unmatched_inconsistent_answers_open_review_but_block_ranking(mock_interpret):
+    """Unmatched answers reach review, while inconsistent AHP judgments still cannot rank."""
     mock_interpret.side_effect = [
         InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Equal.", "clear"),
         InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Equal.", "clear"),
         InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Equal.", "clear"),
         InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Equal.", "clear"),
         InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Equal.", "clear"),
-        # Incompatible with Q4=EQUAL and Q5=EQUAL -> fails template validation
+        # Incompatible with Q4=EQUAL and Q5=EQUAL -> fails AHP consistency.
         InterviewInterpretationResult("RIGHT", "STRONG", 0.95, "Cash on Delivery over Bank Transfer.", "clear"),
-        # Retry Q6 with consistent answer -> P16 (all equal)
-        InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Both equal.", "clear"),
     ]
     captured = {}
     page = FakePage()
@@ -708,17 +701,22 @@ def test_stage2_invalid_final_answer_hides_review_blocks_ranking_and_allows_retr
     for msg in ["Equal", "Equal", "Equal", "Equal", "Equal", "I prefer Cash on Delivery compared to Bank Transfer"]:
         _send_chat_message(page, msg)
 
-    # Validation failed: Review Preferences stays hidden, error shown in chat, Q6 repeated, no ranking
-    assert _find_action_button(page, "Review Preferences") is None
+    # Exact template mismatch no longer clears/repeats Q6.
     texts = _extract_texts(page)
-    assert any("do not match any approved template" in t for t in texts)
+    assert "Review Your Preferences" in texts
+    assert any("No exact approved template found for payment preferences." in t for t in texts)
     assert not captured.get("confirmed")
 
-    # Farmer can immediately retry Q6 without deadlock
-    _send_chat_message(page, "Actually both are equally important.")
-    assert mock_interpret.await_count == 7
-    assert mock_interpret.await_args_list[6].kwargs["question_id"] == INTERVIEW_QUESTIONS[5]["id"]
-    assert _find_action_button(page, "Review Preferences") is not None
+    # Confirmation still enforces the consistency threshold and does not rank.
+    _find_action_button(page, "Confirm Preferences").on_click(_make_fake_event(page))
+    assert not captured.get("confirmed")
+    assert page.snack_bar is not None
+    assert "Inconsistent" in page.snack_bar.content.value
+
+    # The farmer can return to the stored answers and edit them.
+    _find_action_button(page, "Edit Answers").on_click(_make_fake_event(page))
+    assert "Guided Interview" in _extract_texts(page)
+    assert mock_interpret.await_count == 6
 
 
 @patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
@@ -738,7 +736,6 @@ def test_stage2_ranking_error_surfaces_feedback_instead_of_silent_hang(mock_inte
     for _ in range(6):
         _send_chat_message(page, "Both are equally important.")
 
-    _find_action_button(page, "Review Preferences").on_click(_make_fake_event(page))
     _find_action_button(page, "Confirm Preferences").on_click(_make_fake_event(page))
 
     coro, args, kwargs = page.tasks.pop(0)

@@ -294,6 +294,29 @@ class TestConversationHistoryRendering:
         collect_texts(last_assistant)
         assert any("thinking" in t.lower() for t in texts)
 
+    def test_conversation_messages_reuses_list_and_keeps_auto_scroll(self):
+        """New replies update the mounted list instead of replacing its scroll state."""
+        list_view = conversation_messages(
+            scale=1.0,
+            width=300,
+            conversation_history=[{"role": "model", "content": "First question"}],
+        )
+
+        updated_list_view = conversation_messages(
+            scale=1.0,
+            width=300,
+            conversation_history=[
+                {"role": "model", "content": "First question"},
+                {"role": "user", "content": "My answer"},
+                {"role": "model", "content": "Next question"},
+            ],
+            list_view=list_view,
+        )
+
+        assert updated_list_view is list_view
+        assert updated_list_view.auto_scroll is True
+        assert len(updated_list_view.controls) == 3
+
     def test_conversation_chronological_order(self):
         """Messages should appear in chronological order."""
         history = [

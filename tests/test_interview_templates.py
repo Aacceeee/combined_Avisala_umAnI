@@ -560,7 +560,7 @@ class TestValidateInterview:
         result = validate_interview(state)
         assert result.valid is True
         
-        # Change one answer to invalidate
+        # An unmatched judgment should remain available for AHP review.
         q = INTERVIEW_QUESTIONS[0]
         answer = InterviewAnswer(
             question_id=q["id"],
@@ -575,8 +575,9 @@ class TestValidateInterview:
         # Re-validate
         result = validate_interview(state)
         
-        # Should fail because extreme 9,9,9 is not a valid template
-        assert result.valid is False
+        assert result.valid is True
+        assert state.completed is True
+        assert "No exact approved template found for criteria." in result.warnings
 
     def test_validate_interview_accepts_c2_price_high_template(self):
         """validate_interview accepts C2 (price high) template."""
@@ -642,11 +643,12 @@ class TestValidateInterview:
         assert result.valid is True
         assert state.completed is True
 
-    def test_validate_interview_rejects_invalid_template(self):
-        """validate_interview rejects judgments that don't match any template."""
+    def test_validate_interview_warns_when_no_template_matches(self):
+        """A missing template match is reported without discarding entered answers."""
         state = InterviewState()
         
-        # Inconsistent: 9, 9, 9 (should be 9, 9, 1 for consistency)
+        # Inconsistent: 9, 9, 9 (should be 9, 9, 1 for consistency).
+        # Confirmation applies the separate AHP consistency check.
         answers = [
             ("criteria_1", "LEFT", "EXTREME"),     # 9
             ("criteria_2", "LEFT", "EXTREME"),     # 9
@@ -671,8 +673,9 @@ class TestValidateInterview:
         
         result = validate_interview(state)
         
-        assert result.valid is False
-        assert "do not match any approved template" in result.errors[0]
+        assert result.valid is True
+        assert state.completed is True
+        assert "No exact approved template found for criteria." in result.warnings
 
 
 class TestInterviewReciprocalJudgments:

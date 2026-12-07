@@ -161,6 +161,7 @@ class AssistantFormState:
     gemini_result: GeminiExtractionResult | None = None
     conversation_id: str | None = None
     conversation_history: list[dict] = field(default_factory=list)
+    conversation_list_view: ft.ListView | None = None
     sending: bool = False
     # Accumulated extracted preferences across conversation turns
     accumulated_extracted: ExtractedPreferences | None = None
@@ -178,6 +179,8 @@ class AssistantFormState:
     interview_history: list[dict] = field(default_factory=list)
     # Index of the interview question currently displayed (0-based)
     interview_display_index: int = 0
+    interview_warning: str | None = None
+    editing_interview: bool = False
 
 
 def evaluate_judgment_set(
@@ -597,6 +600,7 @@ def conversation_messages(
     response_stale: bool = False,
     desktop: bool = False,
     sending: bool = False,
+    list_view: ft.ListView | None = None,
 ) -> ft.ListView:
     """Render the full conversation history as a chat interface."""
     controls = []
@@ -771,13 +775,20 @@ def conversation_messages(
                 )
         i += 1
 
-    return ft.ListView(
-        expand=True,
-        spacing=10 * scale,
-        padding=0,
-        auto_scroll=True,
-        controls=controls,
-    )
+    if list_view is None:
+        return ft.ListView(
+            expand=True,
+            spacing=10 * scale,
+            padding=0,
+            auto_scroll=True,
+            controls=controls,
+        )
+
+    list_view.controls = controls
+    list_view.spacing = 10 * scale
+    list_view.padding = 0
+    list_view.auto_scroll = True
+    return list_view
 
 
 def _build_assistant_bubble_content(
@@ -1608,6 +1619,25 @@ def preference_confirmation_card(
 
     # AI preferences banner - farmer-friendly
     ai_banner = []
+    interview_warning_controls: list[ft.Control] = []
+    if interview_ready and form_state.interview_warning:
+        interview_warning_controls = [
+            ft.Container(
+                bgcolor="#FFF3E0",
+                border_radius=12 * scale,
+                padding=ft.Padding.symmetric(
+                    horizontal=10 * scale,
+                    vertical=7 * scale,
+                ),
+                content=ft.Text(
+                    f"{form_state.interview_warning} "
+                    "Your answers can still be used if the AHP consistency check passes.",
+                    size=10 * scale,
+                    color="#8A3B00",
+                    font_family="Inter",
+                ),
+            )
+        ]
     if ai_preferences_ready:
         ai_banner = [
             ft.Container(
@@ -1722,6 +1752,7 @@ def preference_confirmation_card(
                     ],
                 ),
                 *ai_banner,
+                *interview_warning_controls,
                 *message_preview,
                 *extracted_controls,
             ],
@@ -2750,6 +2781,14 @@ def mobile_conversation(
     on_review: Callable[[ft.ControlEvent], None],
     on_back: Callable[[ft.ControlEvent], None],
 ) -> ft.Stack:
+    state.conversation_list_view = conversation_messages(
+        scale,
+        width=335 * scale,
+        conversation_history=state.conversation_history,
+        response_stale=state.response_stale,
+        sending=state.sending,
+        list_view=state.conversation_list_view,
+    )
     return ft.Stack(
         width=FRAME_WIDTH * scale,
         height=FRAME_HEIGHT * scale,
@@ -2789,13 +2828,7 @@ def mobile_conversation(
                 top=319 * scale,
                 width=335 * scale,
                 height=(205 if state.response_stale else 235) * scale,
-                content=conversation_messages(
-                    scale,
-                    width=335 * scale,
-                    conversation_history=state.conversation_history,
-                    response_stale=state.response_stale,
-                    sending=state.sending,
-                ),
+                content=state.conversation_list_view,
             ),
             *(
                 [
@@ -2921,7 +2954,11 @@ def mobile_review(
                 content=preferences_action(
                     scale,
                     width=245 * scale,
-                    label="Edit Message",
+                    label=(
+                        "Edit Answers"
+                        if form_state.interview_state.answers
+                        else "Edit Message"
+                    ),
                     primary=False,
                     on_click=on_edit,
                 ),
@@ -3184,6 +3221,15 @@ def desktop_conversation(
         max(panel_top_min, height - panel_height - 16 * scale),
     )
     inner_width = panel_width - 64 * scale
+    state.conversation_list_view = conversation_messages(
+        scale,
+        width=inner_width,
+        conversation_history=state.conversation_history,
+        response_stale=state.response_stale,
+        desktop=True,
+        sending=state.sending,
+        list_view=state.conversation_list_view,
+    )
     panel = ft.Container(
         width=panel_width,
         height=panel_height,
@@ -3211,14 +3257,7 @@ def desktop_conversation(
                 ft.Container(
                     width=inner_width,
                     expand=True,
-                    content=conversation_messages(
-                        scale,
-                        width=inner_width,
-                        conversation_history=state.conversation_history,
-                        response_stale=state.response_stale,
-                        desktop=True,
-                        sending=state.sending,
-                    ),
+                    content=state.conversation_list_view,
                 ),
                 *(
                     [
@@ -3365,7 +3404,11 @@ def desktop_review(
                         preferences_action(
                             scale,
                             width=action_width,
-                            label="Edit Message",
+                            label=(
+                                "Edit Answers"
+                                if form_state.interview_state.answers
+                                else "Edit Message"
+                            ),
                             primary=False,
                             on_click=on_edit,
                         ),
@@ -4180,6 +4223,7 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
             state.conversation_history.append({"role": "model", "content": interpretation.assistant_reply})
             # Python controls validation, progression, and completion
             validation = validate_interview(state.interview_state)
+            state.interview_warning = " ".join(validation.warnings) or None
 
             next_index = next(
                 (i for i, q in enumerate(INTERVIEW_QUESTIONS) if q["id"] not in state.interview_state.answers),
@@ -4191,26 +4235,13 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
                 state.conversation_history.append({"role": "model", "content": next_question})
                 state.interview_history.append({"role": "model", "content": next_question})
             elif validation.valid and state.interview_state.completed:
-                state.conversation_history.append({
-                    "role": "model",
-                    "content": "Thank you! All 6 of your preferences are recorded and validated. Tap 'Review Preferences' below to review and confirm them.",
-                })
+                if not state.editing_interview:
+                    state.view = "review"
             else:
-                # Clear the incompatible final answer so the farmer can re-answer without deadlocking.
-                state.interview_state.clear_answer(question_id)
-                for idx, q in enumerate(INTERVIEW_QUESTIONS):
-                    if q["id"] == question_id:
-                        state.interview_display_index = idx
-                        break
                 error_detail = validation.errors[0] if validation.errors else "Your preferences could not be validated."
-                state.conversation_history.append({
-                    "role": "model",
-                    "content": f"{error_detail} Please clarify your answer to the question below.",
-                })
-                state.conversation_history.append({
-                    "role": "model",
-                    "content": question["question"],
-                })
+                state.interview_warning = error_detail
+                state.interview_display_index = INTERVIEW_QUESTIONS.index(question)
+                state.view = "interview"
         except InterviewInterpretationError as error:
             # Gemini failed — preserve all existing answers, offer retry
             error_msg = f"AI interpretation unavailable: {error}. Your previous answers are saved — please try answering again."
@@ -4271,10 +4302,15 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
 
             # Validate after each answer change
             from .preference_validation import validate_interview
-            validate_interview(state.interview_state)
+            validation = validate_interview(state.interview_state)
+            state.interview_warning = " ".join(validation.warnings) or None
 
-            # If interview is complete and valid, auto-advance to review
-            if state.interview_state.is_complete() and state.interview_state.completed:
+            # Finish the interview immediately; the review screen handles edits.
+            if (
+                state.interview_state.is_complete()
+                and state.interview_state.completed
+                and not state.editing_interview
+            ):
                 state.view = "review"
         except ValueError as error:
             show_feedback(page, str(error))
@@ -4306,19 +4342,25 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
             if current_q["id"] in state.interview_state.answers:
                 state.interview_display_index = idx + 1
                 render()
+        elif state.interview_state.is_complete() and state.interview_state.completed:
+            state.editing_interview = False
+            state.view = "review"
+            render()
 
     def on_interview_edit(_event: ft.ControlEvent) -> None:
         """Edit the current interview answer: invalidate confirmation, preserve other answers."""
-        state.editing = True
+        state.editing_interview = True
         if state.interview_state:
             state.interview_state.invalidate_confirmation()
         render()
 
     def on_edit(_event: ft.ControlEvent) -> None:
-        # Preserve interview answers but invalidate confirmation
+        # Preserve interview answers and allow the farmer to revise any answer.
         if state.interview_state and state.interview_state.answers:
             state.interview_state.invalidate_confirmation()
-            state.view = "conversation"
+            state.editing_interview = True
+            state.interview_display_index = 0
+            state.view = "interview"
             render()
             return
         state.view = "compose"
