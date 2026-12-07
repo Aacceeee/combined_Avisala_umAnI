@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import flet as ft
-import farmer_dashboard as dashboard
+from . import farmer_dashboard as dashboard
 
 
 FRAME_WIDTH = 393

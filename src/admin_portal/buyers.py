@@ -85,7 +85,7 @@ def _search_field(
                     ),
                     text_vertical_align=ft.VerticalAlignment.CENTER,
                     offset=ft.Offset(0, 0.12),
-                    border=ft.NoInputBorder(),
+                    border=ft.InputBorder.NONE,
                     content_padding=0,
                     filled=False,
                     dense=True,
@@ -103,6 +103,8 @@ def _status_style(buyer: AdminBuyer) -> tuple[str, str, ft.Icons, str]:
         return "#347500", "#173D12", ft.Icons.VERIFIED_USER, "Verified"
     if status == "pending":
         return "#FF8A00", "#FF8A00", ft.Icons.HOURGLASS_TOP, "Pending"
+    if status == "no offer":
+        return "#555555", "#434543", ft.Icons.BLOCK, "No Offer"
     return "#555555", "#434543", ft.Icons.BLOCK, "Inactive"
 
 

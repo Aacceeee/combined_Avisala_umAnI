@@ -15,6 +15,9 @@ class PendingOffer:
     last_updated: str
     buyer_identifier: str | None = None
     requirements: str = ""
+    offer_id: str | None = None
+    buyer_profile_id: str | None = None
+    status: str = "Pending Admin Verification"
 
 
 @dataclass(frozen=True)
@@ -27,6 +30,9 @@ class ManagedOffer:
     last_updated: str
     payment_conditions: str = ""
     requirements: str = ""
+    offer_id: str | None = None
+    buyer_profile_id: str | None = None
+    submitted_at: str | None = None
 
 
 SAMPLE_MANAGED_OFFERS = [
@@ -75,6 +81,8 @@ class AdminBuyer:
     offer_submitted: bool = False
     account_identifier: str = ""
     offer_requirements: str | None = None
+    buyer_profile_id: str | None = None
+    geocoding_status: str = "pending"
 
 
 def search_buyers(buyers: Sequence[AdminBuyer], query: str) -> list[AdminBuyer]:

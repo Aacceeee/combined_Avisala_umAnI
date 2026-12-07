@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import flet as ft
 
-from navigation_palette import (
+from .navigation_palette import (
     NAV_ACTIVE,
     NAV_BORDER,
     NAV_MUTED,
@@ -419,12 +419,11 @@ def build_mobile_harvest(
                             ),
                             text_vertical_align=ft.VerticalAlignment.CENTER,
                             cursor_color="#336A09",
-                            border=ft.NoInputBorder(),
+                            border=ft.InputBorder.NONE,
                             content_padding=0,
                             filled=False,
                             dense=True,
                             on_change=on_quantity_change,
-                            text_input_action=ft.TextInputAction.DONE,
                             on_submit=on_next,
                         ),
                         ft.Text(
@@ -797,12 +796,11 @@ def desktop_quantity_field(
                     ),
                     text_vertical_align=ft.VerticalAlignment.CENTER,
                     cursor_color="#336A09",
-                    border=ft.NoInputBorder(),
+                    border=ft.InputBorder.NONE,
                     content_padding=0,
                     filled=False,
                     dense=True,
                     on_change=on_change,
-                    text_input_action=ft.TextInputAction.DONE,
                     on_submit=on_submit,
                 ),
                 ft.Text(
@@ -1015,7 +1013,11 @@ def show_feedback(page: ft.Page, message: str) -> None:
     )
 
 
-def main(page: ft.Page, *, on_continue=None) -> None:
+def main(
+    page: ft.Page,
+    *,
+    on_continue: Callable[[Decimal], None] | None = None,
+) -> None:
     page.padding = 0
     page.spacing = 0
     page.bgcolor = "#337302"
@@ -1029,15 +1031,15 @@ def main(page: ft.Page, *, on_continue=None) -> None:
     def on_next(_event: ft.ControlEvent) -> None:
         quantity_text = form_state.quantity.strip()
         try:
-            quantity = float(quantity_text)
-        except ValueError:
+            quantity = Decimal(quantity_text)
+        except InvalidOperation:
             show_feedback(page, "Enter a harvest quantity greater than 0 kg.")
             return
-        if not math.isfinite(quantity) or quantity <= 0:
+        if not quantity.is_finite() or quantity <= 0:
             show_feedback(page, "Enter a harvest quantity greater than 0 kg.")
             return
         if on_continue:
-            on_continue(_event)
+            on_continue(quantity)
             return
         show_feedback(page, "Harvest quantity is valid for this session.")
 

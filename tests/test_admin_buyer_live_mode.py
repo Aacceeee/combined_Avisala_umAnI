@@ -1,0 +1,718 @@
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(
+    0,
+    str(Path(__file__).resolve().parents[1] / "src" / "farmer_portal"),
+)
+
+import flet as ft
+import pytest
+
+import account_preview
+import offer_preview
+from admin_portal import (
+    buyer_details,
+    buyers,
+    common,
+    data,
+    login,
+    offer_management,
+    offer_verification,
+    pending_offer_submissions,
+)
+from admin_portal.buyer_details import _has_submitted_offer
+from admin_portal.buyer_repository import SupabaseBuyerRepository
+from admin_portal.data import AdminBuyer
+
+
+class FakePage:
+    def __init__(self) -> None:
+        self.width = 1366
+        self.height = 900
+        self.dialogs = []
+        self.updates = 0
+
+    def add(self, *_controls) -> None:
+        pass
+
+    def update(self) -> None:
+        self.updates += 1
+
+    def show_dialog(self, dialog) -> None:
+        self.dialogs.append(dialog)
+
+    def pop_dialog(self) -> None:
+        self.dialogs.pop()
+
+
+class FakeRpcQuery:
+    def __init__(self, database, name: str, params: dict | None) -> None:
+        self.database = database
+        self.name = name
+        self.params = params
+
+    def execute(self):
+        if self.name == "admin_list_buyers":
+            self.database.list_calls += 1
+            return SimpleNamespace(data=[dict(self.database.record)])
+        if self.name == "admin_review_buyer":
+            if self.database.fail_review:
+                raise RuntimeError("RPC rejected the request")
+            self.database.record["verification_status"] = self.params["new_status"]
+            self.database.record["rejection_reason"] = self.params["reason"]
+            return SimpleNamespace(data=None)
+        if self.name == "admin_set_buyer_active":
+            if self.database.fail_activation:
+                raise RuntimeError("RPC rejected the request")
+            self.database.record["is_active"] = self.params["new_is_active"]
+            return SimpleNamespace(data=None)
+        if self.name == "admin_review_offer":
+            if self.database.fail_offer_review:
+                raise RuntimeError("RPC rejected the request")
+            self.database.record["offer_status"] = self.params["new_status"]
+            self.database.record["status_note"] = self.params["note"]
+            return SimpleNamespace(data=None)
+        raise AssertionError(f"Unexpected RPC: {self.name}")
+
+
+class FakeSupabase:
+    def __init__(
+        self,
+        record: dict,
+        *,
+        fail_review: bool = False,
+        fail_activation: bool = False,
+        fail_offer_review: bool = False,
+    ) -> None:
+        self.record = record
+        self.fail_review = fail_review
+        self.fail_activation = fail_activation
+        self.fail_offer_review = fail_offer_review
+        self.list_calls = 0
+        self.calls = []
+
+    def rpc(self, name: str, params: dict | None = None) -> FakeRpcQuery:
+        self.calls.append((name, params))
+        return FakeRpcQuery(self, name, params)
+
+
+@pytest.fixture
+def captured_screens(monkeypatch):
+    captured = {
+        "buyer_lists": [],
+        "buyer_details": [],
+        "offer_actions": [],
+        "managed_offers": [],
+        "pending_offers": [],
+    }
+
+    monkeypatch.setattr(
+        common,
+        "desktop_background",
+        lambda _width, _height, _screen: ft.Container(),
+    )
+
+    def show_buyers(_width, _height, visible_buyers, **kwargs):
+        captured["buyer_lists"].append(
+            (list(visible_buyers), kwargs["total_count"])
+        )
+        return ft.Container()
+
+    def show_buyer_details(_width, _height, buyer, **kwargs):
+        captured["buyer_details"].append({"buyer": buyer, **kwargs})
+        return ft.Container()
+
+    def show_offer_actions(*_args, **kwargs):
+        captured["offer_actions"].append(
+            {"offers": list(_args[2]), **kwargs}
+        )
+        return ft.Container()
+
+    def show_managed_offers(_width, _height, offers, **kwargs):
+        captured["managed_offers"].append((list(offers), kwargs))
+        return ft.Container()
+
+    def show_pending_offers(_width, _height, offers, **kwargs):
+        captured["pending_offers"].append((list(offers), kwargs))
+        return ft.Container()
+
+    monkeypatch.setattr(buyers, "desktop_screen", show_buyers)
+    monkeypatch.setattr(buyer_details, "desktop_screen", show_buyer_details)
+    monkeypatch.setattr(offer_verification, "desktop_screen", show_offer_actions)
+    monkeypatch.setattr(offer_management, "desktop_screen", show_managed_offers)
+    monkeypatch.setattr(
+        pending_offer_submissions,
+        "desktop_screen",
+        show_pending_offers,
+    )
+    return captured
+
+
+def _rpc_record(**overrides) -> dict:
+    record = {
+        "buyer_profile_id": "buyer-profile-id",
+        "user_id": "auth-user-id",
+        "business_name": "Pili Rice Mill",
+        "business_type": "Rice Mill",
+        "address": "Pili, Camarines Sur",
+        "contact_number": "09123456789",
+        "verification_status": "Pending Verification",
+        "rejection_reason": "Old reason",
+        "is_active": True,
+        "email": "pili@example.com",
+        "offer_id": None,
+        "offer_status": None,
+        "buying_price_per_kg": None,
+        "max_accepted_quantity_kg": None,
+        "payment_method": None,
+        "requirements": None,
+        "submitted_at": None,
+        "status_note": None,
+    }
+    record.update(overrides)
+    return record
+
+
+def _feedback_text(page: FakePage) -> str:
+    return page.dialogs[-1].content.value
+
+
+def test_supplied_repository_is_used_without_sample_buyers(
+    monkeypatch, captured_screens
+) -> None:
+    buyer = AdminBuyer(
+        "Live Rice Mill",
+        "Rice Mill",
+        True,
+        "No Offer",
+        account_identifier="auth-user-id",
+        buyer_profile_id="buyer-profile-id",
+    )
+
+    class RecordingRepository:
+        calls = 0
+
+        def list_buyers(self):
+            self.calls += 1
+            return [buyer]
+
+        def add_buyer(self, _buyer):
+            raise AssertionError("Unexpected add")
+
+        def update_buyer(self, _previous, _updated):
+            raise AssertionError("Unexpected update")
+
+    repository = RecordingRepository()
+    page = FakePage()
+    preview_buyer = AdminBuyer(
+        "Preview Buyer",
+        "Other",
+        True,
+        "No Offer",
+        email="preview@example.com",
+    )
+    login.main(
+        page,
+        initial_view="buyers",
+        additional_buyers=[preview_buyer],
+        repository=repository,
+    )
+
+    assert repository.calls == 2
+    assert captured_screens["buyer_lists"] == [([buyer], 1)]
+
+
+def test_live_offer_without_timestamp_is_still_displayable() -> None:
+    buyer = AdminBuyer(
+        "Live Rice Mill",
+        "Rice Mill",
+        True,
+        "Pending",
+        offer_price="₱23.50 / kg",
+        accepted_quantity="2,500 kg",
+        payment_conditions="Cash upon weighing",
+        offer_submitted=True,
+        last_confirmation=None,
+    )
+    no_offer_buyer = AdminBuyer("No Offer Buyer", "Other", True, "No Offer")
+    incomplete_offer = AdminBuyer(
+        "Incomplete Offer Buyer",
+        "Other",
+        True,
+        "Pending",
+        offer_submitted=True,
+    )
+
+    assert _has_submitted_offer(buyer) is True
+    assert _has_submitted_offer(incomplete_offer) is True
+    assert _has_submitted_offer(no_offer_buyer) is False
+    assert buyers._status_style(no_offer_buyer)[-1] == "No Offer"
+
+
+def test_live_approval_calls_rpc_and_refreshes_buyer_list(
+    monkeypatch, captured_screens
+) -> None:
+    database = FakeSupabase(_rpc_record())
+    repository = SupabaseBuyerRepository(database)
+    page = FakePage()
+    login.main(page, initial_view="buyer_details", repository=repository)
+
+    captured_screens["buyer_details"][-1]["on_approve_verification"](None)
+
+    assert database.calls == [
+        ("admin_list_buyers", None),
+        (
+            "admin_review_buyer",
+            {
+                "target_buyer_id": "buyer-profile-id",
+                "new_status": "Verified",
+                "reason": "",
+            },
+        ),
+        ("admin_list_buyers", None),
+    ]
+    assert database.list_calls == 2
+    updated = captured_screens["buyer_details"][-1]["buyer"]
+    assert updated.buyer_verification_status == "Verified"
+    assert updated.buyer_verification_reason == ""
+
+
+def test_live_rejection_requires_and_sends_admin_entered_reason(
+    monkeypatch, captured_screens
+) -> None:
+    database = FakeSupabase(_rpc_record())
+    repository = SupabaseBuyerRepository(database)
+    page = FakePage()
+    login.main(page, initial_view="buyer_details", repository=repository)
+
+    captured_screens["buyer_details"][-1]["on_reject_verification"](None)
+    rejection_dialog = page.dialogs[-1]
+    rejection_dialog.content.value = "Business permit is missing."
+    rejection_dialog.actions[1].on_click(None)
+
+    assert database.calls[1] == (
+        "admin_review_buyer",
+        {
+            "target_buyer_id": "buyer-profile-id",
+            "new_status": "Rejected",
+            "reason": "Business permit is missing.",
+        },
+    )
+    assert database.list_calls == 2
+    updated = captured_screens["buyer_details"][-1]["buyer"]
+    assert updated.buyer_verification_status == "Rejected"
+    assert updated.buyer_verification_reason == "Business permit is missing."
+
+
+def test_failed_live_review_does_not_refresh_or_report_success(
+    monkeypatch, captured_screens
+) -> None:
+    database = FakeSupabase(_rpc_record(), fail_review=True)
+    repository = SupabaseBuyerRepository(database)
+    page = FakePage()
+    login.main(page, initial_view="buyer_details", repository=repository)
+
+    captured_screens["buyer_details"][-1]["on_approve_verification"](None)
+
+    assert database.list_calls == 1
+    assert captured_screens["buyer_details"][-1]["buyer"].buyer_verification_status == (
+        "Pending Verification"
+    )
+    assert "could not be updated" in _feedback_text(page)
+
+
+def test_preview_buyer_review_still_updates_in_memory(
+    monkeypatch, captured_screens
+) -> None:
+    pending_buyer = AdminBuyer(
+        "Preview Rice Mill",
+        "Rice Mill",
+        True,
+        "No Offer",
+        buyer_verification_status="Pending Verification",
+        email="preview@example.com",
+    )
+    monkeypatch.setattr(data, "SAMPLE_BUYERS", [pending_buyer])
+    page = FakePage()
+    login.main(page, initial_view="buyer_details")
+
+    captured_screens["buyer_details"][-1]["on_approve_verification"](None)
+
+    assert captured_screens["buyer_details"][-1]["buyer"].buyer_verification_status == (
+        "Verified"
+    )
+    assert "in this preview" in _feedback_text(page)
+
+
+def test_live_edit_remains_blocked_without_update_calls(
+    monkeypatch, captured_screens
+) -> None:
+    database = FakeSupabase(_rpc_record())
+
+    class TrackingRepository(SupabaseBuyerRepository):
+        update_calls = 0
+
+        def update_buyer(self, previous, updated):
+            self.update_calls += 1
+            raise AssertionError("Live update must not be attempted")
+
+    repository = TrackingRepository(database)
+    page = FakePage()
+    login.main(page, initial_view="buyer_details", repository=repository)
+    callbacks = captured_screens["buyer_details"][-1]
+
+    callbacks["on_edit"](None)
+    assert "not available yet" in _feedback_text(page)
+
+    assert repository.update_calls == 0
+    assert database.calls == [("admin_list_buyers", None)]
+
+
+@pytest.mark.parametrize(
+    ("starting_active", "expected_active", "expected_action"),
+    [(True, False, "deactivated"), (False, True, "activated")],
+)
+def test_live_activation_changes_use_profile_id_and_refresh_without_update(
+    monkeypatch,
+    captured_screens,
+    starting_active: bool,
+    expected_active: bool,
+    expected_action: str,
+) -> None:
+    database = FakeSupabase(
+        _rpc_record(
+            is_active=starting_active,
+            verification_status="Rejected",
+            rejection_reason="Missing permit",
+            offer_id="offer-id",
+            offer_status="Pending Admin Verification",
+            buying_price_per_kg=23.5,
+            max_accepted_quantity_kg=2500,
+            payment_method="Cash upon weighing",
+            requirements="Moisture below 14%",
+        )
+    )
+
+    class TrackingRepository(SupabaseBuyerRepository):
+        update_calls = 0
+
+        def update_buyer(self, previous, updated):
+            self.update_calls += 1
+            raise AssertionError("Activation must not use update_buyer")
+
+    repository = TrackingRepository(database)
+    page = FakePage()
+    login.main(page, initial_view="buyer_details", repository=repository)
+    captured_screens["buyer_details"][-1]["on_deactivate"](None)
+
+    assert database.calls == [
+        ("admin_list_buyers", None),
+        (
+            "admin_set_buyer_active",
+            {
+                "target_buyer_id": "buyer-profile-id",
+                "new_is_active": expected_active,
+            },
+        ),
+        ("admin_list_buyers", None),
+    ]
+    assert database.list_calls == 2
+    assert repository.update_calls == 0
+
+    updated = captured_screens["buyer_details"][-1]["buyer"]
+    assert updated.active is expected_active
+    assert updated.buyer_verification_status == "Rejected"
+    assert updated.buyer_verification_reason == "Missing permit"
+    assert updated.offer_submitted is True
+    assert updated.offer_status == "Pending"
+    assert updated.offer_price == "₱23.50 / kg"
+    assert updated.accepted_quantity == "2,500 kg"
+    assert updated.payment_conditions == "Cash upon weighing"
+    assert updated.offer_requirements == "Moisture below 14%"
+    assert expected_action in _feedback_text(page)
+
+
+def test_failed_live_activation_preserves_previous_ui_state(
+    monkeypatch, captured_screens
+) -> None:
+    database = FakeSupabase(_rpc_record(), fail_activation=True)
+    repository = SupabaseBuyerRepository(database)
+    page = FakePage()
+    login.main(page, initial_view="buyer_details", repository=repository)
+    previous_screen = captured_screens["buyer_details"][-1]
+
+    previous_screen["on_deactivate"](None)
+
+    assert database.list_calls == 1
+    assert captured_screens["buyer_details"] == [previous_screen]
+    assert previous_screen["buyer"].active is True
+    assert "could not be changed" in _feedback_text(page)
+
+
+def test_inactive_buyer_details_expose_reactivation_action() -> None:
+    inactive_buyer = AdminBuyer(
+        "Inactive Rice Mill",
+        "Rice Mill",
+        False,
+        "No Offer",
+    )
+
+    actions = buyer_details._actions(
+        1,
+        inactive_buyer,
+        None,
+        None,
+        None,
+        None,
+    )
+    activation_button = actions.controls[-1].controls[1]
+
+    assert activation_button.content.controls[1].value == "Reactivate"
+
+
+def test_preview_deactivation_and_reactivation_keep_account_and_buyer_in_sync(
+    monkeypatch, captured_screens
+) -> None:
+    preview_account = account_preview.PreviewAccount(
+        "buyer",
+        "buyer.preview.activation-test",
+        "preview-password",
+        verification_status="Rejected",
+        business_name="Preview Rice Mill",
+        business_type="Rice Mill",
+        email="activation-preview@example.com",
+    )
+    monkeypatch.setitem(
+        account_preview.ACCOUNTS,
+        preview_account.identifier,
+        preview_account,
+    )
+    preview_buyer = AdminBuyer(
+        business_name=preview_account.business_name,
+        business_type=preview_account.business_type,
+        active=True,
+        offer_status="Pending",
+        offer_price="₱23.50 / kg",
+        accepted_quantity="2,500 kg",
+        payment_conditions="Cash upon weighing",
+        buyer_verification_status="Rejected",
+        buyer_verification_reason="Missing permit",
+        offer_submitted=True,
+        account_identifier=preview_account.identifier,
+        offer_requirements="Moisture below 14%",
+    )
+    monkeypatch.setattr(data, "SAMPLE_BUYERS", [preview_buyer])
+    page = FakePage()
+    login.main(page, initial_view="buyer_details")
+
+    captured_screens["buyer_details"][-1]["on_deactivate"](None)
+
+    deactivated = captured_screens["buyer_details"][-1]["buyer"]
+    assert preview_account.active is False
+    assert deactivated.active is False
+    assert deactivated.buyer_verification_status == "Rejected"
+    assert deactivated.buyer_verification_reason == "Missing permit"
+    assert deactivated.offer_status == "Pending"
+    assert deactivated.offer_price == "₱23.50 / kg"
+    assert deactivated.accepted_quantity == "2,500 kg"
+    assert deactivated.payment_conditions == "Cash upon weighing"
+    assert deactivated.offer_requirements == "Moisture below 14%"
+    assert "deactivated in this preview" in _feedback_text(page)
+
+    captured_screens["buyer_details"][-1]["on_deactivate"](None)
+
+    reactivated = captured_screens["buyer_details"][-1]["buyer"]
+    assert preview_account.active is True
+    assert reactivated.active is True
+    assert reactivated.buyer_verification_status == "Rejected"
+    assert reactivated.buyer_verification_reason == "Missing permit"
+    assert reactivated.offer_status == "Pending"
+    assert reactivated.offer_price == "₱23.50 / kg"
+    assert reactivated.accepted_quantity == "2,500 kg"
+    assert reactivated.payment_conditions == "Cash upon weighing"
+    assert reactivated.offer_requirements == "Moisture below 14%"
+    assert "activated in this preview" in _feedback_text(page)
+
+
+def test_live_offer_management_uses_current_supabase_offers_without_samples(
+    monkeypatch, captured_screens
+) -> None:
+    record = _rpc_record(
+        offer_id="current-offer-id",
+        offer_status="Pending Admin Verification",
+        buying_price_per_kg=23.5,
+        max_accepted_quantity_kg=2500,
+        payment_method="Cash upon weighing",
+        requirements="Clean and dry palay",
+        submitted_at="2026-12-03T10:00:00Z",
+    )
+    database = FakeSupabase(record)
+    repository = SupabaseBuyerRepository(database)
+    page = FakePage()
+    login.main(page, initial_view="offer_management", repository=repository)
+
+    [offer] = captured_screens["managed_offers"][-1][0]
+    assert offer.offer_id == "current-offer-id"
+    assert offer.buyer_profile_id == "buyer-profile-id"
+    assert offer.status == "Pending Admin Verification"
+    assert offer.buying_price == "₱23.50 / kg"
+    assert offer.accepted_quantity == "2,500 kg"
+    assert offer.payment_conditions == "Cash upon weighing"
+    assert offer.requirements == "Clean and dry palay"
+    assert offer.submitted_at == "2026-12-03T10:00:00Z"
+    assert offer.last_updated == ""
+    assert database.calls == [
+        ("admin_list_buyers", None),
+        ("admin_list_buyers", None),
+    ]
+
+
+def test_live_pending_offer_list_uses_only_current_pending_offers(
+    monkeypatch, captured_screens
+) -> None:
+    database = FakeSupabase(
+        _rpc_record(
+            offer_id="current-offer-id",
+            offer_status="Pending Admin Verification",
+            buying_price_per_kg=23.5,
+            max_accepted_quantity_kg=2500,
+            payment_method="Cash upon weighing",
+            requirements="Clean and dry palay",
+            submitted_at="2026-12-03T10:00:00Z",
+        )
+    )
+    page = FakePage()
+    login.main(
+        page,
+        initial_view="pending_submissions",
+        repository=SupabaseBuyerRepository(database),
+    )
+
+    [offer] = captured_screens["pending_offers"][-1][0]
+
+    assert offer.offer_id == "current-offer-id"
+    assert offer.buyer_profile_id == "buyer-profile-id"
+    assert offer.status == "Pending Admin Verification"
+    assert offer.last_updated == ""
+    assert database.list_calls == 2
+
+
+@pytest.mark.parametrize(
+    ("action", "new_status", "success_message"),
+    [
+        ("on_approve", "Verified", "Offer approved."),
+        ("on_return", "Needs Confirmation", "Offer returned for correction."),
+    ],
+)
+def test_live_offer_review_uses_offer_id_and_refreshes_records(
+    monkeypatch,
+    captured_screens,
+    action: str,
+    new_status: str,
+    success_message: str,
+) -> None:
+    database = FakeSupabase(
+        _rpc_record(
+            offer_id="current-offer-id",
+            offer_status="Pending Admin Verification",
+            buying_price_per_kg=23.5,
+            max_accepted_quantity_kg=2500,
+            payment_method="Cash upon weighing",
+            requirements="Clean and dry palay",
+            submitted_at="2026-12-03T10:00:00Z",
+        )
+    )
+    page = FakePage()
+    login.main(
+        page,
+        initial_view="offers",
+        repository=SupabaseBuyerRepository(database),
+    )
+    callbacks = captured_screens["offer_actions"][-1]
+
+    callbacks[action](None)
+
+    assert database.calls == [
+        ("admin_list_buyers", None),
+        ("admin_list_buyers", None),
+        (
+            "admin_review_offer",
+            {
+                "target_offer_id": "current-offer-id",
+                "new_status": new_status,
+                "note": None,
+            },
+        ),
+        ("admin_list_buyers", None),
+    ]
+    assert database.record["offer_status"] == new_status
+    assert database.list_calls == 3
+    assert captured_screens["offer_actions"][-1]["offers"] == []
+    assert _feedback_text(page) == success_message
+
+
+def test_failed_live_offer_review_keeps_pending_status_and_does_not_refresh(
+    monkeypatch, captured_screens
+) -> None:
+    database = FakeSupabase(
+        _rpc_record(
+            offer_id="current-offer-id",
+            offer_status="Pending Admin Verification",
+            buying_price_per_kg=23.5,
+            max_accepted_quantity_kg=2500,
+            payment_method="Cash upon weighing",
+            requirements="Clean and dry palay",
+            submitted_at="2026-12-03T10:00:00Z",
+        ),
+        fail_offer_review=True,
+    )
+    page = FakePage()
+    login.main(
+        page,
+        initial_view="offers",
+        repository=SupabaseBuyerRepository(database),
+    )
+    original_screen = captured_screens["offer_actions"][-1]
+
+    original_screen["on_approve"](None)
+
+    assert database.calls[-1] == (
+        "admin_review_offer",
+        {
+            "target_offer_id": "current-offer-id",
+            "new_status": "Verified",
+            "note": None,
+        },
+    )
+    assert database.record["offer_status"] == "Pending Admin Verification"
+    assert database.list_calls == 2
+    assert captured_screens["offer_actions"] == [original_screen]
+    assert "could not be completed" in _feedback_text(page)
+
+
+def test_preview_offer_review_still_uses_preview_store(
+    monkeypatch, captured_screens
+) -> None:
+    monkeypatch.setattr(offer_preview, "_OFFERS", {})
+    monkeypatch.setattr(data, "SAMPLE_PENDING_OFFERS", [])
+    preview_offer = offer_preview.save_offer(
+        "preview-buyer",
+        buying_price="22.50",
+        accepted_quantity="1500",
+        payment_method="Cash upon weighing",
+        requirements="Clean and dry",
+    )
+    page = FakePage()
+    login.main(page, initial_view="offers")
+    initial_screen = captured_screens["offer_actions"][-1]
+    [pending_offer] = initial_screen["offers"]
+
+    initial_screen["on_select"](pending_offer)(None)
+    captured_screens["offer_actions"][-1]["on_approve"](None)
+
+    assert offer_preview.get_offer(preview_offer.buyer_identifier).status == (
+        offer_preview.VERIFIED
+    )
+    assert "frontend preview" in _feedback_text(page)

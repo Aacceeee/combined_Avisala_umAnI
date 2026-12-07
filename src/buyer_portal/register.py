@@ -26,7 +26,7 @@ def _field(label: str, key: str, hint: str, values: dict[str, str], scale: float
                 content=ft.TextField(
                     value=values.get(key, ""), hint_text=hint, expand=True, height=40 * scale,
                     text_size=13 * scale, color="#173D12", hint_style=ft.TextStyle(color="#888888"),
-                    border=ft.NoInputBorder(), content_padding=0, dense=True,
+                    border=ft.InputBorder.NONE, content_padding=0, dense=True,
                     text_vertical_align=ft.VerticalAlignment.CENTER, password=password,
                     can_reveal_password=password, keyboard_type=keyboard_type,
                     on_change=lambda event, field_key=key: on_change(field_key, event),
@@ -73,7 +73,7 @@ def build_screen(width: float, height: float, values: dict[str, str], *, on_chan
                     value=values.get("business_type") or None,
                     options=[ft.DropdownOption(key=kind, text=kind) for kind in BUSINESS_TYPES],
                     hint_text="Select business type...", expand=True, text_size=13 * scale,
-                    border=ft.NoInputBorder(), content_padding=0, height=40 * scale, dense=True,
+                    border=ft.InputBorder.NONE, content_padding=0, height=40 * scale, dense=True,
                     offset=ft.Offset(0, 0.14),
                     on_select=lambda event: on_change("business_type", event),
                 ),
@@ -82,6 +82,7 @@ def build_screen(width: float, height: float, values: dict[str, str], *, on_chan
         _field("Address / Location", "address", "Enter address or location...", values, scale, on_change),
     ]
     contact_fields = [
+        _field("Full Name", "full_name", "Enter account holder's full name...", values, scale, on_change),
         _field("Contact Number", "contact_number", "Enter phone number...", values, scale, on_change,
                keyboard_type=ft.KeyboardType.PHONE),
         _field("Email Address", "email", "Enter email address...", values, scale, on_change,

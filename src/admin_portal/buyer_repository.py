@@ -1,9 +1,13 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from dataclasses import replace
+from decimal import Decimal, InvalidOperation
 from typing import Protocol
 
-from admin_portal.data import AdminBuyer
+from supabase import Client
+
+from admin_portal.data import AdminBuyer, PendingOffer
 
 
 class BuyerRepository(Protocol):
@@ -12,6 +16,10 @@ class BuyerRepository(Protocol):
     def add_buyer(self, buyer: AdminBuyer) -> None: ...
 
     def update_buyer(self, previous: AdminBuyer, updated: AdminBuyer) -> None: ...
+
+    def set_buyer_active(
+        self, buyer_profile_id: str | None, active: bool
+    ) -> None: ...
 
 
 class InMemoryBuyerRepository:
@@ -55,9 +63,250 @@ class InMemoryBuyerRepository:
 
         self._buyers[index] = updated
 
+    def set_buyer_active(
+        self, buyer_profile_id: str | None, active: bool
+    ) -> None:
+        if not buyer_profile_id:
+            raise ValueError("A buyer profile ID is required to change activation.")
+        if not isinstance(active, bool):
+            raise ValueError("Buyer activation must be a boolean.")
+
+        index = next(
+            (
+                index
+                for index, buyer in enumerate(self._buyers)
+                if buyer.buyer_profile_id == buyer_profile_id
+            ),
+            None,
+        )
+        if index is None:
+            raise KeyError("The buyer profile record was not found.")
+
+        self._buyers[index] = replace(self._buyers[index], active=active)
+
 
 def _buyer_identity(buyer: AdminBuyer) -> tuple[str, str]:
     identifier = buyer.account_identifier.strip().casefold()
     if identifier:
         return "account", identifier
     return "email", buyer.email.strip().casefold()
+
+
+_OFFER_STATUS_MAP = {
+    "Pending Admin Verification": "Pending",
+    "Verified": "Verified",
+    "Needs Confirmation": "Needs Confirmation",
+}
+_ADMIN_OFFER_STATUSES = {
+    "Pending Admin Verification",
+    "Verified",
+    "Needs Confirmation",
+}
+
+
+def _format_offer_price(value: object) -> str | None:
+    if value is None:
+        return None
+    return f"₱{float(value):,.2f} / kg"
+
+
+def _format_accepted_quantity(value: object) -> str | None:
+    if value is None:
+        return None
+    return f"{int(value):,} kg"
+
+
+def _map_admin_buyer(record: Mapping[str, object]) -> AdminBuyer:
+    user_id = record["user_id"]
+    if user_id is None:
+        raise ValueError("admin_list_buyers returned a buyer without user_id.")
+
+    is_active = record["is_active"]
+    if not isinstance(is_active, bool):
+        raise ValueError("admin_list_buyers returned an invalid is_active value.")
+
+    has_offer = record.get("offer_id") is not None
+    if has_offer:
+        offer_status = record.get("offer_status")
+        try:
+            offer_status = _OFFER_STATUS_MAP[offer_status]
+        except KeyError:
+            raise ValueError(
+                f"admin_list_buyers returned an unsupported offer status: {offer_status!r}."
+            ) from None
+        offer_price = _format_offer_price(record.get("buying_price_per_kg"))
+        accepted_quantity = _format_accepted_quantity(
+            record.get("max_accepted_quantity_kg")
+        )
+        payment_conditions = record.get("payment_method")
+        offer_requirements = record.get("requirements")
+    else:
+        offer_status = "No Offer"
+        offer_price = None
+        accepted_quantity = None
+        payment_conditions = None
+        offer_requirements = None
+
+    return AdminBuyer(
+        business_name=record["business_name"],
+        business_type=record["business_type"],
+        active=is_active,
+        offer_status=offer_status,
+        address=record.get("address") or "",
+        contact_number=record.get("contact_number") or "",
+        email=record.get("email") or "",
+        offer_price=offer_price,
+        accepted_quantity=accepted_quantity,
+        payment_conditions=payment_conditions,
+        buyer_verification_status=record["verification_status"],
+        buyer_verification_reason=record.get("rejection_reason") or "",
+        offer_submitted=has_offer,
+        account_identifier=str(user_id),
+        offer_requirements=offer_requirements,
+        buyer_profile_id=(
+            str(record["buyer_profile_id"])
+            if record.get("buyer_profile_id") is not None
+            else None
+        ),
+        geocoding_status=record.get("geocoding_status") or "pending",
+    )
+
+
+def _map_admin_offer(record: Mapping[str, object]) -> PendingOffer:
+    offer_id = record.get("offer_id")
+    if offer_id is None or not str(offer_id):
+        raise ValueError("admin_list_buyers returned an offer without offer_id.")
+
+    buyer_profile_id = record.get("buyer_profile_id")
+    status = record.get("offer_status")
+    if status not in _ADMIN_OFFER_STATUSES:
+        raise ValueError(
+            f"admin_list_buyers returned an unsupported offer status: {status!r}."
+        )
+
+    try:
+        buying_price = Decimal(str(record["buying_price_per_kg"]))
+        accepted_quantity = Decimal(str(record["max_accepted_quantity_kg"]))
+    except (InvalidOperation, KeyError, TypeError, ValueError) as error:
+        raise ValueError(
+            "admin_list_buyers returned invalid offer price or quantity."
+        ) from error
+    if not buying_price.is_finite() or not accepted_quantity.is_finite():
+        raise ValueError(
+            "admin_list_buyers returned invalid offer price or quantity."
+        )
+
+    submitted_at = record.get("submitted_at")
+    quantity_text = format(accepted_quantity, ",f")
+    if "." in quantity_text:
+        quantity_text = quantity_text.rstrip("0").rstrip(".")
+    return PendingOffer(
+        buyer_name=str(record.get("business_name") or ""),
+        business_type=str(record.get("business_type") or ""),
+        buying_price=f"₱{buying_price:,.2f} / kg",
+        accepted_quantity=f"{quantity_text} kg",
+        payment_conditions=str(record.get("payment_method") or ""),
+        submitted_at=str(submitted_at) if submitted_at is not None else "",
+        last_updated="",
+        requirements=str(record.get("requirements") or ""),
+        offer_id=str(offer_id),
+        buyer_profile_id=(
+            str(buyer_profile_id) if buyer_profile_id is not None else None
+        ),
+        status=str(status),
+    )
+
+
+class SupabaseBuyerRepository:
+    def __init__(self, supabase: Client) -> None:
+        self._supabase = supabase
+
+    def _list_admin_buyer_records(self) -> list[Mapping[str, object]]:
+        response = self._supabase.rpc("admin_list_buyers").execute()
+        records = response.data
+        if not isinstance(records, list):
+            raise TypeError("admin_list_buyers returned an invalid response.")
+        if any(not isinstance(record, Mapping) for record in records):
+            raise TypeError("admin_list_buyers returned an invalid buyer record.")
+        return records
+
+    def list_buyers(self) -> list[AdminBuyer]:
+        return [
+            _map_admin_buyer(record)
+            for record in self._list_admin_buyer_records()
+        ]
+
+    def list_offers(self) -> list[PendingOffer]:
+        return [
+            _map_admin_offer(record)
+            for record in self._list_admin_buyer_records()
+            if record.get("offer_id") is not None
+        ]
+
+    def review_buyer(
+        self,
+        buyer_profile_id: str | None,
+        new_status: str,
+        reason: str = "",
+    ) -> None:
+        if not buyer_profile_id:
+            raise ValueError("A buyer profile ID is required for verification.")
+        if new_status not in {"Verified", "Rejected"}:
+            raise ValueError(f"Unsupported buyer verification status: {new_status}.")
+        if new_status == "Rejected" and not reason.strip():
+            raise ValueError("A rejection reason is required.")
+
+        self._supabase.rpc(
+            "admin_review_buyer",
+            {
+                "target_buyer_id": buyer_profile_id,
+                "new_status": new_status,
+                "reason": reason.strip() if new_status == "Rejected" else "",
+            },
+        ).execute()
+
+    def set_buyer_active(
+        self, buyer_profile_id: str | None, active: bool
+    ) -> None:
+        if not buyer_profile_id:
+            raise ValueError("A buyer profile ID is required to change activation.")
+        if not isinstance(active, bool):
+            raise ValueError("Buyer activation must be a boolean.")
+
+        self._supabase.rpc(
+            "admin_set_buyer_active",
+            {
+                "target_buyer_id": buyer_profile_id,
+                "new_is_active": active,
+            },
+        ).execute()
+
+    def review_offer(
+        self,
+        offer_id: str | None,
+        new_status: str,
+        note: str | None = None,
+    ) -> None:
+        if not offer_id:
+            raise ValueError("An offer ID is required for offer review.")
+        if new_status not in {"Verified", "Needs Confirmation"}:
+            raise ValueError(f"Unsupported offer review status: {new_status}.")
+
+        self._supabase.rpc(
+            "admin_review_offer",
+            {
+                "target_offer_id": offer_id,
+                "new_status": new_status,
+                "note": note,
+            },
+        ).execute()
+
+    def add_buyer(self, buyer: AdminBuyer) -> None:
+        raise NotImplementedError(
+            "Adding buyers through Supabase is not supported by the current RPC."
+        )
+
+    def update_buyer(self, previous: AdminBuyer, updated: AdminBuyer) -> None:
+        raise NotImplementedError(
+            "Updating buyers through Supabase is not supported by the current RPC."
+        )

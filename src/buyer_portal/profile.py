@@ -722,16 +722,6 @@ def _edit_profile_card(
 
     def field(label: str, key: str, hint: str, *, keyboard_type=None) -> list[ft.Control]:
         field_controls: list[ft.Control] = []
-        input_border = {
-            ft.ControlState.DEFAULT: ft.OutlineInputBorder(
-                border_radius=24 * scale,
-                side=ft.BorderSide(width=1.2 * scale, color="#2E6908"),
-            ),
-            ft.ControlState.FOCUSED: ft.OutlineInputBorder(
-                border_radius=24 * scale,
-                side=ft.BorderSide(width=1.5 * scale, color="#1E5100"),
-            ),
-        }
         if label:
             field_controls.append(
                 ft.Text(
@@ -754,7 +744,12 @@ def _edit_profile_card(
                 hint_style=ft.TextStyle(color="#9BA696", size=13 * scale),
                 filled=True,
                 fill_color="#FFF9F8",
-                border=input_border,
+                border=ft.InputBorder.OUTLINE,
+                border_radius=24 * scale,
+                border_width=1.2 * scale,
+                border_color="#2E6908",
+                focused_border_width=1.5 * scale,
+                focused_border_color="#1E5100",
                 content_padding=ft.Padding.symmetric(horizontal=12 * scale, vertical=10 * scale),
                 height=44 * scale,
                 dense=True,

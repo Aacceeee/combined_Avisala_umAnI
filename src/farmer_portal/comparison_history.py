@@ -4,10 +4,10 @@ from collections.abc import Callable
 from pathlib import Path
 
 import flet as ft
-import ai_assistant as assistant
-import farmer_dashboard as dashboard
-import comparison_records
-from navigation_palette import (
+from . import ai_assistant as assistant
+from . import farmer_dashboard as dashboard
+from . import comparison_records
+from .navigation_palette import (
     NAV_ACTIVE,
     NAV_BORDER,
     NAV_MUTED,

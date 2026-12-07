@@ -11,6 +11,7 @@ if __package__ in (None, ""):
 import flet as ft
 
 from admin_portal import common
+from admin_portal.buyer_repository import BuyerRepository
 
 
 FRAME_WIDTH = common.FRAME_WIDTH
@@ -57,7 +58,7 @@ def _login_field(
         ),
         text_vertical_align=ft.VerticalAlignment.CENTER,
         offset=ft.Offset(0, 0.14),
-        border=ft.NoInputBorder(),
+        border=ft.InputBorder.NONE,
         content_padding=0,
         filled=False,
         dense=True,
@@ -386,6 +387,7 @@ def main(
     initial_view: str = "login",
     additional_buyers=None,
     on_shared_logout=None,
+    repository: BuyerRepository | None = None,
 ) -> None:
     from admin_portal import (
         buyer_details as buyer_details_screen,
@@ -398,11 +400,15 @@ def main(
         settings as settings_screen,
     )
     from admin_portal.register_buyer import BuyerRegistrationState
-    from admin_portal.buyer_repository import InMemoryBuyerRepository
+    from admin_portal.buyer_repository import (
+        InMemoryBuyerRepository,
+        SupabaseBuyerRepository,
+    )
     from admin_portal.buyer_viewmodel import BuyerRecordsViewModel
     from admin_portal.data import (
         AdminActivity,
         AdminBuyer,
+        ManagedOffer,
         PendingOffer,
         SAMPLE_MANAGED_OFFERS,
         SAMPLE_ACTIVITIES,
@@ -415,19 +421,37 @@ def main(
     common.configure_page(page, "umAnI – Admin Login")
     state = AdminLoginState()
     sample_pending_offers = list(SAMPLE_PENDING_OFFERS)
-    buyer_repository = InMemoryBuyerRepository(
-        [*SAMPLE_BUYERS, *(additional_buyers or ())]
+    live_buyer_mode = repository is not None
+    buyer_repository = (
+        repository
+        if repository is not None
+        else InMemoryBuyerRepository(
+            [*SAMPLE_BUYERS, *(additional_buyers or ())]
+        )
     )
     buyer_viewmodel = BuyerRecordsViewModel(buyer_repository)
-    buyers = buyer_repository.list_buyers()
-    buyer_total = {"value": 28 + len(additional_buyers or ())}
+    buyer_load_failed = False
+    try:
+        buyers = buyer_repository.list_buyers()
+    except Exception:
+        if not live_buyer_mode:
+            raise
+        buyers = []
+        buyer_load_failed = True
+    buyer_total = {
+        "value": len(buyers)
+        if live_buyer_mode
+        else 28 + len(additional_buyers or ())
+    }
     edit_buyer_state = {"value": BuyerRegistrationState()}
     settings_page = {"value": "main"}
     password_change_state = {"current": "", "new": "", "confirm": ""}
     selected_pending_offer = {"value": None}
     pending_return_view = {"name": "offers"}
     offer_management_state = {"status": "All", "query": "", "business_type": "All Types"}
-    current_buyer = {"value": buyers[0]}
+    live_offers: list[PendingOffer] = []
+    live_offers_loaded = False
+    current_buyer = {"value": buyers[0] if buyers else None}
     buyer_query = {"text": ""}
     activities = list(SAMPLE_ACTIVITIES)
     counts = {"active_offers": 24}
@@ -437,6 +461,8 @@ def main(
 
     def refresh_buyers() -> None:
         buyers[:] = buyer_repository.list_buyers()
+        if live_buyer_mode:
+            buyer_total["value"] = len(buyers)
 
     def buyer_for_identifier(identifier: str) -> AdminBuyer | None:
         key = identifier.strip().casefold()
@@ -469,7 +495,40 @@ def main(
     def format_offer_quantity(value: str) -> str:
         return f"{int(value):,} kg"
 
+    def refresh_live_offers() -> bool:
+        nonlocal live_offers, live_offers_loaded
+        if not isinstance(buyer_repository, SupabaseBuyerRepository):
+            return False
+        try:
+            refreshed_offers = buyer_repository.list_offers()
+        except Exception:
+            live_offers_loaded = False
+            return False
+        live_offers = refreshed_offers
+        live_offers_loaded = True
+        return True
+
+    def ensure_live_offers_loaded() -> bool:
+        if live_offers_loaded:
+            return True
+        if refresh_live_offers():
+            return True
+        common.show_feedback(
+            page,
+            "Offer records could not be loaded. Please try again.",
+        )
+        return False
+
     def pending_offers() -> list[PendingOffer]:
+        if live_buyer_mode:
+            if not ensure_live_offers_loaded():
+                return []
+            return [
+                offer
+                for offer in live_offers
+                if offer.status == "Pending Admin Verification"
+            ]
+
         shared = []
         for record in offer_preview.all_offers():
             if record.status != offer_preview.PENDING_ADMIN_VERIFICATION:
@@ -494,7 +553,27 @@ def main(
             )
         return [*sample_pending_offers, *shared]
 
-    def managed_offers():
+    def managed_offers() -> list[ManagedOffer]:
+        if live_buyer_mode:
+            if not ensure_live_offers_loaded():
+                return []
+            return [
+                ManagedOffer(
+                    buyer_name=offer.buyer_name,
+                    business_type=offer.business_type,
+                    status=offer.status,
+                    buying_price=offer.buying_price,
+                    accepted_quantity=offer.accepted_quantity,
+                    last_updated="",
+                    payment_conditions=offer.payment_conditions,
+                    requirements=offer.requirements,
+                    offer_id=offer.offer_id,
+                    buyer_profile_id=offer.buyer_profile_id,
+                    submitted_at=offer.submitted_at,
+                )
+                for offer in live_offers
+            ]
+
         shared = []
         for record in offer_preview.all_offers():
             buyer_name, business_type = offer_business_details(
@@ -630,6 +709,12 @@ def main(
         return lambda _event: show_buyer_details(buyer)
 
     def on_edit_buyer(_event: ft.ControlEvent) -> None:
+        if live_buyer_mode:
+            common.show_feedback(
+                page,
+                "Editing Supabase buyer records is not available yet.",
+            )
+            return
         buyer = current_buyer["value"]
         edit_buyer_state["value"] = BuyerRegistrationState(
             business_name=buyer.business_name,
@@ -658,6 +743,12 @@ def main(
         render()
 
     def on_save_edit_buyer(_event: ft.ControlEvent) -> None:
+        if live_buyer_mode:
+            common.show_feedback(
+                page,
+                "Editing Supabase buyer records is not available yet.",
+            )
+            return
         buyer = current_buyer["value"]
         form = edit_buyer_state["value"]
         values = (form.business_name.strip(), form.business_type.strip(), form.address.strip(),
@@ -701,9 +792,68 @@ def main(
 
     def on_deactivate_buyer(_event: ft.ControlEvent) -> None:
         buyer = current_buyer["value"]
+        if buyer is None:
+            common.show_feedback(page, "No buyer is selected.")
+            return
+
+        active = not buyer.active
+        if live_buyer_mode:
+            if not buyer.buyer_profile_id:
+                common.show_feedback(
+                    page,
+                    "The buyer profile ID is missing, so account status cannot be changed.",
+                )
+                return
+            try:
+                buyer_repository.set_buyer_active(buyer.buyer_profile_id, active)
+            except Exception:
+                common.show_feedback(
+                    page,
+                    "The buyer account status could not be changed. Please try again.",
+                )
+                return
+
+            try:
+                refreshed_buyers = buyer_repository.list_buyers()
+            except Exception:
+                common.show_feedback(
+                    page,
+                    "The account status was changed, but buyer records could not be refreshed.",
+                )
+                return
+
+            buyers[:] = refreshed_buyers
+            buyer_total["value"] = len(buyers)
+            updated_buyer = next(
+                (
+                    item
+                    for item in buyers
+                    if item.buyer_profile_id == buyer.buyer_profile_id
+                ),
+                None,
+            )
+            if updated_buyer is None:
+                current_buyer["value"] = None
+                current_view["name"] = "buyers"
+                render()
+                common.show_feedback(
+                    page,
+                    "The account status was changed, but the buyer was not in the refreshed list.",
+                )
+                return
+
+            current_buyer["value"] = updated_buyer
+            render()
+            action = "activated" if active else "deactivated"
+            common.show_feedback(
+                page,
+                f"{updated_buyer.business_name} was {action}.",
+            )
+            return
+
         account_identifier = buyer.account_identifier or buyer.email
         account_updated = account_preview.set_buyer_active(
-            account_identifier, False
+            account_identifier, active
         )
         if buyer.account_identifier and not account_updated:
             common.show_feedback(
@@ -711,15 +861,81 @@ def main(
                 "The buyer account could not be found in this preview.",
             )
             return
-        updated = replace(buyer, active=False)
+        updated = replace(buyer, active=active)
         buyer_viewmodel.update_buyer(buyer, updated)
         refresh_buyers()
         current_buyer["value"] = updated
         render()
-        common.show_feedback(page, f"{buyer.business_name} was deactivated in this preview.")
+        action = "activated" if active else "deactivated"
+        common.show_feedback(
+            page,
+            f"{buyer.business_name} was {action} in this preview.",
+        )
 
     def update_buyer_verification(status: str, reason: str = "") -> None:
         buyer = current_buyer["value"]
+        if live_buyer_mode:
+            if not isinstance(buyer_repository, SupabaseBuyerRepository):
+                common.show_feedback(
+                    page,
+                    "Buyer verification is not supported by this repository.",
+                )
+                return
+            if buyer is None or not buyer.buyer_profile_id:
+                common.show_feedback(
+                    page,
+                    "The buyer profile ID is missing, so verification cannot be updated.",
+                )
+                return
+            try:
+                buyer_repository.review_buyer(
+                    buyer.buyer_profile_id,
+                    status,
+                    reason,
+                )
+            except Exception:
+                common.show_feedback(
+                    page,
+                    "Buyer verification could not be updated. Please try again.",
+                )
+                return
+
+            try:
+                refreshed_buyers = buyer_repository.list_buyers()
+            except Exception:
+                common.show_feedback(
+                    page,
+                    "The review was saved, but the buyer list could not be refreshed.",
+                )
+                return
+
+            buyers[:] = refreshed_buyers
+            buyer_total["value"] = len(buyers)
+            updated_buyer = next(
+                (
+                    item
+                    for item in buyers
+                    if item.buyer_profile_id == buyer.buyer_profile_id
+                ),
+                None,
+            )
+            if updated_buyer is None:
+                current_buyer["value"] = None
+                current_view["name"] = "buyers"
+                render()
+                common.show_feedback(
+                    page,
+                    "The review was saved, but the buyer was not in the refreshed list.",
+                )
+                return
+            current_buyer["value"] = updated_buyer
+            render()
+            common.show_feedback(
+                page,
+                f"{updated_buyer.business_name} verification set to {status}.",
+            )
+            return
+
         updated = replace(
             buyer,
             buyer_verification_status=status,
@@ -736,7 +952,142 @@ def main(
         update_buyer_verification("Verified")
 
     def on_reject_buyer_verification(_event: ft.ControlEvent) -> None:
-        update_buyer_verification("Rejected", "Rejected by administrator; contact umAnI support for next steps.")
+        if live_buyer_mode and (
+            current_buyer["value"] is None
+            or not current_buyer["value"].buyer_profile_id
+        ):
+            common.show_feedback(
+                page,
+                "The buyer profile ID is missing, so verification cannot be updated.",
+            )
+            return
+
+        reason_field = ft.TextField(
+            label="Reason for rejection",
+            multiline=True,
+            min_lines=2,
+            max_lines=4,
+            autofocus=True,
+        )
+
+        def close_dialog(_event: ft.ControlEvent) -> None:
+            page.pop_dialog()
+
+        def confirm_rejection(_event: ft.ControlEvent) -> None:
+            reason = (reason_field.value or "").strip()
+            if not reason:
+                common.show_feedback(page, "Enter a reason before rejecting this buyer.")
+                return
+            close_dialog(_event)
+            update_buyer_verification("Rejected", reason)
+
+        page.show_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Text("Reject buyer"),
+                content=reason_field,
+                actions=[
+                    ft.TextButton("Cancel", on_click=close_dialog),
+                    ft.TextButton("Reject", on_click=confirm_rejection),
+                ],
+                actions_alignment=ft.MainAxisAlignment.END,
+            )
+        )
+
+    def on_retry_buyer_geocoding(_event: ft.ControlEvent) -> None:
+        buyer = current_buyer["value"]
+        if buyer is None:
+            common.show_feedback(page, "No buyer is selected.")
+            return
+        if not buyer.buyer_profile_id:
+            common.show_feedback(
+                page,
+                "The buyer profile ID is missing, so geocoding cannot be retried.",
+            )
+            return
+        if live_buyer_mode:
+            if supabase is None:
+                common.show_feedback(page, "Supabase client not available.")
+                return
+            try:
+                result = supabase.functions.invoke(
+                    "admin-retry-buyer-geocoding",
+                    {"body": {"buyer_profile_id": buyer.buyer_profile_id}, "responseType": "json"},
+                )
+                status = result.get("status") if isinstance(result, dict) else None
+                message = result.get("message") if isinstance(result, dict) else "Unknown response"
+                if status == "success":
+                    common.show_result_dialog(
+                        page,
+                        title="Geocoding Successful",
+                        message=f"{buyer.business_name}: {message}",
+                        outcome="success",
+                    )
+                    # Refresh buyer list to show updated geocoding status
+                    try:
+                        refreshed_buyers = buyer_repository.list_buyers()
+                        buyers[:] = refreshed_buyers
+                        buyer_total["value"] = len(buyers)
+                        updated_buyer = next(
+                            (
+                                item
+                                for item in buyers
+                                if item.buyer_profile_id == buyer.buyer_profile_id
+                            ),
+                            None,
+                        )
+                        if updated_buyer:
+                            current_buyer["value"] = updated_buyer
+                    except Exception:
+                        pass
+                    render()
+                elif status == "needs_review":
+                    common.show_result_dialog(
+                        page,
+                        title="Geocoding Needs Review",
+                        message=f"{buyer.business_name}: {message}",
+                        outcome="warning",
+                    )
+                    # Refresh to show updated status
+                    try:
+                        refreshed_buyers = buyer_repository.list_buyers()
+                        buyers[:] = refreshed_buyers
+                        buyer_total["value"] = len(buyers)
+                        updated_buyer = next(
+                            (
+                                item
+                                for item in buyers
+                                if item.buyer_profile_id == buyer.buyer_profile_id
+                            ),
+                            None,
+                        )
+                        if updated_buyer:
+                            current_buyer["value"] = updated_buyer
+                    except Exception:
+                        pass
+                    render()
+                else:
+                    common.show_result_dialog(
+                        page,
+                        title="Geocoding Failed",
+                        message=f"{buyer.business_name}: {message}",
+                        outcome="failure",
+                    )
+            except FunctionsHttpError as error:
+                if error.status == 403:
+                    common.show_feedback(page, "You are not authorized to retry geocoding.")
+                elif error.status == 404:
+                    common.show_feedback(page, "The buyer profile was not found.")
+                else:
+                    common.show_feedback(page, f"Geocoding request failed: {error.message}")
+            except Exception as error:
+                common.show_feedback(page, f"Geocoding retry failed: {error}")
+            return
+        # Preview mode: just show feedback
+        common.show_feedback(
+            page,
+            f"Geocoding retry triggered for {buyer.business_name} in preview mode.",
+        )
 
     def on_review_offers(_event: ft.ControlEvent | None = None) -> None:
         selected_pending_offer["value"] = None
@@ -784,6 +1135,15 @@ def main(
         selected = selected_pending_offer["value"]
         available = pending_offers()
         if selected is not None:
+            if selected.offer_id:
+                return next(
+                    (
+                        offer
+                        for offer in available
+                        if offer.offer_id == selected.offer_id
+                    ),
+                    None,
+                )
             if selected.buyer_identifier:
                 return next(
                     (
@@ -797,7 +1157,49 @@ def main(
                 return selected
         return available[0] if available else None
 
+    def review_live_offer(offer: PendingOffer, status: str) -> bool:
+        if not isinstance(buyer_repository, SupabaseBuyerRepository):
+            common.show_feedback(
+                page,
+                "Offer review is not supported by this repository.",
+            )
+            return False
+        if not offer.offer_id:
+            common.show_feedback(
+                page,
+                "The offer ID is missing, so this offer cannot be reviewed.",
+            )
+            return False
+        try:
+            buyer_repository.review_offer(offer.offer_id, status)
+        except Exception:
+            common.show_feedback(
+                page,
+                "The offer review could not be completed. Please try again.",
+            )
+            return False
+        if not refresh_live_offers():
+            common.show_feedback(
+                page,
+                "The offer review was saved, but offer records could not be refreshed.",
+            )
+            return False
+        return True
+
     def on_approve(_event: ft.ControlEvent) -> None:
+        if live_buyer_mode:
+            if not pending_offers():
+                return
+            reviewed = active_pending_offer()
+            if reviewed is None or not review_live_offer(reviewed, "Verified"):
+                return
+            return_to_pending_list = selected_pending_offer["value"] is not None
+            selected_pending_offer["value"] = None
+            if return_to_pending_list:
+                current_view["name"] = "pending_submissions"
+            render()
+            common.show_feedback(page, "Offer approved.")
+            return
         if not pending_offers():
             return
         reviewed = active_pending_offer()
@@ -827,6 +1229,21 @@ def main(
         common.show_feedback(page, "Offer approved in this frontend preview.")
 
     def on_return(_event: ft.ControlEvent) -> None:
+        if live_buyer_mode:
+            if not pending_offers():
+                return
+            returned = active_pending_offer()
+            if returned is None or not review_live_offer(
+                returned, "Needs Confirmation"
+            ):
+                return
+            return_to_pending_list = selected_pending_offer["value"] is not None
+            selected_pending_offer["value"] = None
+            if return_to_pending_list:
+                current_view["name"] = "pending_submissions"
+            render()
+            common.show_feedback(page, "Offer returned for correction.")
+            return
         if not pending_offers():
             return
         returned = active_pending_offer()
@@ -968,7 +1385,16 @@ def main(
                 )
                 layout = common.desktop_background(width, height, screen)
         elif view == "buyers":
-            visible_buyers = buyer_viewmodel.search(buyer_query["text"])
+            try:
+                visible_buyers = buyer_viewmodel.search(buyer_query["text"])
+            except Exception:
+                if not live_buyer_mode:
+                    raise
+                visible_buyers = []
+                common.show_feedback(
+                    page,
+                    "Buyer records could not be loaded. Please try again.",
+                )
             if width < MOBILE_BREAKPOINT:
                 scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, common.MAX_SCALE)
                 screen = buyers_screen.mobile_screen(
@@ -1138,6 +1564,11 @@ def main(
 
     page.on_resize = render
     render()
+    if buyer_load_failed:
+        common.show_feedback(
+            page,
+            "Buyer records could not be loaded. Please try again.",
+        )
 
 
 if __name__ == "__main__":

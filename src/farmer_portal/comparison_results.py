@@ -1,19 +1,139 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from decimal import Decimal
+from dataclasses import replace
 from pathlib import Path
 
 import flet as ft
-import ai_assistant as assistant
-import app_settings
-import buyer_contact
-import buyer_details
-import buyer_screen_common as screen_common
+from . import ahp
+from . import ai_assistant as assistant
+from . import app_settings
+from . import buyer_contact
+from . import buyer_details
+from . import buyer_screen_common as screen_common
+from . import buyer_repository
+from .distance import haversine_km, validate_coordinates
 
 
 MOBILE_BREAKPOINT = 720
 DESKTOP_GRID_BREAKPOINT = 1100
 PALAY_IMAGE = "harvest_details/palay_thumbnail.png"
+
+
+def _with_buyer_distances(
+    buyers: Sequence[buyer_details.Buyer],
+    farmer_location,
+) -> tuple[buyer_details.Buyer, ...]:
+    try:
+        farmer_coordinates = validate_coordinates(
+            getattr(farmer_location, "latitude", None),
+            getattr(farmer_location, "longitude", None),
+        )
+    except ValueError:
+        farmer_coordinates = None
+
+    measured_buyers = []
+    for buyer in buyers:
+        if buyer.is_sample:
+            measured_buyers.append(buyer)
+            continue
+
+        distance_km = None
+        if farmer_coordinates is not None and buyer.geocoding_status == "success":
+            try:
+                distance_km = haversine_km(
+                    farmer_coordinates,
+                    (buyer.latitude, buyer.longitude),
+                )
+            except ValueError:
+                pass
+
+        measured_buyers.append(
+            replace(
+                buyer,
+                distance_km=distance_km,
+                distance=(
+                    f"{distance_km:.1f} km"
+                    if distance_km is not None
+                    else "Distance unavailable"
+                ),
+            )
+        )
+    return tuple(measured_buyers)
+
+
+def _ahp_buyer_id(
+    buyer: buyer_details.Buyer,
+    index: int,
+    used_ids: set[str],
+) -> str:
+    for candidate in (buyer.buyer_profile_id, buyer.offer_id):
+        if (
+            isinstance(candidate, str)
+            and candidate.strip()
+            and candidate not in used_ids
+        ):
+            used_ids.add(candidate)
+            return candidate
+    fallback_index = index + 1
+    fallback = f"preview-{fallback_index}"
+    while fallback in used_ids:
+        fallback_index += 1
+        fallback = f"preview-{fallback_index}"
+    used_ids.add(fallback)
+    return fallback
+
+
+def _evaluate_ahp_comparison(
+    buyers: Sequence[buyer_details.Buyer],
+    criteria_judgments: ahp.Judgments | None,
+    payment_method_judgments: ahp.Judgments | None,
+) -> tuple[ahp.ComparisonResult | None, dict[str, buyer_details.Buyer]]:
+    if criteria_judgments is None or payment_method_judgments is None:
+        return None, {}
+
+    offers: list[ahp.BuyerOffer] = []
+    buyers_by_id: dict[str, buyer_details.Buyer] = {}
+    used_ids: set[str] = set()
+    for index, buyer in enumerate(buyers):
+        buyer_id = _ahp_buyer_id(buyer, index, used_ids)
+        buyers_by_id[buyer_id] = buyer
+        offers.append(
+            ahp.BuyerOffer(
+                buyer_id=buyer_id,
+                offered_price=buyer.price_per_kg,
+                distance=buyer.distance_km,
+                payment_method=buyer.payment,
+            )
+        )
+    result = ahp.rank_buyers(
+        offers,
+        criteria_judgments,
+        payment_method_judgments,
+    )
+    return result, buyers_by_id
+
+
+def _tied_ranks(result: ahp.ComparisonResult | None) -> set[int]:
+    if result is None or result.status != "ranked":
+        return set()
+    counts: dict[int, int] = {}
+    for evaluation in result.buyers:
+        if evaluation.rank is not None:
+            counts[evaluation.rank] = counts.get(evaluation.rank, 0) + 1
+    return {rank for rank, count in counts.items() if count > 1}
+
+
+def _format_issue_line(
+    issue: ahp.DataIssue,
+    buyers_by_id: dict[str, buyer_details.Buyer],
+) -> str:
+    if issue.buyer_id is not None:
+        buyer = buyers_by_id.get(issue.buyer_id)
+        buyer_label = buyer.name if buyer is not None and buyer.name else issue.buyer_id
+        return f"• {buyer_label} ({issue.field}): {issue.message}"
+    return f"• {issue.field}: {issue.message}"
 
 
 def _sample_badge(scale: float) -> ft.Container:
@@ -37,25 +157,42 @@ def _sample_badge(scale: float) -> ft.Container:
 
 def _rank_badge(
     scale: float,
-    rank: int,
+    rank: int | None,
     *,
     size: float = 30,
+    sample_data: bool = True,
+    ahp_ranked: bool = False,
+    unranked_neutral: bool = False,
 ) -> ft.Container:
     colors = ("#FFC900", "#77776D", "#A45614")
-    text_color = "#173C15" if rank == 1 else "#FFFFFF"
+    show_number = (sample_data or ahp_ranked) and not unranked_neutral and rank is not None
+    if show_number:
+        bgcolor = colors[rank - 1] if rank <= len(colors) else "#A2E66C"
+    elif unranked_neutral:
+        bgcolor = "#E7EFDF"
+    else:
+        bgcolor = "#A2E66C"
     return ft.Container(
         width=size * scale,
         height=size * scale,
-        bgcolor=colors[rank - 1],
+        bgcolor=bgcolor,
         border_radius=size * scale / 2,
         alignment=ft.Alignment.CENTER,
         shadow=assistant.shadow(scale, blur=4, offset_y=3),
-        content=ft.Text(
-            str(rank),
-            size=15 * scale,
-            color=text_color,
-            font_family="Inter",
-            weight=ft.FontWeight.W_800,
+        content=(
+            ft.Text(
+                str(rank),
+                size=15 * scale,
+                color="#173C15" if rank == 1 or rank > len(colors) else "#FFFFFF",
+                font_family="Inter",
+                weight=ft.FontWeight.W_800,
+            )
+            if show_number
+            else ft.Icon(
+                ft.Icons.INFO_OUTLINE if unranked_neutral else ft.Icons.CHECK,
+                size=18 * scale,
+                color="#265304",
+            )
         ),
     )
 
@@ -102,16 +239,24 @@ def _detail_button(
 def _buyer_row(
     scale: float,
     buyer: buyer_details.Buyer,
-    rank: int,
+    rank: int | None,
     *,
     width: float,
     on_details: Callable[[ft.ControlEvent], None],
     desktop: bool = False,
+    sample_data: bool = True,
+    evaluation: ahp.BuyerEvaluation | None = None,
+    tied: bool = False,
+    ahp_status: ahp.ComparisonStatus | None = None,
 ) -> ft.Container:
+    ahp_ranked = ahp_status == "ranked" and evaluation is not None and evaluation.rank is not None
+    unranked_neutral = ahp_status in ("incomplete", "single_buyer")
+    display_rank = evaluation.rank if ahp_ranked else rank
     image_size = (82 if desktop else 58) * scale
+    row_height = (102 if desktop else 82) * scale
     return ft.Container(
         width=width,
-        height=(102 if desktop else 82) * scale,
+        height=row_height,
         bgcolor="#D9D9D9",
         border_radius=28 * scale,
         padding=(12 if desktop else 10) * scale,
@@ -122,8 +267,11 @@ def _buyer_row(
             controls=[
                 _rank_badge(
                     scale,
-                    rank,
+                    display_rank,
                     size=34 if desktop else 30,
+                    sample_data=sample_data,
+                    ahp_ranked=ahp_ranked,
+                    unranked_neutral=unranked_neutral,
                 ),
                 ft.Image(
                     src=PALAY_IMAGE,
@@ -154,7 +302,11 @@ def _buyer_row(
                                     color="#347500",
                                 ),
                                 ft.Text(
-                                    f"{buyer.location} · {buyer.distance}",
+                                    (
+                                        f"{buyer.location} · {buyer.distance}"
+                                        if buyer.distance
+                                        else buyer.location
+                                    ),
                                     expand=True,
                                     size=(13 if desktop else 10) * scale,
                                     color="#31562C",
@@ -199,11 +351,33 @@ def _buyer_row(
 def _buyer_desktop_card(
     scale: float,
     buyer: buyer_details.Buyer,
-    rank: int,
+    rank: int | None,
     *,
     width: float,
     on_details: Callable[[ft.ControlEvent], None],
+    sample_data: bool = True,
+    evaluation: ahp.BuyerEvaluation | None = None,
+    tied: bool = False,
+    ahp_status: ahp.ComparisonStatus | None = None,
 ) -> ft.Container:
+    ahp_ranked = ahp_status == "ranked" and evaluation is not None and evaluation.rank is not None
+    unranked_neutral = ahp_status in ("incomplete", "single_buyer")
+    display_rank = evaluation.rank if ahp_ranked else rank
+    if ahp_ranked and display_rank is not None:
+        header_label = (
+            f"RANK {display_rank} (TIED)"
+            if tied
+            else ("TOP MATCH" if display_rank == 1 else f"RANK {display_rank}")
+        )
+    elif ahp_status == "single_buyer":
+        header_label = "SINGLE BUYER"
+    elif ahp_status == "incomplete":
+        header_label = "INCOMPLETE"
+    elif sample_data and display_rank is not None:
+        header_label = "TOP MATCH" if display_rank == 1 else f"RANK {display_rank}"
+    else:
+        header_label = "VERIFIED OFFER"
+
     return ft.Container(
         width=width,
         height=344 * scale,
@@ -218,9 +392,15 @@ def _buyer_desktop_card(
                 ft.Row(
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                     controls=[
-                        _rank_badge(scale, rank),
+                        _rank_badge(
+                            scale,
+                            display_rank,
+                            sample_data=sample_data,
+                            ahp_ranked=ahp_ranked,
+                            unranked_neutral=unranked_neutral,
+                        ),
                         ft.Text(
-                            "TOP MATCH" if rank == 1 else f"RANK {rank}",
+                            header_label,
                             size=10 * scale,
                             color="#31562C",
                             font_family="Inter",
@@ -253,7 +433,11 @@ def _buyer_desktop_card(
                             color="#347500",
                         ),
                         ft.Text(
-                            f"{buyer.location} · {buyer.distance}",
+                            (
+                                f"{buyer.location} · {buyer.distance}"
+                                if buyer.distance
+                                else buyer.location
+                            ),
                             size=12 * scale,
                             color="#31562C",
                             font_family="Inter",
@@ -293,7 +477,27 @@ def _buyer_desktop_card(
     )
 
 
-def _results_heading(scale: float) -> ft.Column:
+def _results_heading(
+    scale: float,
+    *,
+    sample_data: bool = True,
+    ahp_status: ahp.ComparisonStatus | None = None,
+) -> ft.Column:
+    if ahp_status == "ranked":
+        title = "Here are your top buyers!"
+        subtitle = "Ranked via AHP from your confirmed preferences."
+    elif ahp_status == "single_buyer":
+        title = "Single eligible buyer found"
+        subtitle = "At least two eligible buyers are required for comparative ranking."
+    elif ahp_status == "incomplete":
+        title = "Comparison incomplete"
+        subtitle = "Required buyer data or consistency checks prevented definitive ranking."
+    elif sample_data:
+        title = "Here are your top buyers!"
+        subtitle = "Ranked against your confirmed preferences."
+    else:
+        title = "Current verified buyer offers"
+        subtitle = "From verified, active buyers."
     return ft.Column(
         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
         spacing=4 * scale,
@@ -305,7 +509,7 @@ def _results_heading(scale: float) -> ft.Column:
                 shadows=[assistant.shadow(scale, blur=5, offset_y=4)],
             ),
             ft.Text(
-                "Here are your top buyers!",
+                title,
                 size=22 * scale,
                 color="#FFFFFF",
                 font_family="Inter",
@@ -313,15 +517,32 @@ def _results_heading(scale: float) -> ft.Column:
                 text_align=ft.TextAlign.CENTER,
             ),
             ft.Text(
-                "Ranked against your confirmed preferences.",
+                subtitle,
                 size=13 * scale,
                 color="#FFFFFF",
                 font_family="Inter",
                 text_align=ft.TextAlign.CENTER,
                 max_lines=2,
             ),
-            _sample_badge(scale),
+            *([_sample_badge(scale)] if sample_data and ahp_status is None else []),
         ],
+    )
+
+
+def _empty_results(scale: float, message: str) -> ft.Container:
+    return ft.Container(
+        width=320 * scale,
+        padding=18 * scale,
+        border_radius=20 * scale,
+        bgcolor="#D9D9D9",
+        alignment=ft.Alignment.CENTER,
+        content=ft.Text(
+            message,
+            size=14 * scale,
+            color="#31562C",
+            font_family="Inter",
+            text_align=ft.TextAlign.CENTER,
+        ),
     )
 
 
@@ -370,9 +591,58 @@ def mobile_screen(
     on_settings: Callable[[ft.ControlEvent], None] | None = None,
     on_home: Callable[[ft.ControlEvent], None] | None = None,
     buyers: Sequence[buyer_details.Buyer] | None = None,
+    *,
+    sample_data: bool = True,
+    empty_message: str = "No eligible buyers are available.",
+    comparison_result: ahp.ComparisonResult | None = None,
+    buyers_by_id: dict[str, buyer_details.Buyer] | None = None,
 ) -> ft.Stack:
-    eligible_buyers = tuple(buyer for buyer in (buyer_details.BUYERS if buyers is None else buyers) if buyer.verified)
-    panel_height = min(484 * scale, (150 + 95 * len(eligible_buyers)) * scale)
+    ahp_status = comparison_result.status if comparison_result is not None else None
+    tied = _tied_ranks(comparison_result)
+    buyer_lookup = buyers_by_id or {}
+    if comparison_result is not None:
+        ordered_pairs: list[tuple[buyer_details.Buyer, ahp.BuyerEvaluation | None]] = [
+            (buyer_lookup[evaluation.buyer_id], evaluation)
+            for evaluation in comparison_result.buyers
+            if evaluation.buyer_id in buyer_lookup
+        ]
+    else:
+        eligible_buyers = tuple(
+            buyer
+            for buyer in (buyer_details.BUYERS if buyers is None else buyers)
+            if buyer.verified
+        )
+        ordered_pairs = [(buyer, None) for buyer in eligible_buyers]
+
+    buyer_cards = (
+        [
+            _buyer_row(
+                scale,
+                buyer,
+                index if comparison_result is None else None,
+                width=333 * scale,
+                on_details=on_details(buyer),
+                sample_data=sample_data,
+                evaluation=evaluation,
+                tied=(
+                    evaluation is not None
+                    and evaluation.rank is not None
+                    and evaluation.rank in tied
+                ),
+                ahp_status=ahp_status,
+            )
+            for index, (buyer, evaluation) in enumerate(ordered_pairs, start=1)
+        ]
+        if ordered_pairs
+        else [_empty_results(scale, empty_message)]
+    )
+
+    # Calculate content height for the scrollable area (heading + buyer cards)
+    # The panel will adapt to content but be constrained by available screen space
+    max_panel_height = 540 * scale
+    content_height = (190 + 100 * max(len(ordered_pairs), 1)) * scale
+    panel_height = min(max_panel_height, content_height)
+
     return ft.Stack(
         width=screen_common.FRAME_WIDTH * scale,
         height=screen_common.FRAME_HEIGHT * scale,
@@ -407,26 +677,24 @@ def mobile_screen(
                     spacing=8 * scale,
                     scroll=ft.ScrollMode.AUTO,
                     controls=[
-                        _results_heading(scale),
-                        *[
-                            _buyer_row(
-                                scale,
-                                buyer,
-                                rank,
-                                width=333 * scale,
-                                on_details=on_details(buyer),
-                            )
-                            for rank, buyer in enumerate(
-                                eligible_buyers,
-                                start=1,
-                            )
-                        ],
-                        _new_comparison_button(
+                        _results_heading(
                             scale,
-                            on_new_comparison,
-                            width=250 * scale,
+                            sample_data=sample_data,
+                            ahp_status=ahp_status,
                         ),
+                        *buyer_cards,
                     ],
+                ),
+            ),
+            # New Comparison button placed outside the scrollable panel, always visible
+            ft.Container(
+                left=15 * scale,
+                top=194 * scale + panel_height + 8 * scale,
+                width=363 * scale,
+                content=_new_comparison_button(
+                    scale,
+                    on_new_comparison,
+                    width=363 * scale,
                 ),
             ),
             ft.Container(
@@ -452,8 +720,29 @@ def desktop_screen(
     on_settings: Callable[[ft.ControlEvent], None] | None = None,
     on_home: Callable[[ft.ControlEvent], None] | None = None,
     buyers: Sequence[buyer_details.Buyer] | None = None,
+    *,
+    sample_data: bool = True,
+    empty_message: str = "No eligible buyers are available.",
+    comparison_result: ahp.ComparisonResult | None = None,
+    buyers_by_id: dict[str, buyer_details.Buyer] | None = None,
 ) -> ft.Stack:
-    eligible_buyers = tuple(buyer for buyer in (buyer_details.BUYERS if buyers is None else buyers) if buyer.verified)
+    ahp_status = comparison_result.status if comparison_result is not None else None
+    tied = _tied_ranks(comparison_result)
+    buyer_lookup = buyers_by_id or {}
+    if comparison_result is not None:
+        ordered_pairs: list[tuple[buyer_details.Buyer, ahp.BuyerEvaluation | None]] = [
+            (buyer_lookup[evaluation.buyer_id], evaluation)
+            for evaluation in comparison_result.buyers
+            if evaluation.buyer_id in buyer_lookup
+        ]
+    else:
+        eligible_buyers = tuple(
+            buyer
+            for buyer in (buyer_details.BUYERS if buyers is None else buyers)
+            if buyer.verified
+        )
+        ordered_pairs = [(buyer, None) for buyer in eligible_buyers]
+
     scale = assistant.clamp(min(width / 1366, height / 900), 0.72, 1.12)
     side_margin = assistant.clamp(width * 0.05, 28, 84)
     content_width = width - 2 * side_margin
@@ -469,31 +758,55 @@ def desktop_screen(
     available_height = max(280 * scale, height - panel_top_min - 16 * scale)
     panel_width = min(content_width, 1200 * scale)
     if width >= DESKTOP_GRID_BREAKPOINT:
-        content_height = (190 if not eligible_buyers else 540) * scale
+        # Calculate rows needed for 3-column grid
+        num_buyers = len(ordered_pairs)
+        num_rows = max(1, (num_buyers + 2) // 3)  # Ceiling division
+        # Each row ~200*scale, plus heading ~120*scale, plus spacing
+        content_height = (120 + 200 * num_rows) * scale
     else:
-        content_height = (150 + 105 * len(eligible_buyers)) * scale
-    panel_height = min(660 * scale, content_height, available_height)
+        content_height = (190 + 115 * len(ordered_pairs)) * scale
+    panel_height = min(680 * scale, content_height, available_height)
     panel_top = max((height - panel_height) / 2, panel_top_min)
     panel_top = min(
         panel_top,
         max(panel_top_min, height - panel_height - 16 * scale),
     )
     inner_width = panel_width - 56 * scale
-    if width >= DESKTOP_GRID_BREAKPOINT:
+    if not ordered_pairs:
+        results: ft.Control = _empty_results(scale, empty_message)
+    elif width >= DESKTOP_GRID_BREAKPOINT:
         card_width = (inner_width - 28 * scale) / 3
-        results: ft.Control = ft.Row(
-            alignment=ft.MainAxisAlignment.CENTER,
-            spacing=14 * scale,
-            controls=[
-                _buyer_desktop_card(
-                    scale,
-                    buyer,
-                    rank,
-                    width=card_width,
-                    on_details=on_details(buyer),
+        # Create a grid with multiple rows (3 columns per row)
+        grid_rows = []
+        for row_start in range(0, len(ordered_pairs), 3):
+            row_cards = ordered_pairs[row_start:row_start + 3]
+            grid_rows.append(
+                ft.Row(
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    spacing=14 * scale,
+                    controls=[
+                        _buyer_desktop_card(
+                            scale,
+                            buyer,
+                            index if comparison_result is None else None,
+                            width=card_width,
+                            on_details=on_details(buyer),
+                            sample_data=sample_data,
+                            evaluation=evaluation,
+                            tied=(
+                                evaluation is not None
+                                and evaluation.rank is not None
+                                and evaluation.rank in tied
+                            ),
+                            ahp_status=ahp_status,
+                        )
+                        for index, (buyer, evaluation) in enumerate(row_cards, start=row_start + 1)
+                    ],
                 )
-                for rank, buyer in enumerate(eligible_buyers, start=1)
-            ],
+            )
+        results = ft.Column(
+            spacing=14 * scale,
+            controls=grid_rows,
         )
     else:
         results = ft.Column(
@@ -502,12 +815,20 @@ def desktop_screen(
                 _buyer_row(
                     scale,
                     buyer,
-                    rank,
+                    index if comparison_result is None else None,
                     width=inner_width,
                     on_details=on_details(buyer),
+                    sample_data=sample_data,
                     desktop=True,
+                    evaluation=evaluation,
+                    tied=(
+                        evaluation is not None
+                        and evaluation.rank is not None
+                        and evaluation.rank in tied
+                    ),
+                    ahp_status=ahp_status,
                 )
-                for rank, buyer in enumerate(eligible_buyers, start=1)
+                for index, (buyer, evaluation) in enumerate(ordered_pairs, start=1)
             ],
         )
     return ft.Stack(
@@ -535,32 +856,99 @@ def desktop_screen(
                 blur=ft.Blur(18 * scale, 18 * scale),
                 clip_behavior=ft.ClipBehavior.HARD_EDGE,
                 shadow=assistant.shadow(scale, blur=18, offset_y=8),
-                padding=28 * scale,
+                padding=ft.Padding.symmetric(horizontal=28 * scale, vertical=28 * scale),
                 content=ft.Column(
                     horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                     spacing=12 * scale,
                     scroll=ft.ScrollMode.AUTO,
                     controls=[
-                        _results_heading(scale),
-                        results,
-                        _new_comparison_button(
+                        _results_heading(
                             scale,
-                            on_new_comparison,
-                            width=300 * scale,
+                            sample_data=sample_data,
+                            ahp_status=ahp_status,
                         ),
+                        results,
                     ],
+                ),
+            ),
+            # New Comparison button placed outside the scrollable panel, always visible
+            ft.Container(
+                left=(width - panel_width) / 2,
+                top=panel_top + panel_height + 12 * scale,
+                width=panel_width,
+                padding=ft.Padding.symmetric(horizontal=28 * scale),
+                content=_new_comparison_button(
+                    scale,
+                    on_new_comparison,
+                    width=panel_width - 56 * scale,
                 ),
             ),
         ],
     )
 
 
-def main(page: ft.Page, *, eligible_buyers: Sequence[buyer_details.Buyer] | None = None,
-         on_back_callback=None) -> None:
+def main(
+    page: ft.Page,
+    *,
+    eligible_buyers: Sequence[buyer_details.Buyer] | None = None,
+    on_back_callback=None,
+    supabase=None,
+    farmer_location=None,
+    harvest_quantity_kg: Decimal | int | float | str | None = None,
+    preference_message: str | None = None,
+    criteria_judgments: ahp.Judgments | None = None,
+    payment_method_judgments: ahp.Judgments | None = None,
+) -> None:
+    del preference_message
     screen_common.configure_page(page)
-    available_buyers = tuple(b for b in (buyer_details.BUYERS if eligible_buyers is None else eligible_buyers) if b.verified)
-    state = {"view": "results", "buyer": available_buyers[0] if available_buyers else None}
+    sample_data = supabase is None and eligible_buyers is None
+    load_error = None
+    if supabase is not None:
+        try:
+            available_buyers = (
+                buyer_repository.SupabaseFarmerBuyerRepository(
+                    supabase
+                ).list_eligible_buyers(harvest_quantity_kg)
+            )
+        except buyer_repository.InvalidHarvestQuantityError:
+            available_buyers = ()
+            load_error = (
+                "Harvest quantity is missing or invalid. Please restart "
+                "the comparison."
+            )
+        except buyer_repository.FarmerBuyerRepositoryError:
+            available_buyers = ()
+            load_error = (
+                "Buyer offers could not be loaded. Please try again later."
+            )
+    else:
+        available_buyers = tuple(
+            buyer_details.BUYERS if eligible_buyers is None else eligible_buyers
+        )
+    available_buyers = tuple(buyer for buyer in available_buyers if buyer.verified)
+    available_buyers = _with_buyer_distances(
+        available_buyers,
+        farmer_location,
+    )
+    comparison_result = None
+    buyers_by_id: dict[str, buyer_details.Buyer] = {}
+    if load_error is None:
+        comparison_result, buyers_by_id = _evaluate_ahp_comparison(
+            available_buyers,
+            criteria_judgments,
+            payment_method_judgments,
+        )
+    empty_message = load_error or (
+        "No verified offers from active buyers are available right now."
+    )
+    initial_buyer = (
+        buyers_by_id[comparison_result.buyers[0].buyer_id]
+        if comparison_result is not None
+        and comparison_result.buyers
+        and comparison_result.buyers[0].buyer_id in buyers_by_id
+        else (available_buyers[0] if available_buyers else None)
+    )
+    state = {"view": "results", "buyer": initial_buyer}
 
     def show_results(_event: ft.ControlEvent | None = None) -> None:
         state["view"] = "results"
@@ -594,7 +982,12 @@ def main(page: ft.Page, *, eligible_buyers: Sequence[buyer_details.Buyer] | None
     def on_call(_event: ft.ControlEvent) -> None:
         screen_common.show_feedback(
             page,
-            "This sample number can't place calls.",
+            (
+                "This sample number can't place calls."
+                if state["buyer"].is_sample
+                else "Calling is not connected yet. Use the displayed number "
+                "to contact the buyer."
+            ),
         )
 
     def on_settings_action(label: str) -> Callable[[ft.ControlEvent], None]:
@@ -664,6 +1057,11 @@ def main(page: ft.Page, *, eligible_buyers: Sequence[buyer_details.Buyer] | None
                     on_new_comparison,
                     show_settings,
                     show_results,
+                    buyers=available_buyers,
+                    sample_data=sample_data,
+                    empty_message=empty_message,
+                    comparison_result=comparison_result,
+                    buyers_by_id=buyers_by_id,
                 )
             layout = screen_common.mobile_background(
                 width,
@@ -708,6 +1106,11 @@ def main(page: ft.Page, *, eligible_buyers: Sequence[buyer_details.Buyer] | None
                     on_new_comparison,
                     show_settings,
                     show_results,
+                    buyers=available_buyers,
+                    sample_data=sample_data,
+                    empty_message=empty_message,
+                    comparison_result=comparison_result,
+                    buyers_by_id=buyers_by_id,
                 )
             layout = screen_common.desktop_background(width, height, screen)
         root.content = layout
