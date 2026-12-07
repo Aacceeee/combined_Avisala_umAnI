@@ -1529,6 +1529,7 @@ def main(
                 scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, common.MAX_SCALE)
                 screen = dashboard.mobile_screen(
                     scale,
+                    buyers=buyers,
                     pending_count=sum(
                         b.buyer_verification_status.casefold()
                         in {"pending", "pending verification"}
@@ -1547,6 +1548,7 @@ def main(
                 screen = dashboard.desktop_screen(
                     width,
                     height,
+                    buyers=buyers,
                     pending_count=sum(
                         b.buyer_verification_status.casefold()
                         in {"pending", "pending verification"}
