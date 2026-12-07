@@ -4055,7 +4055,7 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
                     getattr(error, "status", "unknown"),
                 )
                 show_feedback(page, "The AI assistant could not process that message. Please try again.")
-        except Exception as error:
+        except Exception:
             logging.getLogger(__name__).exception(
                 "Unexpected error while extracting farmer preferences"
             )
@@ -4342,7 +4342,7 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
             error_msg = f"I couldn't validate that answer ({error}). Please try answering again."
             state.conversation_history.append({"role": "model", "content": error_msg})
             show_feedback(page, error_msg)
-        except Exception as error:
+        except Exception:
             logging.getLogger(__name__).exception(
                 "Unexpected error while interpreting a farmer interview answer"
             )
@@ -4507,7 +4507,7 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
             if on_complete is not None:
                 try:
                     _invoke_on_complete(on_complete, event, confirmed)
-                except Exception as error:
+                except Exception:
                     if state.interview_state is not None:
                         state.interview_state.invalidate_confirmation()
                     state.view = "review"
@@ -4598,7 +4598,7 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
         except ValueError as error:
             show_feedback(page, str(error))
             return
-        except Exception as error:  # noqa: BLE001
+        except Exception:  # noqa: BLE001
             logging.getLogger(__name__).exception(
                 "Unexpected error while confirming farmer preferences"
             )
