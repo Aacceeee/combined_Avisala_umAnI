@@ -1,14 +1,11 @@
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import main
-from supabase_client import get_supabase_client
 
 
 class FakeSupabaseClient:

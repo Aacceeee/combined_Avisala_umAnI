@@ -1,4 +1,3 @@
-import pytest
 from src.farmer_portal.preference_parser import (
     parse_preference,
     get_criteria_template,

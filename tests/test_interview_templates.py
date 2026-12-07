@@ -24,13 +24,10 @@ from src.farmer_portal.preference_validation import (
     _intensity_to_ratio,
     _extract_criteria_judgments,
     _extract_payment_judgments,
-    ValidationResult,
 )
 from src.farmer_portal.preference_parser import (
     CRITERIA_TEMPLATE_MAP,
     PAYMENT_TEMPLATE_MAP,
-    CRITERIA_ORDER,
-    PAYMENT_METHOD_ORDER,
 )
 
 
