@@ -591,7 +591,6 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
 
     import re
     import validation
-    import error_handling
     from admin_portal import login as admin_app
     from admin_portal.buyer_repository import SupabaseBuyerRepository
     from admin_portal.data import AdminBuyer

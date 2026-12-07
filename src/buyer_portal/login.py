@@ -13,7 +13,6 @@ Buyer Login screen matching the Buyer Login Figma design:
   - No Google sign-in and no farmer self-registration block
 """
 
-import math
 import re
 import sys
 from collections.abc import Callable
