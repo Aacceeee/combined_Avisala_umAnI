@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import flet as ft
+import validation
 from . import ahp
 from . import farmer_dashboard as dashboard
 from .navigation_palette import (
@@ -812,11 +814,26 @@ def _build_assistant_bubble_content(
                 ft.Container(expand=True),
                 demo_badge(
                     scale,
-                    label="PENDING" if response_stale else ("AI REPLY" if gemini_result else "INTERPRETED"),
+                    label=(
+                        "PREVIOUS RESPONSE (OFFLINE)"
+                        if gemini_result is not None and gemini_result.is_cached
+                        else ("PENDING" if response_stale else ("AI REPLY" if gemini_result else "INTERPRETED"))
+                    ),
                 ),
             ],
         ),
     ]
+
+    if gemini_result is not None and gemini_result.is_cached and gemini_result.cached_at:
+        controls.append(
+            ft.Text(
+                f"Last updated: {gemini_result.cached_at}",
+                size=10 * scale,
+                color="#355333",
+                font_family="Inter",
+                italic=True,
+            ),
+        )
 
     if gemini_result is not None:
         controls.append(
@@ -2015,6 +2032,7 @@ def interview_card(
         filled=False,
         dense=True,
         on_submit=lambda e: handle_text_answer(e.control.value),
+        on_change=lambda e: None,
     )
 
     return ft.Container(
@@ -4032,20 +4050,30 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
             if error.status == 401:
                 show_feedback(page, "Your session expired. Please sign in again.")
             else:
-                show_feedback(page, str(error))
-        except Exception as error:
-            show_feedback(page, f"Unexpected error: {error}")
+                logging.getLogger(__name__).warning(
+                    "Gemini preference extraction failed (%s)",
+                    getattr(error, "status", "unknown"),
+                )
+                show_feedback(page, "The AI assistant could not process that message. Please try again.")
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "Unexpected error while extracting farmer preferences"
+            )
+            show_feedback(page, "The AI assistant encountered an unexpected problem. Your previous answers are still saved.")
         finally:
             state.sending = False
             render()
 
     def on_send(_event: ft.ControlEvent) -> None:
         message = state.message.strip()
-        if not message:
-            show_feedback(page, "Type your preferences before sending.")
-            return
-        if len(message) > 500:
-            show_feedback(page, "Keep your message under 500 characters.")
+        ok, error = validation.text_length(
+            message,
+            "Preference message",
+            min_length=2,
+            max_length=500,
+        )
+        if not ok:
+            show_feedback(page, error)
             return
         if state.sending:
             return
@@ -4206,6 +4234,31 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
                 state.conversation_history.append({"role": "model", "content": question["question"]})
                 return
 
+            # Cached interpretation must not become a current farmer answer.
+            # Show it as an offline reference and ask the farmer to retry
+            # when the AI service is available.
+            if interpretation.is_cached:
+                cached_label = (
+                    f"PREVIOUS RESPONSE (OFFLINE) — Last updated: {interpretation.cached_at}"
+                    if interpretation.cached_at
+                    else "PREVIOUS RESPONSE (OFFLINE)"
+                )
+                state.interview_history.append({"role": "user", "content": farmer_message})
+                state.interview_history.append({"role": "model", "content": interpretation.assistant_reply})
+                state.conversation_history.append({"role": "model", "content": interpretation.assistant_reply})
+                state.conversation_history.append({
+                    "role": "model",
+                    "content": (
+                        f"{cached_label}\n"
+                        "This response is from a previous AI session (offline cache). "
+                        "It has NOT been saved as your answer. "
+                        "Please retry when the AI service is available to confirm your answer."
+                    ),
+                })
+                state.sending = False
+                render()
+                return
+
             # Gemini's structured result goes to Python validation — Python is authoritative.
             answer = _parse_interview_answer(
                 question_id=question_id,
@@ -4236,23 +4289,64 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
                 state.interview_history.append({"role": "model", "content": next_question})
             elif validation.valid and state.interview_state.completed:
                 if not state.editing_interview:
-                    state.view = "review"
+                    state.conversation_history.append({
+                        "role": "model",
+                        "content": "Thank you! All 6 of your preferences are recorded and validated. Tap 'Review Preferences' below to review and confirm them.",
+                    })
+                state.view = "review"
+                render()
             else:
+                # Determine which layer failed from validation errors
+                criteria_failed = any("criteria" in e.lower() for e in validation.errors)
+                payment_failed = any("payment" in e.lower() for e in validation.errors)
+
+                # Select candidate questions in the failed layer only
+                if criteria_failed:
+                    layer_question_ids = {q["id"] for q in INTERVIEW_QUESTIONS[:3]}
+                elif payment_failed:
+                    layer_question_ids = {q["id"] for q in INTERVIEW_QUESTIONS[3:]}
+                else:
+                    layer_question_ids = {question_id}
+
+                # Clear the most recently stored answer in the failed layer only.
+                # Preserve answers from the unrelated layer.
+                answer_keys = list(state.interview_state.answers.keys())
+                last_in_layer = None
+                for key in reversed(answer_keys):
+                    if key in layer_question_ids:
+                        last_in_layer = key
+                        break
+
+                if last_in_layer is not None:
+                    state.interview_state.clear_answer(last_in_layer)
+                    for idx, q in enumerate(INTERVIEW_QUESTIONS):
+                        if q["id"] == last_in_layer:
+                            state.interview_display_index = idx
+                            question = q
+                            break
+
                 error_detail = validation.errors[0] if validation.errors else "Your preferences could not be validated."
                 state.interview_warning = error_detail
                 state.interview_display_index = INTERVIEW_QUESTIONS.index(question)
                 state.view = "interview"
         except InterviewInterpretationError as error:
             # Gemini failed — preserve all existing answers, offer retry
-            error_msg = f"AI interpretation unavailable: {error}. Your previous answers are saved — please try answering again."
+            logging.getLogger(__name__).warning(
+                "Gemini interview interpretation failed (%s)",
+                getattr(error, "status", "unknown"),
+            )
+            error_msg = "AI interpretation unavailable. Your previous answers are saved — please try answering again."
             state.conversation_history.append({"role": "model", "content": error_msg})
             show_feedback(page, error_msg)
         except ValueError as error:
             error_msg = f"I couldn't validate that answer ({error}). Please try answering again."
             state.conversation_history.append({"role": "model", "content": error_msg})
             show_feedback(page, error_msg)
-        except Exception as error:
-            error_msg = f"Unexpected error: {error}. Your previous answers are saved — please try again."
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "Unexpected error while interpreting a farmer interview answer"
+            )
+            error_msg = "An unexpected problem occurred. Your previous answers are saved — please try again."
             state.conversation_history.append({"role": "model", "content": error_msg})
             show_feedback(page, error_msg)
         finally:
@@ -4413,12 +4507,15 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
             if on_complete is not None:
                 try:
                     _invoke_on_complete(on_complete, event, confirmed)
-                except Exception as error:
+                except Exception:
                     if state.interview_state is not None:
                         state.interview_state.invalidate_confirmation()
                     state.view = "review"
                     render()
-                    show_feedback(page, f"Unable to rank buyers: {error}")
+                    logging.getLogger(__name__).exception(
+                        "Unexpected error while ranking buyers"
+                    )
+                    show_feedback(page, "Unable to rank buyers. Your preferences are saved; please try again.")
 
     def on_confirm(_event: ft.ControlEvent) -> None:
         nonlocal ranking_transition, confirmed_preferences
@@ -4501,8 +4598,11 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
         except ValueError as error:
             show_feedback(page, str(error))
             return
-        except Exception as error:  # noqa: BLE001
-            show_feedback(page, f"Confirmation failed: {error}")
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).exception(
+                "Unexpected error while confirming farmer preferences"
+            )
+            show_feedback(page, "Your preferences could not be confirmed. Please review them and try again.")
             return
         confirmed_preferences = confirmed
         ranking_transition += 1

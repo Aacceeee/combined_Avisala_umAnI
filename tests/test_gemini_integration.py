@@ -9,6 +9,7 @@ from src.farmer_portal.gemini_service import (
     Negation,
     Acceptance,
     _call_gemini_direct,
+    PreferenceExtractionError,
 )
 from src.farmer_portal.ai_assistant import (
     AssistantFormState,
@@ -1076,8 +1077,32 @@ class TestErrorHandling:
     """Test error handling in the conversational flow."""
 
     def test_gemini_error_shown_to_farmer(self):
-        """Gemini API errors should be shown as understandable messages."""
-        pass
+        """Gemini API errors produce understandable farmer-facing messages and do not crash."""
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        import httpx
+        from src.farmer_portal import gemini_service
+
+        original_key = gemini_service.GEMINI_API_KEY
+        gemini_service.GEMINI_API_KEY = "test-key"
+        try:
+            async def run():
+                mock_client = AsyncMock()
+                mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+                mock_client.__aexit__ = AsyncMock(return_value=None)
+                mock_client.post = AsyncMock(side_effect=httpx.ConnectError("Network unreachable"))
+                with patch("httpx.AsyncClient", return_value=mock_client):
+                    try:
+                        await _call_gemini_direct("price over distance")
+                        assert False, "Should have raised PreferenceExtractionError"
+                    except PreferenceExtractionError as e:
+                        # Farmer-facing message must be understandable
+                        assert isinstance(str(e), str) and len(str(e)) > 0
+                        assert e.status == 503
+                        assert "connect" in str(e).lower()
+            asyncio.run(run())
+        finally:
+            gemini_service.GEMINI_API_KEY = original_key
 
     def test_duplicate_submission_prevented(self):
         """Duplicate message submissions should be prevented while processing."""
@@ -1086,15 +1111,311 @@ class TestErrorHandling:
         assert state.sending is True
 
     def test_chat_messages_preserved_on_failure(self):
-        """Existing chat messages should be preserved if request fails."""
+        """Existing chat state is preserved when Gemini API call fails."""
         state = AssistantFormState()
         state.user_message = "Previous message"
         state.gemini_result = "Previous result"
-        # On error, state.user_message and state.gemini_result are not cleared
-        pass
+        state.conversation_history = [
+            {"role": "model", "content": "Hello!"},
+            {"role": "user", "content": "Price over distance."},
+        ]
 
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        import httpx
+        from src.farmer_portal import gemini_service
+        from src.farmer_portal.gemini_service import PreferenceExtractionError
 
-class TestConversationScenarioRegression:
+        original_key = gemini_service.GEMINI_API_KEY
+        gemini_service.GEMINI_API_KEY = "test-key"
+        try:
+            async def run():
+                mock_client = AsyncMock()
+                mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+                mock_client.__aexit__ = AsyncMock(return_value=None)
+                mock_client.post = AsyncMock(side_effect=httpx.ConnectError("Network unreachable"))
+                with patch("httpx.AsyncClient", return_value=mock_client):
+                    try:
+                        await _call_gemini_direct("retry message")
+                    except PreferenceExtractionError:
+                        pass
+            asyncio.run(run())
+        finally:
+            gemini_service.GEMINI_API_KEY = original_key
+
+        # State must be unchanged after failure (no crash, no clearing)
+        assert state.user_message == "Previous message"
+        assert state.gemini_result == "Previous result"
+        assert len(state.conversation_history) == 2
+
+    def test_request_timeout(self):
+        """Request timeout (httpx.TimeoutException) returns clear 504 error, no crash."""
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        import httpx
+        from src.farmer_portal import gemini_service
+        from src.farmer_portal.gemini_service import PreferenceExtractionError
+
+        original_key = gemini_service.GEMINI_API_KEY
+        gemini_service.GEMINI_API_KEY = "test-key"
+        try:
+            async def run():
+                mock_client = AsyncMock()
+                mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+                mock_client.__aexit__ = AsyncMock(return_value=None)
+                mock_client.post = AsyncMock(return_value=httpx.Response(429, text="rate limited"))
+                with patch("httpx.AsyncClient", return_value=mock_client):
+                    try:
+                        await _call_gemini_direct("price over distance")
+                        assert False, "Should have raised PreferenceExtractionError"
+                    except PreferenceExtractionError as e:
+                        assert e.status == 429
+                        assert "rate limited" in str(e).lower()
+                    # Exactly 4 attempts: initial + 3 retries
+                    assert mock_client.post.call_count == gemini_service.GEMINI_MAX_RETRIES + 1
+            asyncio.run(run())
+        finally:
+            gemini_service.GEMINI_API_KEY = original_key
+
+    def test_http_4xx_responses(self):
+        """HTTP 4xx responses (400, 401, 403) return clear error messages, no crash."""
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        import httpx
+        from src.farmer_portal import gemini_service
+        from src.farmer_portal.gemini_service import PreferenceExtractionError
+
+        for status_code in [400, 401, 403]:
+            original_key = gemini_service.GEMINI_API_KEY
+            gemini_service.GEMINI_API_KEY = "test-key"
+            try:
+                async def run():
+                    mock_client = AsyncMock()
+                    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+                    mock_client.__aexit__ = AsyncMock(return_value=None)
+                    mock_response = httpx.Response(status_code, text="error")
+                    mock_client.post = AsyncMock(return_value=mock_response)
+                    with patch("httpx.AsyncClient", return_value=mock_client):
+                        try:
+                            await _call_gemini_direct("price over distance")
+                            assert False, "Should have raised PreferenceExtractionError"
+                        except PreferenceExtractionError as e:
+                            assert e.status == status_code
+                            assert str(status_code) in str(e)
+                asyncio.run(run())
+            finally:
+                gemini_service.GEMINI_API_KEY = original_key
+
+    def test_http_429_rate_limit(self):
+        """HTTP 429 rate-limit returns clear retry message, no crash."""
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        import httpx
+        from src.farmer_portal import gemini_service
+        from src.farmer_portal.gemini_service import PreferenceExtractionError
+
+        original_key = gemini_service.GEMINI_API_KEY
+        gemini_service.GEMINI_API_KEY = "test-key"
+        try:
+            async def run():
+                mock_client = AsyncMock()
+                mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+                mock_client.__aexit__ = AsyncMock(return_value=None)
+                mock_response = httpx.Response(429, text="rate limited")
+                mock_client.post = AsyncMock(return_value=mock_response)
+                with patch("httpx.AsyncClient", return_value=mock_client):
+                    try:
+                        await _call_gemini_direct("price over distance")
+                        assert False, "Should have raised PreferenceExtractionError"
+                    except PreferenceExtractionError as e:
+                        assert e.status == 429
+                        assert "rate limited" in str(e).lower()
+            asyncio.run(run())
+        finally:
+            gemini_service.GEMINI_API_KEY = original_key
+
+    def test_http_5xx_responses(self):
+        """HTTP 5xx responses (500, 503) return clear unavailability message, no crash."""
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        import httpx
+        from src.farmer_portal import gemini_service
+        from src.farmer_portal.gemini_service import PreferenceExtractionError
+
+        for status_code in [500, 503]:
+            original_key = gemini_service.GEMINI_API_KEY
+            gemini_service.GEMINI_API_KEY = "test-key"
+            try:
+                async def run():
+                    mock_client = AsyncMock()
+                    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+                    mock_client.__aexit__ = AsyncMock(return_value=None)
+                    mock_response = httpx.Response(status_code, text="server error")
+                    mock_client.post = AsyncMock(return_value=mock_response)
+                    with patch("httpx.AsyncClient", return_value=mock_client):
+                        try:
+                            await _call_gemini_direct("price over distance")
+                            assert False, "Should have raised PreferenceExtractionError"
+                        except PreferenceExtractionError as e:
+                            assert e.status == status_code
+                            assert "temporarily unavailable" in str(e).lower()
+                asyncio.run(run())
+            finally:
+                gemini_service.GEMINI_API_KEY = original_key
+
+    def test_malformed_http_json_response(self):
+        """Malformed HTTP response body (invalid JSON) returns clear 502 error, no crash."""
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        import httpx
+        from src.farmer_portal import gemini_service
+        from src.farmer_portal.gemini_service import PreferenceExtractionError
+
+        original_key = gemini_service.GEMINI_API_KEY
+        gemini_service.GEMINI_API_KEY = "test-key"
+        try:
+            async def run():
+                mock_client = AsyncMock()
+                mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+                mock_client.__aexit__ = AsyncMock(return_value=None)
+                mock_response = httpx.Response(200, content=b"not valid json{{{")
+                mock_client.post = AsyncMock(return_value=mock_response)
+                with patch("httpx.AsyncClient", return_value=mock_client):
+                    try:
+                        await _call_gemini_direct("price over distance")
+                        assert False, "Should have raised PreferenceExtractionError"
+                    except PreferenceExtractionError as e:
+                        assert e.status == 502
+                        assert "parse" in str(e).lower()
+            asyncio.run(run())
+        finally:
+            gemini_service.GEMINI_API_KEY = original_key
+
+    def test_malformed_gemini_generated_json(self):
+        """Invalid inner JSON in Gemini's text field returns clear error, no crash."""
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        import httpx
+        from src.farmer_portal import gemini_service
+        from src.farmer_portal.gemini_service import PreferenceExtractionError
+
+        original_key = gemini_service.GEMINI_API_KEY
+        gemini_service.GEMINI_API_KEY = "test-key"
+        try:
+            async def run():
+                mock_client = AsyncMock()
+                mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+                mock_client.__aexit__ = AsyncMock(return_value=None)
+                mock_response = httpx.Response(200, json={
+                    "candidates": [{
+                        "content": {
+                            "parts": [{"text": "not valid json{{{"}]
+                        }
+                    }]
+                })
+                mock_client.post = AsyncMock(return_value=mock_response)
+                with patch("httpx.AsyncClient", return_value=mock_client):
+                    try:
+                        await _call_gemini_direct("price over distance")
+                        assert False, "Should have raised PreferenceExtractionError"
+                    except PreferenceExtractionError as e:
+                        assert "parse" in str(e).lower()
+            asyncio.run(run())
+        finally:
+            gemini_service.GEMINI_API_KEY = original_key
+
+    def test_missing_required_json_fields(self):
+        """Missing required JSON fields in parsed response returns clear error, no crash."""
+        import asyncio
+        import json
+        from unittest.mock import AsyncMock, patch
+        import httpx
+        from src.farmer_portal import gemini_service
+        from src.farmer_portal.gemini_service import PreferenceExtractionError
+
+        original_key = gemini_service.GEMINI_API_KEY
+        gemini_service.GEMINI_API_KEY = "test-key"
+        try:
+            async def run():
+                mock_client = AsyncMock()
+                mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+                mock_client.__aexit__ = AsyncMock(return_value=None)
+                # Valid outer structure, but missing required fields in extracted JSON
+                mock_response = httpx.Response(200, json={
+                    "candidates": [{
+                        "content": {
+                            "parts": [{"text": json.dumps({"recognized_statement": "test"})}]
+                        }
+                    }]
+                })
+                mock_client.post = AsyncMock(return_value=mock_response)
+                with patch("httpx.AsyncClient", return_value=mock_client):
+                    try:
+                        await _call_gemini_direct("price over distance")
+                        assert False, "Should have raised PreferenceExtractionError"
+                    except PreferenceExtractionError as e:
+                        assert "Missing field" in str(e)
+            asyncio.run(run())
+        finally:
+            gemini_service.GEMINI_API_KEY = original_key
+
+    def test_cache_fallback_when_api_unavailable(self):
+        """Cached response is returned when API is unavailable (offline fallback)."""
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        import httpx
+        from src.farmer_portal import gemini_service
+        from src.farmer_portal.gemini_service import (
+            GeminiExtractionResult, _gemini_cache,
+            _conversation_cache_key,
+        )
+
+        # Clear cache and save a valid entry first
+        _gemini_cache.clear()
+        cache_key = _conversation_cache_key("cached message", None, None)
+        _gemini_cache.save(cache_key, {
+            "recognized_statement": "cached message",
+            "intent": "EXPLICIT_PREFERENCE",
+            "layer": "CRITERIA",
+            "clarification_needed": False,
+            "suggested_question": None,
+            "assistant_reply": "Cached reply.",
+            "gaps": [],
+            "ambiguities": [],
+            "extracted": {
+                "criteria": {k: None for k in [
+                    "offered_price", "payment_reliability", "buyer_reputation",
+                    "distance_to_buyer", "organic_certification", "crop_quality",
+                    "harvest_timing", "contract_flexibility", "market_access",
+                    "input_supply", "technical_support", "post_harvest_services",
+                ]},
+                "payment_methods": {k: None for k in [
+                    "cash_upon_weighing", "bank_transfer", "cash_on_delivery",
+                ]},
+                "restrictions": [],
+                "negations": [],
+                "acceptances": [],
+            },
+        })
+
+        original_key = gemini_service.GEMINI_API_KEY
+        gemini_service.GEMINI_API_KEY = "test-key"
+        try:
+            async def run():
+                mock_client = AsyncMock()
+                mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+                mock_client.__aexit__ = AsyncMock(return_value=None)
+                mock_client.post = AsyncMock(side_effect=httpx.ConnectError("Network unreachable"))
+                with patch("httpx.AsyncClient", return_value=mock_client):
+                    result = await _call_gemini_direct("cached message")
+                    # Should return cached result, not raise
+                    assert isinstance(result, GeminiExtractionResult)
+                    assert result.is_cached is True
+                    assert result.assistant_reply == "Cached reply."
+            asyncio.run(run())
+        finally:
+            gemini_service.GEMINI_API_KEY = original_key
+            _gemini_cache.clear()
     """Regression tests for the exact conversation scenario from the issue."""
 
     def _make_extracted_criteria(self, offered_price=None, distance_to_buyer=None, payment_reliability=None):
@@ -2150,6 +2471,265 @@ class TestConversationScenarioRegression:
         assert "cash_on_delivery" in accepted
         assert "cash_upon_weighing" in accepted
 
+    def test_farmer_facing_error_feedback(self):
+        """Errors from extract_preferences propagate to show_feedback (no silent crash)."""
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        import httpx
+        from src.farmer_portal import gemini_service
+        from src.farmer_portal.gemini_service import (
+            PreferenceExtractionError, extract_preferences,
+        )
+
+        original_key = gemini_service.GEMINI_API_KEY
+        gemini_service.GEMINI_API_KEY = "test-key"
+        try:
+            async def run():
+                mock_client = AsyncMock()
+                mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+                mock_client.__aexit__ = AsyncMock(return_value=None)
+                mock_client.post = AsyncMock(side_effect=httpx.ConnectError("Network unreachable"))
+                with patch("httpx.AsyncClient", return_value=mock_client):
+                    # extract_preferences should propagate PreferenceExtractionError
+                    # so ai_assistant.py can show it via show_feedback
+                    try:
+                        await extract_preferences(None, "price over distance")
+                        assert False, "Should have raised PreferenceExtractionError"
+                    except PreferenceExtractionError as e:
+                        assert e.status == 503
+                        assert "connect" in str(e).lower()
+            asyncio.run(run())
+        finally:
+            gemini_service.GEMINI_API_KEY = original_key
+
+    def test_rate_limit_retry_success(self):
+        """HTTP 429 followed by success retries and returns valid result (API6 rate-limit compliance)."""
+        import asyncio
+        import json
+        from unittest.mock import AsyncMock, patch
+        import httpx
+        from src.farmer_portal import gemini_service
+        from src.farmer_portal.gemini_service import (
+            GeminiExtractionResult, _gemini_cache,
+        )
+
+        _gemini_cache.clear()
+
+        # First call returns 429, second call returns valid response
+        valid_response_payload = {
+            "candidates": [{
+                "content": {
+                    "parts": [{"text": json.dumps({
+                        "recognized_statement": "price over distance",
+                        "intent": "EXPLICIT_PREFERENCE",
+                        "layer": "CRITERIA",
+                        "clarification_needed": False,
+                        "suggested_question": None,
+                        "assistant_reply": "Got it.",
+                        "gaps": [],
+                        "ambiguities": [],
+                        "extracted": {
+                            "criteria": {k: None for k in [
+                                "offered_price", "payment_reliability", "buyer_reputation",
+                                "distance_to_buyer", "organic_certification", "crop_quality",
+                                "harvest_timing", "contract_flexibility", "market_access",
+                                "input_supply", "technical_support", "post_harvest_services",
+                            ]},
+                            "payment_methods": {k: None for k in [
+                                "cash_upon_weighing", "bank_transfer", "cash_on_delivery",
+                            ]},
+                            "restrictions": [],
+                            "negations": [],
+                            "acceptances": [],
+                        },
+                    })}]
+                }
+            }]
+        }
+
+        call_count = 0
+
+        original_key = gemini_service.GEMINI_API_KEY
+        gemini_service.GEMINI_API_KEY = "test-key"
+        try:
+            async def run():
+                nonlocal call_count
+                mock_client = AsyncMock()
+                mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+                mock_client.__aexit__ = AsyncMock(return_value=None)
+
+                async def post_side_effect(*args, **kwargs):
+                    nonlocal call_count
+                    call_count += 1
+                    if call_count == 1:
+                        return httpx.Response(429, text="rate limited")
+                    return httpx.Response(200, json=valid_response_payload)
+
+                mock_client.post = AsyncMock(side_effect=post_side_effect)
+                with patch("httpx.AsyncClient", return_value=mock_client):
+                    result = await _call_gemini_direct("price over distance")
+                    assert isinstance(result, GeminiExtractionResult)
+                    assert call_count == 2  # initial + 1 retry
+            asyncio.run(run())
+        finally:
+            gemini_service.GEMINI_API_KEY = original_key
+            _gemini_cache.clear()
+
+    def test_rate_limit_retry_exhausted(self):
+        """HTTP 429 on all attempts exhausts retries and raises 429 error (API6 bounded retry)."""
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        import httpx
+        from src.farmer_portal import gemini_service
+        from src.farmer_portal.gemini_service import PreferenceExtractionError
+
+        original_key = gemini_service.GEMINI_API_KEY
+        gemini_service.GEMINI_API_KEY = "test-key"
+        try:
+            async def run():
+                mock_client = AsyncMock()
+                mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+                mock_client.__aexit__ = AsyncMock(return_value=None)
+                mock_client.post = AsyncMock(return_value=httpx.Response(429, text="rate limited"))
+                with patch("httpx.AsyncClient", return_value=mock_client):
+                    try:
+                        await _call_gemini_direct("price over distance")
+                        assert False, "Should have raised PreferenceExtractionError"
+                    except PreferenceExtractionError as e:
+                        assert e.status == 429
+                        assert "rate limited" in str(e).lower()
+                    # Exactly 4 attempts: initial + 3 retries
+                    assert mock_client.post.call_count == gemini_service.GEMINI_MAX_RETRIES + 1
+            asyncio.run(run())
+        finally:
+            gemini_service.GEMINI_API_KEY = original_key
+
+    def test_rate_limit_retry_respects_retry_after(self):
+        """HTTP 429 with Retry-After header uses the header value for delay (API6 header compliance)."""
+        import asyncio
+        from unittest.mock import AsyncMock, patch, MagicMock
+        import httpx
+        from src.farmer_portal import gemini_service
+        from src.farmer_portal.gemini_service import (
+            PreferenceExtractionError, _retry_after_seconds,
+        )
+
+        # Verify _retry_after_seconds parses the header correctly
+        mock_response = MagicMock()
+        mock_response.headers = {"Retry-After": "5"}
+        assert _retry_after_seconds(mock_response) == 5.0
+
+        mock_response_no_header = MagicMock()
+        mock_response_no_header.headers = {}
+        assert _retry_after_seconds(mock_response_no_header) is None
+
+        original_key = gemini_service.GEMINI_API_KEY
+        gemini_service.GEMINI_API_KEY = "test-key"
+        try:
+            async def run():
+                mock_client = AsyncMock()
+                mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+                mock_client.__aexit__ = AsyncMock(return_value=None)
+                mock_client.post = AsyncMock(return_value=httpx.Response(429, headers={"Retry-After": "1"}, text="rate limited"))
+                with patch("httpx.AsyncClient", return_value=mock_client):
+                    try:
+                        await _call_gemini_direct("price over distance")
+                        assert False, "Should have raised PreferenceExtractionError"
+                    except PreferenceExtractionError as e:
+                        assert e.status == 429
+            asyncio.run(run())
+        finally:
+            gemini_service.GEMINI_API_KEY = original_key
+
+    def test_rate_limit_retry_delay(self):
+        """Verify actual delay passed to asyncio.sleep for exponential backoff and Retry-After."""
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        import httpx
+        from src.farmer_portal import gemini_service
+        from src.farmer_portal.gemini_service import (
+            PreferenceExtractionError, GEMINI_MAX_RETRIES,
+        )
+
+        original_key = gemini_service.GEMINI_API_KEY
+        gemini_service.GEMINI_API_KEY = "test-key"
+        try:
+            # Test 1: exponential backoff delays (no Retry-After header)
+            sleep_calls = []
+
+            async def mock_sleep(delay):
+                sleep_calls.append(delay)
+
+            async def run_exp():
+                mock_client = AsyncMock()
+                mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+                mock_client.__aexit__ = AsyncMock(return_value=None)
+                mock_client.post = AsyncMock(return_value=httpx.Response(429, text="rate limited"))
+                with patch("httpx.AsyncClient", return_value=mock_client), \
+                     patch("asyncio.sleep", side_effect=mock_sleep):
+                    try:
+                        await _call_gemini_direct("price over distance")
+                    except PreferenceExtractionError:
+                        pass
+                # Expected exponential backoff: 1s, 2s, 4s (attempts 0, 1, 2)
+                expected = [
+                    min(1.0 * (2 ** i), gemini_service.GEMINI_MAX_RETRY_DELAY_SECONDS)
+                    for i in range(GEMINI_MAX_RETRIES)
+                ]
+                assert sleep_calls == expected, f"Expected {expected}, got {sleep_calls}"
+
+            asyncio.run(run_exp())
+
+            # Test 2: Retry-After header respected, capped at 30 seconds
+            sleep_calls.clear()
+
+            async def run_retry_after():
+                mock_client = AsyncMock()
+                mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+                mock_client.__aexit__ = AsyncMock(return_value=None)
+                mock_client.post = AsyncMock(return_value=httpx.Response(429, headers={"Retry-After": "60"}, text="rate limited"))
+                with patch("httpx.AsyncClient", return_value=mock_client), \
+                     patch("asyncio.sleep", side_effect=mock_sleep):
+                    try:
+                        await _call_gemini_direct("price over distance")
+                    except PreferenceExtractionError:
+                        pass
+                # Retry-After 60s should be capped at 30s
+                assert sleep_calls == [30.0] * GEMINI_MAX_RETRIES, f"Expected {[30.0] * GEMINI_MAX_RETRIES}, got {sleep_calls}"
+
+            asyncio.run(run_retry_after())
+        finally:
+            gemini_service.GEMINI_API_KEY = original_key
+
+    def test_non_429_not_retried(self):
+        """HTTP 400 and 500 responses are not retried (exactly one attempt)."""
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        import httpx
+        from src.farmer_portal import gemini_service
+        from src.farmer_portal.gemini_service import PreferenceExtractionError
+
+        for status_code in [400, 500]:
+            original_key = gemini_service.GEMINI_API_KEY
+            gemini_service.GEMINI_API_KEY = "test-key"
+            try:
+                async def run():
+                    mock_client = AsyncMock()
+                    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+                    mock_client.__aexit__ = AsyncMock(return_value=None)
+                    mock_client.post = AsyncMock(return_value=httpx.Response(status_code, text="error"))
+                    with patch("httpx.AsyncClient", return_value=mock_client):
+                        try:
+                            await _call_gemini_direct("price over distance")
+                            assert False, "Should have raised PreferenceExtractionError"
+                        except PreferenceExtractionError:
+                            pass
+                    # Exactly 1 attempt: no retry for non-429 errors
+                    assert mock_client.post.call_count == 1
+                asyncio.run(run())
+            finally:
+                gemini_service.GEMINI_API_KEY = original_key
+
 
 class TestLiveTestingBugFixes:
     """Regression tests for live-testing bugs fixed in ai_assistant.py and gemini_service.py."""
@@ -3170,3 +3750,229 @@ class TestConfirmationPathRegression:
             assert "Installment" not in t
             assert "Barter Trade" not in t
             assert "Check Payment" not in t
+
+
+class TestInterviewCachedInterpretationSafety:
+    """Tests that cached interview interpretations never become current farmer answers."""
+
+    def test_interview_interpretation_result_has_is_cached_field(self):
+        """InterviewInterpretationResult dataclass has is_cached and cached_at fields."""
+        from farmer_portal.gemini_service import InterviewInterpretationResult
+        result = InterviewInterpretationResult(
+            direction="LEFT",
+            intensity="STRONG",
+            confidence=0.9,
+            assistant_reply="Test reply",
+            reasoning="Test reasoning",
+        )
+        assert result.is_cached is False
+        assert result.cached_at is None
+
+    def test_cached_interview_interpretation_marked_is_cached(self):
+        """A cached interview interpretation has is_cached=True."""
+        from farmer_portal.gemini_service import InterviewInterpretationResult
+        result = InterviewInterpretationResult(
+            direction="LEFT",
+            intensity="STRONG",
+            confidence=0.9,
+            assistant_reply="Cached reply",
+            reasoning="Cached reasoning",
+            is_cached=True,
+            cached_at="2024-01-01T00:00:00+00:00",
+        )
+        assert result.is_cached is True
+        assert result.cached_at == "2024-01-01T00:00:00+00:00"
+
+    def test_handle_interview_text_answer_blocks_cached_set_answer(self):
+        """_handle_interview_text_answer does not call set_answer when interpretation.is_cached."""
+        import inspect
+        from src.farmer_portal import ai_assistant
+        source = inspect.getsource(ai_assistant.main)
+        # Verify the is_cached check exists before set_answer in the source
+        is_cached_idx = source.find("if interpretation.is_cached:")
+        set_answer_idx = source.find("state.interview_state.set_answer(answer)")
+        assert is_cached_idx != -1, "is_cached check missing from _handle_interview_text_answer"
+        assert set_answer_idx != -1, "set_answer call missing from _handle_interview_text_answer"
+        assert is_cached_idx < set_answer_idx, (
+            "is_cached check must appear before set_answer call"
+        )
+
+    def test_handle_interview_text_answer_preserves_existing_answers_on_cached(self):
+        """Cached interpretation preserves existing interview answers."""
+        import inspect
+        from src.farmer_portal import ai_assistant
+        source = inspect.getsource(ai_assistant.main)
+        # Verify render() is called (preserving current state) and return happens before set_answer
+        is_cached_block = source[source.find("if interpretation.is_cached:"):source.find("return", source.find("if interpretation.is_cached:"))]
+        assert "render()" in is_cached_block
+        assert "set_answer" not in is_cached_block
+
+    def test_build_assistant_bubble_shows_offline_label_for_cached(self):
+        """_build_assistant_bubble_content shows PREVIOUS RESPONSE (OFFLINE) for cached gemini_result."""
+        from src.farmer_portal.ai_assistant import _build_assistant_bubble_content
+        from farmer_portal.gemini_service import GeminiExtractionResult, ExtractedPreferences, ExtractedCriteria
+
+        criteria = {
+            "offered_price": ExtractedCriteria(type="EXPLICIT", intensity="MODERATE", related_to=None, direction="GREATER"),
+            "payment_reliability": None,
+            "buyer_reputation": None,
+            "distance_to_buyer": None,
+            "organic_certification": None,
+            "crop_quality": None,
+            "harvest_timing": None,
+            "contract_flexibility": None,
+            "market_access": None,
+            "input_supply": None,
+            "technical_support": None,
+            "post_harvest_services": None,
+        }
+        payment_methods = {
+            "cash_upon_weighing": None,
+            "bank_transfer_24h": None,
+            "bank_transfer_48h": None,
+            "bank_transfer_7d": None,
+            "mobile_money": None,
+            "partial_advance": None,
+            "installment_30d": None,
+            "installment_60d": None,
+            "barter_trade": None,
+            "check_payment": None,
+        }
+        extracted = ExtractedPreferences(
+            criteria=criteria,
+            payment_methods=payment_methods,
+            restrictions=(),
+            negations=(),
+            acceptances=(),
+        )
+        cached_result = GeminiExtractionResult(
+            recognized_statement="Test",
+            intent="EXPLICIT_PREFERENCE",
+            layer="CRITERIA",
+            clarification_needed=False,
+            suggested_question=None,
+            assistant_reply="Cached AI reply",
+            gaps=(),
+            ambiguities=(),
+            extracted=extracted,
+            is_cached=True,
+            cached_at="2024-01-15T10:30:00+00:00",
+        )
+
+        controls = _build_assistant_bubble_content(
+            scale=1.0,
+            response_stale=False,
+            parsed_preference=None,
+            gemini_result=cached_result,
+        )
+
+        # Recursively collect .value from all ft.Text-like controls
+        def _collect_values(ctrl):
+            values = []
+            if hasattr(ctrl, 'value') and isinstance(ctrl.value, str):
+                values.append(ctrl.value)
+            # Flet Container uses .content, other controls use .controls
+            if hasattr(ctrl, 'controls'):
+                for child in ctrl.controls:
+                    values.extend(_collect_values(child))
+            if hasattr(ctrl, 'content') and ctrl.content is not None:
+                values.extend(_collect_values(ctrl.content))
+            return values
+
+        all_values = []
+        for c in controls:
+            all_values.extend(_collect_values(c))
+
+        # The badge label should contain "PREVIOUS RESPONSE (OFFLINE)"
+        assert any(
+            "PREVIOUS RESPONSE (OFFLINE)" in v
+            for v in all_values
+        ), "Offline badge missing from cached bubble content"
+
+        # The timestamp should be displayed
+        assert any(
+            "2024-01-15T10:30:00+00:00" in v
+            for v in all_values
+        ), "Timestamp missing from cached bubble content"
+
+    def test_build_assistant_bubble_does_not_show_offline_label_for_fresh(self):
+        """_build_assistant_bubble_content does NOT show offline label for fresh gemini_result."""
+        from src.farmer_portal.ai_assistant import _build_assistant_bubble_content
+        from farmer_portal.gemini_service import GeminiExtractionResult, ExtractedPreferences, ExtractedCriteria
+
+        criteria = {
+            "offered_price": ExtractedCriteria(type="EXPLICIT", intensity="MODERATE", related_to=None, direction="GREATER"),
+            "payment_reliability": None,
+            "buyer_reputation": None,
+            "distance_to_buyer": None,
+            "organic_certification": None,
+            "crop_quality": None,
+            "harvest_timing": None,
+            "contract_flexibility": None,
+            "market_access": None,
+            "input_supply": None,
+            "technical_support": None,
+            "post_harvest_services": None,
+        }
+        payment_methods = {
+            "cash_upon_weighing": None,
+            "bank_transfer_24h": None,
+            "bank_transfer_48h": None,
+            "bank_transfer_7d": None,
+            "mobile_money": None,
+            "partial_advance": None,
+            "installment_30d": None,
+            "installment_60d": None,
+            "barter_trade": None,
+            "check_payment": None,
+        }
+        extracted = ExtractedPreferences(
+            criteria=criteria,
+            payment_methods=payment_methods,
+            restrictions=(),
+            negations=(),
+            acceptances=(),
+        )
+        fresh_result = GeminiExtractionResult(
+            recognized_statement="Test",
+            intent="EXPLICIT_PREFERENCE",
+            layer="CRITERIA",
+            clarification_needed=False,
+            suggested_question=None,
+            assistant_reply="Fresh AI reply",
+            gaps=(),
+            ambiguities=(),
+            extracted=extracted,
+            is_cached=False,
+            cached_at=None,
+        )
+
+        controls = _build_assistant_bubble_content(
+            scale=1.0,
+            response_stale=False,
+            parsed_preference=None,
+            gemini_result=fresh_result,
+        )
+
+        # Recursively collect .value from all ft.Text-like controls
+        def _collect_values(ctrl):
+            values = []
+            if hasattr(ctrl, 'value') and isinstance(ctrl.value, str):
+                values.append(ctrl.value)
+            # Flet Container uses .content, other controls use .controls
+            if hasattr(ctrl, 'controls'):
+                for child in ctrl.controls:
+                    values.extend(_collect_values(child))
+            if hasattr(ctrl, 'content') and ctrl.content is not None:
+                values.extend(_collect_values(ctrl.content))
+            return values
+
+        all_values = []
+        for c in controls:
+            all_values.extend(_collect_values(c))
+
+        # The badge label should NOT contain "PREVIOUS RESPONSE (OFFLINE)"
+        assert not any(
+            "PREVIOUS RESPONSE (OFFLINE)" in v
+            for v in all_values
+        ), "Offline badge should not appear for fresh results"

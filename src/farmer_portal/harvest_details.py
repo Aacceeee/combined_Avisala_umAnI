@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import flet as ft
+import validation
 
 from .navigation_palette import (
     NAV_ACTIVE,
@@ -1024,12 +1025,25 @@ def main(
     page.fonts = {"Inter": "fonts/Inter-Variable.ttf"}
     page.theme = ft.Theme(font_family="Inter")
     form_state = HarvestFormState()
+    processing = False
 
     def on_quantity_change(event: ft.ControlEvent) -> None:
         form_state.quantity = event.control.value or ""
 
     def on_next(_event: ft.ControlEvent) -> None:
+        nonlocal processing
+        if processing:
+            return
         quantity_text = form_state.quantity.strip()
+        ok, error = validation.finite_number(
+            quantity_text,
+            "Harvest quantity",
+            min_value=0.01,
+            max_value=10000000,
+        )
+        if not ok:
+            show_feedback(page, error)
+            return
         try:
             quantity = Decimal(quantity_text)
         except InvalidOperation:
@@ -1038,10 +1052,13 @@ def main(
         if not quantity.is_finite() or quantity <= 0:
             show_feedback(page, "Enter a harvest quantity greater than 0 kg.")
             return
+        processing = True
         if on_continue:
             on_continue(quantity)
+            processing = False
             return
         show_feedback(page, "Harvest quantity is valid for this session.")
+        processing = False
 
     root = ft.Stack(expand=True, clip_behavior=ft.ClipBehavior.NONE)
     page.add(root)

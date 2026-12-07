@@ -8,6 +8,7 @@ from typing import Literal
 
 import flet as ft
 import flet_geolocator as ftg
+import validation
 from .navigation_palette import (
     NAV_ACTIVE,
     NAV_BORDER,
@@ -1137,17 +1138,40 @@ def main(
             and form_state.gps_latitude is not None
             and form_state.gps_longitude is not None
         ):
+            latitude_ok, latitude_error = validation.finite_number(
+                form_state.gps_latitude,
+                "Latitude",
+                min_value=-90,
+                max_value=90,
+                allow_negative=True,
+            )
+            longitude_ok, longitude_error = validation.finite_number(
+                form_state.gps_longitude,
+                "Longitude",
+                min_value=-180,
+                max_value=180,
+                allow_negative=True,
+            )
+            if not latitude_ok:
+                show_feedback(page, latitude_error)
+                return
+            if not longitude_ok:
+                show_feedback(page, longitude_error)
+                return
             on_confirm_gps(_event)
             return
 
         location = form_state.manual_location.strip()
-        if len(location) < 2:
+        ok, error = validation.text_length(
+            location,
+            "Farm location",
+            min_length=2,
+            max_length=120,
+        )
+        if not ok:
             form_state.manual_visible = True
             render()
-            show_feedback(page, "Enter a city or address to continue.")
-            return
-        if len(location) > 120:
-            show_feedback(page, "Keep the location under 120 characters.")
+            show_feedback(page, error)
             return
         if on_continue:
             on_continue(
