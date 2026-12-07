@@ -1,3 +1,7 @@
 flet==0.86.5
 flet-cli==0.86.5
 flet-desktop==0.86.5
+flet-geolocator==0.86.5
+supabase==2.34.1
+python-dotenv==1.2.4
+httpx==0.28.1

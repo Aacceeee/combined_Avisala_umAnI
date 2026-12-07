@@ -4,9 +4,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 import flet as ft
-import ai_assistant as assistant
-import buyer_details
-import buyer_screen_common as screen_common
+from . import ai_assistant as assistant
+from . import buyer_details
+from . import buyer_screen_common as screen_common
 
 
 MOBILE_BREAKPOINT = 720
@@ -124,7 +124,11 @@ def _contact_panel(
                     no_wrap=True,
                     overflow=ft.TextOverflow.ELLIPSIS,
                 ),
-                _sample_badge(scale),
+                *(
+                    [_sample_badge(scale)]
+                    if buyer.is_sample
+                    else []
+                ),
                 ft.Container(
                     width=(640 if desktop else None),
                     height=(116 if desktop else 106) * scale,
@@ -138,7 +142,7 @@ def _contact_panel(
                         spacing=5 * scale,
                         controls=[
                             ft.Text(
-                                buyer.phone_number,
+                                buyer.phone_number or "No contact number provided",
                                 size=number_size,
                                 color="#043108",
                                 font_family="Inter",
@@ -146,7 +150,11 @@ def _contact_panel(
                                 no_wrap=True,
                             ),
                             ft.Text(
-                                "Example buyer contact number",
+                                (
+                                    "Example buyer contact number"
+                                    if buyer.is_sample
+                                    else "Buyer contact number"
+                                ),
                                 size=helper_size,
                                 color="#4F534E",
                                 font_family="Inter",
@@ -195,9 +203,14 @@ def _contact_panel(
                                 color="#FFFFFF",
                             ),
                             ft.Text(
-                                "This is a demo number. When real buyer "
-                                "contact details are connected, you can call "
-                                "to ask about price and arrangements.",
+                                (
+                                    "This is a demo number. When real buyer "
+                                    "contact details are connected, you can call "
+                                    "to ask about price and arrangements."
+                                    if buyer.is_sample
+                                    else "Use this number to contact the buyer "
+                                    "about price and arrangements."
+                                ),
                                 expand=True,
                                 size=(14 if desktop else 12) * scale,
                                 color="#FFFFFF",

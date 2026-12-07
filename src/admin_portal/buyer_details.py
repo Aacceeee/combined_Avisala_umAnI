@@ -307,8 +307,9 @@ def _buyer_cards(scale: float, buyer: AdminBuyer, *, compact: bool = False) -> l
                 in {"pending", "needs confirmation"},
                 width=132,
             )),
-            line("Last Confirmation", buyer.last_confirmation or ""),
         ]
+        if buyer.last_confirmation:
+            offer_rows.append(line("Last Confirmation", buyer.last_confirmation))
         offer_columns = (offer_rows[:3], offer_rows[3:]) if not compact else None
     else:
         offer_rows = [
@@ -350,7 +351,7 @@ def _buyer_cards(scale: float, buyer: AdminBuyer, *, compact: bool = False) -> l
             "Account Information",
             ft.Icons.VERIFIED_USER,
             account_rows,
-            height=94 if compact else 76,
+            height=76 if compact else 60,
             label_width=label_width,
             desktop_columns=(account_rows[:1], account_rows[1:]) if not compact else None,
         ),
@@ -434,10 +435,10 @@ def _actions(
             ),
             _action_button(
                 scale,
-                "Deactivate",
-                ft.Icons.DO_NOT_DISTURB_ON,
-                color="#FFD1D1",
-                foreground="#B00000",
+                "Deactivate" if buyer.active else "Reactivate",
+                ft.Icons.DO_NOT_DISTURB_ON if buyer.active else ft.Icons.CHECK_CIRCLE,
+                color="#FFD1D1" if buyer.active else "#B7E99B",
+                foreground="#B00000" if buyer.active else "#173D12",
                 on_click=on_deactivate,
             ),
         ],
@@ -446,16 +447,7 @@ def _actions(
 
 
 def _has_submitted_offer(buyer: AdminBuyer) -> bool:
-    return buyer.offer_submitted and all(
-        value is not None and value.strip()
-        for value in (
-            buyer.offer_price,
-            buyer.accepted_quantity,
-            buyer.payment_conditions,
-            buyer.offer_status,
-            buyer.last_confirmation,
-        )
-    )
+    return buyer.offer_submitted
 
 
 def mobile_screen(

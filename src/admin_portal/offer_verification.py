@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from math import ceil
 
 import flet as ft
 
@@ -92,8 +93,6 @@ def _detail_row(scale: float, label: str, value: str) -> ft.Row:
                 color="#152314",
                 font_family="Inter",
                 weight=ft.FontWeight.W_500,
-                max_lines=2,
-                overflow=ft.TextOverflow.ELLIPSIS,
             ),
         ],
     )
@@ -226,7 +225,10 @@ def _offer_card(
         _divider(scale),
         _section_title(scale, ft.Icons.CALENDAR_MONTH, "Submission Information"),
         _detail_row(scale, "Date Submitted", offer.submitted_at),
-        _detail_row(scale, "Last Updated", offer.last_updated),
+    ]
+    if offer.last_updated:
+        children.append(_detail_row(scale, "Last Updated", offer.last_updated))
+    children.append(
         ft.Row(
             spacing=8 * scale,
             controls=[
@@ -245,8 +247,8 @@ def _offer_card(
                     primary=True,
                 ),
             ],
-        ),
-    ]
+        )
+    )
     return ft.Container(
         bgcolor="#F1F1EC",
         border_radius=19 * scale,
@@ -352,6 +354,42 @@ def _other_pending_offers(
             or offer.buyer_identifier.strip().casefold() != current_identifier
         ]
     return [offer for offer in pending_offers if offer is not current]
+
+
+def _estimated_details_panel_height(
+    scale: float,
+    current: PendingOffer,
+    other_offers: Sequence[PendingOffer],
+    *,
+    compact: bool,
+    detail_value_width: float,
+) -> float:
+    base_height = 500 if compact else 540
+    natural_height = base_height * scale
+
+    if other_offers:
+        natural_height += (
+            39 + (len(other_offers) - 1) * 53
+        ) * scale
+
+    characters_per_line = max(1, int(detail_value_width / (7.2 * scale)))
+    detail_values = [
+        current.buying_price,
+        current.accepted_quantity,
+        current.payment_conditions,
+        current.requirements or "Not specified",
+        current.submitted_at,
+    ]
+    if current.last_updated:
+        detail_values.append(current.last_updated)
+        natural_height += 21 * scale
+
+    extra_lines = sum(
+        max(0, ceil(len(line) / characters_per_line) - 1)
+        for value in detail_values
+        for line in value.splitlines() or [""]
+    )
+    return natural_height + extra_lines * 14 * scale
 
 
 def _pending_list(
@@ -524,8 +562,23 @@ def mobile_screen(
         panel_content.append(_empty_state(scale))
 
     panel_top = 160 * scale
-    natural_height = 320 if not current else 460 + max(0, len(pending_offers) - 1) * 85
-    panel_height = min(FRAME_HEIGHT * scale - panel_top - 18 * scale, natural_height * scale)
+    if current:
+        max_panel_height = FRAME_HEIGHT * scale - panel_top - 18 * scale
+        panel_height = min(
+            max_panel_height,
+            _estimated_details_panel_height(
+                scale,
+                current,
+                other_offers,
+                compact=True,
+                detail_value_width=179 * scale,
+            ),
+        )
+    else:
+        panel_height = min(
+            FRAME_HEIGHT * scale - panel_top - 18 * scale,
+            320 * scale,
+        )
 
     return ft.Stack(
         width=FRAME_WIDTH * scale,
@@ -586,15 +639,24 @@ def desktop_screen(
     )
     panel_width = min(content_width, (850 if not pending_offers else 980) * scale)
     panel_top = 119 * scale
-    if pending_offers:
-        natural_height = (480 + max(0, len(pending_offers) - 1) * 90) * scale
-        panel_height = min(height - panel_top - 40 * scale, natural_height)
+    current = current_offer or (pending_offers[0] if pending_offers else None)
+    other_offers = _other_pending_offers(pending_offers, current)
+    if current:
+        max_panel_height = height - panel_top - 40 * scale
+        panel_height = min(
+            max_panel_height,
+            _estimated_details_panel_height(
+                scale,
+                current,
+                other_offers,
+                compact=False,
+                detail_value_width=panel_width - 218 * scale,
+            ),
+        )
     else:
         panel_height = min(320 * scale, height - 150 * scale)
         panel_top = max(118 * scale, (height + 100 * scale - panel_height) / 2)
     panel_left = (width - panel_width) / 2
-    current = current_offer or (pending_offers[0] if pending_offers else None)
-    other_offers = _other_pending_offers(pending_offers, current)
     panel_controls: list[ft.Control] = [
         ft.Row(
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,

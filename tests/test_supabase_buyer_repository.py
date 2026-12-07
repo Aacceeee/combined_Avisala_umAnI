@@ -1,0 +1,298 @@
+from unittest.mock import Mock
+
+import pytest
+
+from admin_portal.buyer_repository import SupabaseBuyerRepository
+from admin_portal.data import AdminBuyer
+
+
+def _client_with_records(records: list[dict[str, object]]) -> Mock:
+    client = Mock()
+    client.rpc.return_value.execute.return_value.data = records
+    return client
+
+
+def _buyer_record(**overrides: object) -> dict[str, object]:
+    record: dict[str, object] = {
+        "buyer_profile_id": "buyer-profile-id",
+        "user_id": "auth-user-id",
+        "business_name": "Pili Rice Mill",
+        "business_type": "Rice Mill",
+        "address": "Pili, Camarines Sur",
+        "contact_number": "09123456789",
+        "verification_status": "Pending Verification",
+        "rejection_reason": "",
+        "is_active": True,
+        "email": "pili@example.com",
+        "offer_id": "offer-id",
+        "offer_status": "Pending Admin Verification",
+        "buying_price_per_kg": 23.5,
+        "max_accepted_quantity_kg": 2500,
+        "payment_method": "Cash upon weighing",
+        "requirements": "Clean and dry palay",
+        "submitted_at": "2026-12-03T10:00:00Z",
+        "status_note": "Awaiting review",
+    }
+    record.update(overrides)
+    return record
+
+
+def test_list_buyers_invokes_admin_list_buyers_rpc() -> None:
+    client = _client_with_records([])
+
+    SupabaseBuyerRepository(client).list_buyers()
+
+    client.rpc.assert_called_once_with("admin_list_buyers")
+    client.rpc.return_value.execute.assert_called_once_with()
+
+
+def test_review_buyer_calls_rpc_with_profile_id_and_clears_approval_reason() -> None:
+    client = _client_with_records([])
+
+    SupabaseBuyerRepository(client).review_buyer(
+        "buyer-profile-id",
+        "Verified",
+        "old rejection reason",
+    )
+
+    client.rpc.assert_called_once_with(
+        "admin_review_buyer",
+        {
+            "target_buyer_id": "buyer-profile-id",
+            "new_status": "Verified",
+            "reason": "",
+        },
+    )
+    client.rpc.return_value.execute.assert_called_once_with()
+
+
+def test_review_buyer_calls_rpc_with_rejection_reason() -> None:
+    client = _client_with_records([])
+
+    SupabaseBuyerRepository(client).review_buyer(
+        "buyer-profile-id",
+        "Rejected",
+        "Business permit is missing.",
+    )
+
+    client.rpc.assert_called_once_with(
+        "admin_review_buyer",
+        {
+            "target_buyer_id": "buyer-profile-id",
+            "new_status": "Rejected",
+            "reason": "Business permit is missing.",
+        },
+    )
+
+
+def test_review_buyer_requires_reason_for_rejection() -> None:
+    client = _client_with_records([])
+
+    with pytest.raises(ValueError, match="rejection reason"):
+        SupabaseBuyerRepository(client).review_buyer(
+            "buyer-profile-id",
+            "Rejected",
+            "  ",
+        )
+
+    client.rpc.assert_not_called()
+
+
+def test_list_offers_maps_current_offer_and_preserves_database_ids() -> None:
+    client = _client_with_records([_buyer_record()])
+
+    [offer] = SupabaseBuyerRepository(client).list_offers()
+
+    client.rpc.assert_called_once_with("admin_list_buyers")
+    client.rpc.return_value.execute.assert_called_once_with()
+    assert offer.offer_id == "offer-id"
+    assert offer.buyer_profile_id == "buyer-profile-id"
+    assert offer.buyer_identifier is None
+    assert offer.buyer_name == "Pili Rice Mill"
+    assert offer.business_type == "Rice Mill"
+    assert offer.status == "Pending Admin Verification"
+    assert offer.buying_price == "₱23.50 / kg"
+    assert offer.accepted_quantity == "2,500 kg"
+    assert offer.payment_conditions == "Cash upon weighing"
+    assert offer.requirements == "Clean and dry palay"
+    assert offer.submitted_at == "2026-12-03T10:00:00Z"
+    assert offer.last_updated == ""
+
+
+def test_list_offers_skips_rows_without_offer_id() -> None:
+    client = _client_with_records(
+        [
+            _buyer_record(offer_id=None),
+            _buyer_record(offer_id="another-offer-id"),
+        ]
+    )
+
+    offers = SupabaseBuyerRepository(client).list_offers()
+
+    assert [offer.offer_id for offer in offers] == ["another-offer-id"]
+
+
+def test_list_offers_preserves_fractional_numeric_quantity() -> None:
+    client = _client_with_records(
+        [_buyer_record(max_accepted_quantity_kg=2500.5)]
+    )
+
+    [offer] = SupabaseBuyerRepository(client).list_offers()
+
+    assert offer.accepted_quantity == "2,500.5 kg"
+
+
+@pytest.mark.parametrize("active", [False, True])
+def test_set_buyer_active_calls_rpc_with_profile_id_and_boolean(
+    active: bool,
+) -> None:
+    client = _client_with_records([])
+
+    SupabaseBuyerRepository(client).set_buyer_active("buyer-profile-id", active)
+
+    client.rpc.assert_called_once_with(
+        "admin_set_buyer_active",
+        {
+            "target_buyer_id": "buyer-profile-id",
+            "new_is_active": active,
+        },
+    )
+    client.rpc.return_value.execute.assert_called_once_with()
+
+
+def test_set_buyer_active_propagates_rpc_errors() -> None:
+    client = _client_with_records([])
+    client.rpc.return_value.execute.side_effect = RuntimeError("RPC failed")
+
+    with pytest.raises(RuntimeError, match="RPC failed"):
+        SupabaseBuyerRepository(client).set_buyer_active(
+            "buyer-profile-id",
+            False,
+        )
+
+
+def test_set_buyer_active_requires_profile_id() -> None:
+    client = _client_with_records([])
+
+    with pytest.raises(ValueError, match="profile ID"):
+        SupabaseBuyerRepository(client).set_buyer_active(None, False)
+
+    client.rpc.assert_not_called()
+
+
+@pytest.mark.parametrize("status", ["Verified", "Needs Confirmation"])
+def test_review_offer_calls_rpc_with_offer_id_and_status(status: str) -> None:
+    client = _client_with_records([])
+
+    SupabaseBuyerRepository(client).review_offer("offer-id", status)
+
+    client.rpc.assert_called_once_with(
+        "admin_review_offer",
+        {
+            "target_offer_id": "offer-id",
+            "new_status": status,
+            "note": None,
+        },
+    )
+    client.rpc.return_value.execute.assert_called_once_with()
+
+
+def test_review_offer_propagates_rpc_errors() -> None:
+    client = _client_with_records([])
+    client.rpc.return_value.execute.side_effect = RuntimeError("RPC failed")
+
+    with pytest.raises(RuntimeError, match="RPC failed"):
+        SupabaseBuyerRepository(client).review_offer(
+            "offer-id",
+            "Verified",
+        )
+
+
+def test_review_offer_rejects_missing_offer_id() -> None:
+    client = _client_with_records([])
+
+    with pytest.raises(ValueError, match="offer ID"):
+        SupabaseBuyerRepository(client).review_offer(None, "Verified")
+
+    client.rpc.assert_not_called()
+
+
+def test_list_buyers_maps_buyer_with_offer_and_keeps_ids_separate() -> None:
+    client = _client_with_records(
+        [_buyer_record(rejection_reason="Business document required")]
+    )
+
+    [buyer] = SupabaseBuyerRepository(client).list_buyers()
+
+    assert buyer == AdminBuyer(
+        buyer_profile_id="buyer-profile-id",
+        account_identifier="auth-user-id",
+        business_name="Pili Rice Mill",
+        business_type="Rice Mill",
+        address="Pili, Camarines Sur",
+        contact_number="09123456789",
+        buyer_verification_status="Pending Verification",
+        buyer_verification_reason="Business document required",
+        active=True,
+        email="pili@example.com",
+        offer_price="₱23.50 / kg",
+        accepted_quantity="2,500 kg",
+        payment_conditions="Cash upon weighing",
+        offer_submitted=True,
+        offer_status="Pending",
+        offer_requirements="Clean and dry palay",
+        last_confirmation=None,
+    )
+
+
+def test_list_buyers_marks_buyer_without_offer_and_leaves_offer_fields_unset() -> None:
+    client = _client_with_records(
+        [
+            _buyer_record(
+                offer_id=None,
+                offer_status=None,
+                buying_price_per_kg=None,
+                max_accepted_quantity_kg=None,
+                payment_method=None,
+                requirements=None,
+            )
+        ]
+    )
+
+    [buyer] = SupabaseBuyerRepository(client).list_buyers()
+
+    assert buyer.offer_submitted is False
+    assert buyer.offer_status == "No Offer"
+    assert buyer.offer_price is None
+    assert buyer.accepted_quantity is None
+    assert buyer.payment_conditions is None
+    assert buyer.offer_requirements is None
+    assert buyer.last_confirmation is None
+
+
+@pytest.mark.parametrize(
+    ("source_status", "expected_status"),
+    [
+        ("Pending Admin Verification", "Pending"),
+        ("Verified", "Verified"),
+        ("Needs Confirmation", "Needs Confirmation"),
+    ],
+)
+def test_list_buyers_maps_offer_statuses(
+    source_status: str, expected_status: str
+) -> None:
+    client = _client_with_records([_buyer_record(offer_status=source_status)])
+
+    [buyer] = SupabaseBuyerRepository(client).list_buyers()
+
+    assert buyer.offer_status == expected_status
+
+
+def test_add_and_update_are_explicitly_unsupported() -> None:
+    repository = SupabaseBuyerRepository(_client_with_records([]))
+    buyer = AdminBuyer("Buyer", "Other", True, "No Offer")
+
+    with pytest.raises(NotImplementedError, match="Adding buyers"):
+        repository.add_buyer(buyer)
+    with pytest.raises(NotImplementedError, match="Updating buyers"):
+        repository.update_buyer(buyer, buyer)

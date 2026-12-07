@@ -4,9 +4,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 import flet as ft
-import comparison_history as history
-import comparison_records
-import buyer_details
+from . import comparison_history as history
+from . import comparison_records
+from . import buyer_details
 
 
 FRAME_WIDTH = 393

@@ -1,7 +1,17 @@
+import logging
+import math
+import time
+from decimal import Decimal
 import flet as ft
 from pathlib import Path
 import sys
+from typing import Literal
 
+from supabase_functions.errors import FunctionsHttpError
+
+
+
+logger = logging.getLogger(__name__)
 
 FRAME_WIDTH = 393
 FRAME_HEIGHT = 852
@@ -17,6 +27,82 @@ LOGO_VISIBLE_OFFSET = 7 / 677
 # Bounds of the visible artwork within assets/logo.png, excluding transparent padding.
 LOGO_VISIBLE_BOUNDS = (209 / 677, 51 / 369, 482 / 677, 290 / 369)
 LOGO_MARK_BOUNDS = (250 / 677, 51 / 369, 440 / 677, 220 / 369)
+
+
+def _farmer_geocoding_payload(
+    location: str | None,
+    expected_location: str | None,
+) -> dict[str, str | None]:
+    if not isinstance(location, str) or not location.strip():
+        raise ValueError("A non-empty manual location is required.")
+    if expected_location is not None and not isinstance(expected_location, str):
+        raise ValueError("The saved location must be text or null.")
+    return {
+        "location": location.strip(),
+        "expected_location": expected_location,
+    }
+
+
+def _parse_farmer_geocoding_response(
+    response: object,
+) -> tuple[
+    Literal["success", "needs_review", "failed"],
+    float | None,
+    float | None,
+]:
+    if not isinstance(response, dict):
+        raise ValueError("The geocoding response must be an object.")
+
+    status = response.get("status")
+    message = response.get("message")
+    if not isinstance(status, str) or not isinstance(message, str) or not message:
+        raise ValueError("The geocoding response has an unsupported status.")
+    if status in ("needs_review", "failed"):
+        if set(response) != {"status", "message"}:
+            raise ValueError("The geocoding response body is invalid.")
+        return status, None, None
+    if status != "success":
+        raise ValueError("The geocoding response has an unsupported status.")
+    if set(response) != {"status", "message", "latitude", "longitude"}:
+        raise ValueError("The geocoding response body is invalid.")
+
+    latitude = response.get("latitude")
+    longitude = response.get("longitude")
+    if (
+        isinstance(latitude, bool)
+        or not isinstance(latitude, (int, float))
+        or isinstance(longitude, bool)
+        or not isinstance(longitude, (int, float))
+    ):
+        raise ValueError("The geocoding coordinates are invalid.")
+    try:
+        latitude_value = float(latitude)
+        longitude_value = float(longitude)
+    except (OverflowError, ValueError):
+        raise ValueError("The geocoding coordinates are invalid.") from None
+    if (
+        not math.isfinite(latitude_value)
+        or not -90 <= latitude_value <= 90
+        or not math.isfinite(longitude_value)
+        or not -180 <= longitude_value <= 180
+    ):
+        raise ValueError("The geocoding coordinates are invalid.")
+    return status, latitude_value, longitude_value
+
+
+def _invoke_farmer_geocoding(
+    supabase,
+    payload: dict[str, str | None],
+) -> tuple[
+    Literal["success", "needs_review", "failed"],
+    float | None,
+    float | None,
+]:
+    response = supabase.functions.invoke(
+        "geocode-farmer-location",
+        {"body": payload, "responseType": "json"},
+    )
+    return _parse_farmer_geocoding_response(response)
 
 
 def positioned(
@@ -474,15 +560,16 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
 
     import re
     from admin_portal import login as admin_app
+    from admin_portal.buyer_repository import SupabaseBuyerRepository
     from admin_portal.data import AdminBuyer
     from buyer_portal import login as buyer_app
     from buyer_portal import common as buyer_common
     from buyer_portal.dashboard import BuyerAccount, PurchasingOffer
-    import login as shared_login
-    import register as farmer_register
+    from farmer_portal import login as shared_login
+    from farmer_portal import register as farmer_register
     from buyer_portal import register as buyer_register
-    import account_preview
-    import offer_preview
+    from farmer_portal import account_preview
+    from farmer_portal import offer_preview
 
     mobile_welcome_startup = start_view == "welcome"
     if mobile_welcome_startup:
@@ -501,8 +588,14 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
         "password": "",
         "password_visible": False,
         "farmer_values": {key: "" for key in ("full_name", "email", "username", "password", "confirm_password")},
-        "buyer_values": {key: "" for key in ("business_name", "business_type", "address", "contact_number", "email", "username", "password", "confirm_password")},
+        "buyer_values": {key: "" for key in ("business_name", "business_type", "address", "full_name", "contact_number", "email", "username", "password", "confirm_password")},
         "message": "",
+        "farmer_supabase": None,
+        "farmer_location": None,
+        "harvest_quantity_kg": None,
+        "farmer_preference_message": "",
+        "criteria_judgments": None,
+        "payment_method_judgments": None,
     }
     root = ft.Stack(expand=True, clip_behavior=ft.ClipBehavior.NONE)
     page.add(root)
@@ -511,9 +604,25 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
         page.clean()
         main(page, start_view="login")
 
-    def enter_role(account) -> None:
+    def enter_role(
+        account=None,
+        *,
+        role: str | None = None,
+        supabase=None,
+    ) -> None:
+        if role is None:
+            role = account.role
         page.clean()
-        if account.role == "admin":
+        if role == "admin":
+            if supabase is not None:
+                admin_app.main(
+                    page,
+                    initial_view="dashboard",
+                    repository=SupabaseBuyerRepository(supabase),
+                    on_shared_logout=return_to_shared_login,
+                )
+                return
+
             registered = []
             for item in account_preview.REGISTERED_BUYERS:
                 record = offer_preview.get_offer(item.identifier or item.email)
@@ -558,7 +667,12 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
                 )
             admin_app.main(page, initial_view="dashboard", additional_buyers=registered,
                            on_shared_logout=return_to_shared_login)
-        elif account.role == "buyer":
+        elif role == "buyer":
+            if isinstance(account, BuyerAccount):
+                buyer_app.main(page, initial_view="dashboard", initial_buyer=account,
+                               on_shared_logout=return_to_shared_login,
+                               supabase=supabase)
+                return
             record = offer_preview.get_offer(account.identifier or account.email)
             if record is None:
                 offer = PurchasingOffer(
@@ -598,7 +712,8 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
             buyer_app.main(page, initial_view="dashboard", initial_buyer=buyer_account,
                            on_shared_logout=return_to_shared_login)
         else:
-            import farmer_dashboard
+            state["farmer_supabase"] = supabase
+            from farmer_portal import farmer_dashboard
             farmer_dashboard.main(
                 page,
                 on_start=lambda _e=None: launch_farmer_screen("harvest_details"),
@@ -611,7 +726,7 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
 
     def launch_farmer_screen(screen_name: str, record=None) -> None:
         page.clean()
-        import ai_assistant
+        from farmer_portal import ai_assistant
         ai_assistant.set_navigation_callbacks(
             home=lambda _e: return_to_farmer_dashboard(),
             history=lambda _e: launch_farmer_screen("comparison_history"),
@@ -619,24 +734,210 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
             settings=lambda _e: launch_farmer_screen("app_settings"),
         )
         if screen_name == "harvest_details":
-            import harvest_details
-            harvest_details.main(page, on_continue=lambda _event: launch_farmer_screen("location"))
+            from farmer_portal import harvest_details
+
+            def continue_with_harvest(quantity: Decimal) -> None:
+                state["harvest_quantity_kg"] = quantity
+                state["farmer_preference_message"] = ""
+                state["criteria_judgments"] = None
+                state["payment_method_judgments"] = None
+                launch_farmer_screen("location")
+
+            harvest_details.main(page, on_continue=continue_with_harvest)
         elif screen_name == "location":
-            import location
-            location.main(page, on_continue=lambda _event: launch_farmer_screen("ai_assistant"))
+            from farmer_portal import location
+
+            def continue_with_location(
+                location_result: location.LocationResult,
+            ) -> None:
+                supabase = state["farmer_supabase"]
+                if location_result.source != "manual" or supabase is None:
+                    state["farmer_location"] = location_result
+                    launch_farmer_screen("ai_assistant")
+                    return
+
+                try:
+                    saved_location_response = (
+                        supabase.table("farmer_profiles")
+                        .select("location")
+                        .maybe_single()
+                        .execute()
+                    )
+                    saved_profile = getattr(
+                        saved_location_response,
+                        "data",
+                        None,
+                    )
+                    if (
+                        not isinstance(saved_profile, dict)
+                        or "location" not in saved_profile
+                    ):
+                        raise ValueError("The farmer profile was not found.")
+                    expected_location = saved_profile["location"]
+                    payload = _farmer_geocoding_payload(
+                        location_result.location_text,
+                        expected_location,
+                    )
+                except Exception:
+                    logging.getLogger(__name__).exception(
+                        "Unable to read the farmer's saved location"
+                    )
+                    buyer_common.show_result_dialog(
+                        page,
+                        title="Location not submitted",
+                        message=(
+                            "We couldn't check your saved location, so this "
+                            "submission could not be sent. Please try again."
+                        ),
+                        outcome="failure",
+                    )
+                    return
+
+                try:
+                    status, latitude, longitude = _invoke_farmer_geocoding(
+                        supabase,
+                        payload,
+                    )
+                except FunctionsHttpError as error:
+                    if error.status == 409:
+                        buyer_common.show_result_dialog(
+                            page,
+                            title="Saved location changed",
+                            message=(
+                                "Your saved location changed before this "
+                                "submission could be completed. Please submit "
+                                "again using the latest saved information."
+                            ),
+                            outcome="warning",
+                        )
+                        return
+                    logging.getLogger(__name__).warning(
+                        "Farmer location function returned HTTP %s",
+                        error.status,
+                    )
+                    buyer_common.show_result_dialog(
+                        page,
+                        title="Location could not be verified",
+                        message=(
+                            "The location service couldn't confirm your "
+                            "submission. Please try again."
+                        ),
+                        outcome="failure",
+                    )
+                    return
+                except ValueError:
+                    logging.getLogger(__name__).exception(
+                        "Farmer location function returned an invalid response"
+                    )
+                    buyer_common.show_result_dialog(
+                        page,
+                        title="Location could not be verified",
+                        message=(
+                            "The location service returned an invalid "
+                            "result. Please try again."
+                        ),
+                        outcome="failure",
+                    )
+                    return
+                except Exception:
+                    logging.getLogger(__name__).exception(
+                        "Farmer location function invocation failed"
+                    )
+                    buyer_common.show_result_dialog(
+                        page,
+                        title="Location could not be verified",
+                        message=(
+                            "The location service couldn't confirm your "
+                            "submission. Please try again."
+                        ),
+                        outcome="failure",
+                    )
+                    return
+
+                state["farmer_location"] = location.LocationResult(
+                    location_text=location_result.location_text,
+                    latitude=latitude,
+                    longitude=longitude,
+                    source="manual",
+                )
+                launch_farmer_screen("ai_assistant")
+                if status == "success":
+                    buyer_common.show_result_dialog(
+                        page,
+                        title="Location verified",
+                        message=(
+                            "Your location was verified and can be used to "
+                            "calculate distances in the comparison."
+                        ),
+                        outcome="success",
+                    )
+                elif status == "needs_review":
+                    buyer_common.show_result_dialog(
+                        page,
+                        title="Location needs review",
+                        message=(
+                            "Your location couldn't be verified confidently. "
+                            "The comparison will continue, but distance may "
+                            "be unavailable."
+                        ),
+                        outcome="warning",
+                    )
+                else:
+                    buyer_common.show_result_dialog(
+                        page,
+                        title="Location not verified",
+                        message=(
+                            "Your location couldn't be verified. The "
+                            "comparison will continue, but distance may be "
+                            "unavailable."
+                        ),
+                        outcome="failure",
+                    )
+
+            location.main(page, on_continue=continue_with_location)
         elif screen_name == "ai_assistant":
-            import ai_assistant
-            ai_assistant.main(page, on_exit=lambda _event: launch_farmer_screen("location"),
-                              on_complete=lambda _event: launch_farmer_screen("comparison_results"),
-                              on_home=lambda _e: return_to_farmer_dashboard(),
-                              on_history=lambda _e: launch_farmer_screen("comparison_history"),
-                              on_profile=lambda _e: launch_farmer_screen("farmer_profile"),
-                              on_settings=lambda _e: launch_farmer_screen("app_settings"))
+            from farmer_portal import ai_assistant
+
+            def complete_preferences(
+                _event,
+                confirmed_preferences=None,
+            ) -> None:
+                if confirmed_preferences is not None:
+                    state["farmer_preference_message"] = (
+                        confirmed_preferences.preference_message
+                    )
+                    state["criteria_judgments"] = (
+                        confirmed_preferences.criteria_judgments
+                    )
+                    state["payment_method_judgments"] = (
+                        confirmed_preferences.payment_method_judgments
+                    )
+                launch_farmer_screen("comparison_results")
+
+            ai_assistant.main(
+                page,
+                on_exit=lambda _event: launch_farmer_screen("location"),
+                on_complete=complete_preferences,
+                on_home=lambda _e: return_to_farmer_dashboard(),
+                on_history=lambda _e: launch_farmer_screen("comparison_history"),
+                on_profile=lambda _e: launch_farmer_screen("farmer_profile"),
+                on_settings=lambda _e: launch_farmer_screen("app_settings"),
+                supabase=state["farmer_supabase"],
+            )
         elif screen_name == "comparison_results":
-            import comparison_results
-            comparison_results.main(page, on_back_callback=lambda _event: return_to_farmer_dashboard())
+            from farmer_portal import comparison_results
+            comparison_results.main(
+                page,
+                supabase=state["farmer_supabase"],
+                farmer_location=state["farmer_location"],
+                harvest_quantity_kg=state["harvest_quantity_kg"],
+                preference_message=state["farmer_preference_message"],
+                criteria_judgments=state["criteria_judgments"],
+                payment_method_judgments=state["payment_method_judgments"],
+                on_back_callback=lambda _event: return_to_farmer_dashboard(),
+            )
         elif screen_name == "comparison_history":
-            import comparison_history
+            from farmer_portal import comparison_history
             comparison_history.main(
                 page,
                 initial_record=record,
@@ -644,9 +945,30 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
                 on_start=lambda _event: launch_farmer_screen("harvest_details"),
             )
         elif screen_name == "farmer_profile":
-            import farmer_profile
-            farmer_profile.main(page, on_home=lambda: return_to_farmer_dashboard(),
-                                on_settings=lambda: launch_farmer_screen("app_settings"))
+            from farmer_portal import farmer_profile
+
+            def submit_profile_location(location_text, expected_location):
+                payload = _farmer_geocoding_payload(
+                    location_text,
+                    expected_location,
+                )
+                try:
+                    return _invoke_farmer_geocoding(
+                        state["farmer_supabase"],
+                        payload,
+                    )
+                except FunctionsHttpError as error:
+                    if error.status == 409:
+                        return "location_changed", None, None
+                    raise
+
+            farmer_profile.main(
+                page,
+                supabase=state["farmer_supabase"],
+                on_location_change=submit_profile_location,
+                on_home=lambda: return_to_farmer_dashboard(),
+                on_settings=lambda: launch_farmer_screen("app_settings"),
+            )
         elif screen_name == "app_settings":
             import app_settings
             app_settings.main(page, on_home=lambda: return_to_farmer_dashboard(),
@@ -661,7 +983,7 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
             )
 
     def return_to_farmer_dashboard() -> None:
-        import farmer_dashboard
+        from farmer_portal import farmer_dashboard
         page.clean()
         farmer_dashboard.main(
             page,
@@ -689,15 +1011,252 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
 
     def on_sign_in(_event: ft.ControlEvent) -> None:
         account = account_preview.find_account(state["identifier"])
-        if account is None or account.password != state["password"]:
-            state["message"] = "Preview sign-in failed. Use a provisioned account or an account registered in this session."
+        if account is not None and account.role in ("admin", "buyer"):
+            if account.password != state["password"]:
+                state["message"] = "Preview sign-in failed. Use a provisioned account or an account registered in this session."
+                render()
+                return
+            if account.role == "buyer" and not account.active:
+                state["message"] = "This buyer account has been deactivated. Contact an administrator."
+                render()
+                return
+            enter_role(account)
+            return
+
+        try:
+            from supabase_client import get_supabase_client
+
+            supabase = get_supabase_client()
+            auth_response = supabase.auth.sign_in_with_password({
+                "email": state["identifier"].strip(),
+                "password": state["password"],
+            })
+        except Exception as error:
+            error_message = str(getattr(error, "message", error)).casefold()
+            error_code = getattr(error, "code", None)
+            if error_code == "email_not_confirmed" or "email not confirmed" in error_message:
+                state["message"] = "Please confirm your email address before signing in."
+            elif error_code in ("invalid_credentials", "invalid_login_credentials") or "invalid login credentials" in error_message:
+                state["message"] = "The email or password is incorrect."
+            else:
+                state["message"] = "Unable to sign in right now. Please try again."
             render()
             return
-        if account.role == "buyer" and not account.active:
+
+        if auth_response.user is None:
+            state["message"] = "Unable to verify your account. Please try again."
+            render()
+            return
+
+        try:
+            profile_response = (
+                supabase.table("profiles")
+                .select("role")
+                .eq("id", auth_response.user.id)
+                .maybe_single()
+                .execute()
+            )
+        except Exception:
+            state["message"] = "Unable to load your account profile. Please try again."
+            render()
+            return
+
+        profile = profile_response.data if profile_response is not None else None
+        if profile is None:
+            state["message"] = "Your account profile was not found. Please contact support."
+            render()
+            return
+
+        role = profile.get("role")
+        if role == "admin":
+            enter_role(role="admin", supabase=supabase)
+            return
+        if role == "farmer":
+            enter_role(role="farmer", supabase=supabase)
+            return
+        if role != "buyer":
+            state["message"] = "This account is not authorized to access a portal."
+            render()
+            return
+
+        try:
+            buyer_profile_response = (
+                supabase.table("buyer_profiles")
+                .select(
+                    "id,user_id,business_name,business_type,address,contact_number,"
+                    "verification_status,rejection_reason,is_active,geocoding_status"
+                )
+                .eq("user_id", auth_response.user.id)
+                .maybe_single()
+                .execute()
+            )
+        except Exception:
+            state["message"] = "Unable to load your buyer profile. Please try again."
+            render()
+            return
+
+        buyer_profile = (
+            buyer_profile_response.data
+            if buyer_profile_response is not None
+            else None
+        )
+        if buyer_profile is None:
+            state["message"] = "Your buyer profile was not found. Please contact support."
+            render()
+            return
+
+        active = buyer_profile.get("is_active")
+        if not isinstance(active, bool):
+            state["message"] = "Unable to verify your buyer account status. Please contact support."
+            render()
+            return
+        if not active:
             state["message"] = "This buyer account has been deactivated. Contact an administrator."
             render()
             return
-        enter_role(account)
+
+        verification_status = buyer_profile.get("verification_status")
+        if verification_status not in account_preview.BUYER_VERIFICATION_STATUSES:
+            state["message"] = "Unable to verify your buyer account status. Please contact support."
+            render()
+            return
+
+        buyer_profile_id = buyer_profile.get("id")
+        if not isinstance(buyer_profile_id, str):
+            state["message"] = "Unable to identify your buyer profile. Please contact support."
+            render()
+            return
+
+        # Trigger geocoding for new/pending buyer profiles (login fallback)
+        geocoding_status = buyer_profile.get("geocoding_status")
+        address = buyer_profile.get("address")
+        if (
+            supabase is not None
+            and geocoding_status == "pending"
+            and isinstance(address, str)
+            and address.strip()
+        ):
+            try:
+                result = supabase.functions.invoke(
+                    "geocode-buyer-address",
+                    {"body": {}, "responseType": "json"},
+                )
+                if not isinstance(result, dict):
+                    logger.warning(
+                        "Unexpected geocoding response type for buyer_profile_id=%s: %s",
+                        buyer_profile_id,
+                        type(result).__name__,
+                    )
+                else:
+                    status = result.get("status")
+                    if status in ("success", "needs_review", "failed"):
+                        logger.info(
+                            "Buyer login fallback geocoding completed for buyer_profile_id=%s with status=%s",
+                            buyer_profile_id,
+                            status,
+                        )
+                    else:
+                        logger.warning(
+                            "Unexpected geocoding status for buyer_profile_id=%s: %r (full response: %s)",
+                            buyer_profile_id,
+                            status,
+                            result,
+                        )
+            except FunctionsHttpError as error:
+                if error.status == 409:
+                    logger.info(
+                        "Buyer login fallback geocoding: address changed before verification for buyer_profile_id=%s (409)",
+                        buyer_profile_id,
+                    )
+                else:
+                    logger.warning(
+                        "Buyer login fallback geocoding FunctionsHttpError for buyer_profile_id=%s: status=%s, message=%s",
+                        buyer_profile_id,
+                        error.status,
+                        error.message,
+                    )
+            except Exception as e:
+                logger.exception(
+                    "Buyer login fallback geocoding failed with exception for buyer_profile_id=%s: %s",
+                    buyer_profile_id,
+                    e,
+                )
+
+        offer = None
+        if supabase is not None:
+            try:
+                offer_response = (
+                    supabase.table("buyer_offers")
+                    .select(
+                        "id,buying_price_per_kg,max_accepted_quantity_kg,"
+                        "payment_method,requirements,verification_status,updated_at"
+                    )
+                    .eq("buyer_id", buyer_profile_id)
+                    .eq("is_current", True)
+                    .maybe_single()
+                    .execute()
+                )
+                offer_data = (
+                    offer_response.data
+                    if offer_response is not None
+                    else None
+                )
+            except Exception:
+                offer_data = None
+
+        if offer_data is not None:
+            price_val = offer_data.get("buying_price_per_kg")
+            qty_val = offer_data.get("max_accepted_quantity_kg")
+            payment = offer_data.get("payment_method") or ""
+            requirements = offer_data.get("requirements") or ""
+            offer_status = offer_data.get("verification_status") or ""
+            updated_at = offer_data.get("updated_at") or ""
+            price_display = f"₱{float(price_val):,.2f} / kg" if price_val is not None else "Not submitted"
+            qty_display = f"Up to {int(qty_val):,} kg" if qty_val is not None else "Not submitted"
+            status_display = offer_status if offer_status else "Not Submitted"
+            status_note = ""
+            if offer_status == "Verified":
+                status_note = "Approved and visible to farmers."
+            elif offer_status == "Pending Admin Verification":
+                status_note = "Awaiting admin verification. Farmers can view the offer once approved."
+            elif offer_status == "Needs Confirmation":
+                status_note = "Offer needs confirmation. Please review and resubmit."
+            offer = PurchasingOffer(
+                buying_price=price_display,
+                accepted_quantity=qty_display,
+                payment_method=payment,
+                requirements=requirements,
+                status=status_display,
+                status_note=status_note,
+                last_updated=updated_at,
+            )
+        else:
+            offer = PurchasingOffer(
+                buying_price="Not submitted",
+                accepted_quantity="Not submitted",
+                payment_method="Not submitted",
+                requirements="Not submitted",
+                status=(
+                    "Not Submitted"
+                    if verification_status == account_preview.VERIFIED
+                    else "Pending Buyer Verification"
+                ),
+                status_note="",
+                last_updated="",
+            )
+
+        buyer_account = BuyerAccount(
+            business_name=buyer_profile.get("business_name") or "Buyer Account",
+            business_type=buyer_profile.get("business_type") or "Other",
+            location=buyer_profile.get("address") or "",
+            verification_status=verification_status,
+            offer=offer,
+            contact_number=buyer_profile.get("contact_number") or "",
+            email=auth_response.user.email or "",
+            verification_reason=buyer_profile.get("rejection_reason") or "",
+            account_identifier=auth_response.user.id,
+        )
+        enter_role(buyer_account, role="buyer", supabase=supabase)
 
     def on_forgot_password(_event: ft.ControlEvent) -> None:
         state["message"] = "Password recovery requires a connected authentication service."
@@ -720,7 +1279,9 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
     def on_registration_change(target: str, key: str, event: ft.ControlEvent) -> None:
         state[target][key] = event.control.value or ""
 
-    def valid_credentials(values: dict[str, str]) -> str | None:
+    def valid_credentials(
+        values: dict[str, str], *, check_preview_duplicates: bool = True
+    ) -> str | None:
         if not all(values.get(key, "").strip() for key in values):
             return "Complete all required fields."
         email = values.get("email", "")
@@ -730,10 +1291,11 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
             return "The passwords do not match."
         if len(values.get("password", "")) < 8:
             return "Use a password with at least 8 characters."
-        if account_preview.find_account(values.get("username", "")):
-            return "That username is already in use."
-        if account_preview.find_account(values.get("email", "")):
-            return "That email address is already in use."
+        if check_preview_duplicates:
+            if account_preview.find_account(values.get("username", "")):
+                return "That username is already in use."
+            if account_preview.find_account(values.get("email", "")):
+                return "That email address is already in use."
         return None
 
     def on_register_farmer(_event: ft.ControlEvent) -> None:
@@ -743,41 +1305,193 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
             state["message"] = error
             render()
             return
-        account = account_preview.PreviewAccount(
-            "farmer", values["username"], values["password"],
-            email=values["email"], username=values["username"], full_name=values["full_name"],
-        )
-        account_preview.ACCOUNTS[account.identifier] = account
+
+        try:
+            from supabase_client import get_supabase_client
+
+            supabase = get_supabase_client()
+            response = supabase.auth.sign_up({
+                "email": values["email"].strip(),
+                "password": values["password"],
+                "options": {
+                    "data": {
+                        "role": "farmer",
+                        "username": values["username"].strip(),
+                        "full_name": values["full_name"].strip(),
+                    },
+                },
+            })
+        except Exception:
+            state["message"] = "We couldn't create your account right now. Please try again."
+            render()
+            return
+
+        if response.user is None or not response.user.identities:
+            state["message"] = (
+                "We couldn't create an account with that email. If you already registered, "
+                "please sign in or use a different email address."
+            )
+            render()
+            return
+
         state["farmer_values"] = {key: "" for key in state["farmer_values"]}
         state["identifier"] = ""
         state["password"] = ""
         state["view"] = "login"
-        state["message"] = "Farmer account created in this frontend preview. Sign in to continue."
+        state["message"] = "Registration started. Check your email and confirm your account before signing in."
         render()
 
     def on_register_buyer(_event: ft.ControlEvent) -> None:
         values = state["buyer_values"]
-        error = valid_credentials(values)
+        error = valid_credentials(values, check_preview_duplicates=False)
         if error:
             state["message"] = error
             render()
             buyer_common.show_feedback(page, error)
             return
-        account = account_preview.PreviewAccount(
-            "buyer", values["username"], values["password"],
-            verification_status=account_preview.PENDING_VERIFICATION,
-            business_name=values["business_name"].strip(),
-            business_type=values["business_type"], address=values["address"].strip(),
-            contact_number=values["contact_number"].strip(), email=values["email"].strip(),
-            username=values["username"].strip(),
-        )
-        account_preview.ACCOUNTS[account.identifier] = account
-        account_preview.REGISTERED_BUYERS.append(account)
+
+        try:
+            from supabase_client import get_supabase_client
+
+            # Use a single client instance to preserve the signup session
+            supabase = get_supabase_client()
+            response = supabase.auth.sign_up({
+                "email": values["email"].strip(),
+                "password": values["password"],
+                "options": {
+                    "data": {
+                        "role": "buyer",
+                        "username": values["username"].strip(),
+                        "full_name": values["full_name"].strip(),
+                        "business_name": values["business_name"].strip(),
+                        "business_type": values["business_type"].strip(),
+                        "address": values["address"].strip(),
+                        "contact_number": values["contact_number"].strip(),
+                    },
+                },
+            })
+        except Exception as error:
+            error_message = str(getattr(error, "message", error)).casefold()
+            error_code = getattr(error, "code", None)
+            if (
+                error_code in ("user_already_exists", "email_exists")
+                or "already registered" in error_message
+                or "already exists" in error_message
+            ):
+                message = (
+                    "We couldn't create an account with that email. If you already registered, "
+                    "please sign in or use a different email address."
+                )
+            else:
+                message = "We couldn't create your account right now. Please try again."
+            state["message"] = message
+            render()
+            buyer_common.show_feedback(page, message)
+            return
+
+        if response.user is None or not response.user.identities:
+            message = (
+                "We couldn't create an account with that email. If you already registered, "
+                "please sign in or use a different email address."
+            )
+            state["message"] = message
+            render()
+            buyer_common.show_feedback(page, message)
+            return
+
+        # Poll for buyer profile creation (triggered by database trigger)
+        # This ensures the profile exists before attempting geocoding
+        user_id = response.user.id
+        profile_created = False
+        polling_errors: list[Exception] = []
+        for attempt in range(10):  # Max 10 attempts, ~5 seconds total
+            try:
+                profile_check = (
+                    supabase.table("buyer_profiles")
+                    .select("id")
+                    .eq("user_id", user_id)
+                    .maybe_single()
+                    .execute()
+                )
+                if profile_check.data is not None:
+                    profile_created = True
+                    break
+            except Exception as e:
+                polling_errors.append(e)
+                logger.warning(
+                    "Buyer profile polling attempt %d/10 failed for user_id=%s: %s",
+                    attempt + 1,
+                    user_id,
+                    e,
+                )
+            time.sleep(0.5)
+
+        if polling_errors and not profile_created:
+            logger.error(
+                "Buyer profile creation timed out after 10 attempts for user_id=%s. Errors: %s",
+                user_id,
+                polling_errors,
+            )
+
+        # If profile exists and we have an authenticated session (email confirmation OFF),
+        # attempt geocoding immediately. The same client holds the signup session.
+        # Use getattr to safely handle missing session attribute (AuthResponse guarantees it, but be defensive).
+        session = getattr(response, "session", None)
+        if profile_created and session is not None:
+            try:
+                result = supabase.functions.invoke(
+                    "geocode-buyer-address",
+                    {"body": {}, "responseType": "json"},
+                )
+                if not isinstance(result, dict):
+                    logger.warning(
+                        "Unexpected geocoding response type for user_id=%s: %s",
+                        user_id,
+                        type(result).__name__,
+                    )
+                else:
+                    status = result.get("status")
+                    if status in ("success", "needs_review", "failed"):
+                        logger.info(
+                            "Buyer geocoding completed for user_id=%s with status=%s",
+                            user_id,
+                            status,
+                        )
+                    else:
+                        logger.warning(
+                            "Unexpected geocoding status for user_id=%s: %r (full response: %s)",
+                            user_id,
+                            status,
+                            result,
+                        )
+            except FunctionsHttpError as error:
+                if error.status == 409:
+                    logger.info(
+                        "Buyer geocoding: address changed before verification for user_id=%s (409)",
+                        user_id,
+                    )
+                else:
+                    logger.warning(
+                        "Buyer geocoding FunctionsHttpError for user_id=%s: status=%s, message=%s",
+                        user_id,
+                        error.status,
+                        error.message,
+                    )
+            except Exception as e:
+                logger.exception(
+                    "Buyer geocoding failed with exception for user_id=%s: %s",
+                    user_id,
+                    e,
+                )
+
         state["buyer_values"] = {key: "" for key in state["buyer_values"]}
         state["identifier"] = ""
         state["password"] = ""
         state["view"] = "login"
-        state["message"] = "Buyer account created. Sign in to view your dashboard; an administrator must verify your account before buyer offers are available."
+        state["message"] = (
+            "Registration started. Check your email and confirm your account before signing in. "
+            "An administrator must verify your account before buyer offers are available."
+        )
         render()
 
     def build_registration_choice(width: float, height: float) -> ft.Control:
@@ -879,6 +1593,16 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
                 desktop_factor=1.0 if width >= 720 else 0.0,
                 values=state["farmer_values"], on_change=lambda key,event:on_registration_change("farmer_values",key,event),
                 on_submit=on_register_farmer, on_sign_in=lambda _e:set_view("login"), on_back=lambda _e:set_view("registration_choice"))
+            if state["message"]:
+                screen.controls.append(ft.Container(
+                    left=20 * scale, top=188 * scale, width=353 * scale, height=40 * scale,
+                    bgcolor=ft.Colors.with_opacity(0.48, "#080B06"),
+                    border_radius=8 * scale, alignment=ft.Alignment.CENTER,
+                    padding=ft.Padding.symmetric(horizontal=6 * scale, vertical=2 * scale),
+                    content=ft.Text(state["message"], size=10 * scale, color="#FFFFFF",
+                                    font_family="Inter", text_align=ft.TextAlign.CENTER,
+                                    style=text_shadow(scale)),
+                ))
             root.controls = [ft.Image(src=BACKGROUND_ASSET,width=width,height=height,fit=ft.BoxFit.COVER),ft.Container(width=width,height=height,bgcolor=ft.Colors.with_opacity(0.38,"#6F3A3A")),ft.Container(left=(width-FRAME_WIDTH*scale)/2,top=(height-FRAME_HEIGHT*scale)/2,width=FRAME_WIDTH*scale,height=FRAME_HEIGHT*scale,clip_behavior=ft.ClipBehavior.HARD_EDGE,content=screen)]
             if width >= 720:
                 root.controls.append(ft.Container(left=20 * scale, top=20 * scale, width=42 * scale,

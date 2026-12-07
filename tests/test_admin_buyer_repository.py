@@ -89,3 +89,34 @@ def test_repository_rejects_update_to_an_existing_buyer_identity(
 
     with pytest.raises(ValueError, match="already exists"):
         repository.update_buyer(buyer, duplicate_identity)
+
+
+def test_repository_sets_buyer_activation_by_profile_id_without_changing_other_fields(
+    buyer: AdminBuyer,
+) -> None:
+    identified_buyer = replace(buyer, buyer_profile_id="buyer-profile-id")
+    repository = InMemoryBuyerRepository([identified_buyer])
+
+    repository.set_buyer_active("buyer-profile-id", False)
+    deactivated = repository.list_buyers()[0]
+    assert deactivated.active is False
+    assert deactivated.account_identifier == identified_buyer.account_identifier
+    assert deactivated.buyer_verification_status == identified_buyer.buyer_verification_status
+    assert deactivated.offer_status == identified_buyer.offer_status
+
+    repository.set_buyer_active("buyer-profile-id", True)
+    reactivated = repository.list_buyers()[0]
+    assert reactivated.active is True
+    assert reactivated.account_identifier == identified_buyer.account_identifier
+    assert reactivated.buyer_verification_status == identified_buyer.buyer_verification_status
+    assert reactivated.offer_status == identified_buyer.offer_status
+
+
+def test_repository_activation_requires_profile_id(buyer: AdminBuyer) -> None:
+    repository = InMemoryBuyerRepository([buyer])
+
+    with pytest.raises(ValueError, match="profile ID"):
+        repository.set_buyer_active(None, False)
+
+    with pytest.raises(KeyError, match="not found"):
+        repository.set_buyer_active("missing-profile-id", False)

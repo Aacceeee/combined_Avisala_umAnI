@@ -3,8 +3,8 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import flet as ft
-import ai_assistant as assistant
-import buyer_screen_common as screen_common
+from . import ai_assistant as assistant
+from . import buyer_screen_common as screen_common
 
 
 TEAM_NAME = "Team umAnI"

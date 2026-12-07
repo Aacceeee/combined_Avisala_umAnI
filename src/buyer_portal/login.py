@@ -13,6 +13,8 @@ Buyer Login screen matching the Buyer Login Figma design:
   - No Google sign-in and no farmer self-registration block
 """
 
+import math
+import re
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -22,12 +24,33 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import flet as ft
+from supabase_functions.errors import FunctionsHttpError
 from buyer_portal import common
 
 
 FRAME_WIDTH = common.FRAME_WIDTH
 FRAME_HEIGHT = common.FRAME_HEIGHT
 MOBILE_BREAKPOINT = common.MOBILE_BREAKPOINT
+
+
+def _parse_price_display(value: str) -> str:
+    """Extract raw numeric price from display string like '₱55.00 / kg'."""
+    if not isinstance(value, str):
+        return "23.50"
+    match = re.search(r"([\d,]+\.?\d*)", value.replace(",", ""))
+    if match:
+        return match.group(1)
+    return "23.50"
+
+
+def _parse_quantity_display(value: str) -> str:
+    """Extract raw numeric quantity from display string like 'Up to 2,050 kg'."""
+    if not isinstance(value, str):
+        return "2000"
+    match = re.search(r"([\d,]+)", value.replace(",", ""))
+    if match:
+        return match.group(1)
+    return "2000"
 
 
 @dataclass
@@ -78,7 +101,7 @@ def _pill_field(
         text_vertical_align=ft.VerticalAlignment.CENTER,
         offset=ft.Offset(0, 0.14),
         cursor_color="#336A09",
-        border=ft.NoInputBorder(),
+        border=ft.InputBorder.NONE,
         content_padding=0,
         filled=False,
         dense=True,
@@ -523,8 +546,14 @@ def clamp_gap(width: float) -> float:
 # Standalone main (transitions to Buyer Dashboard preview on Sign In)
 # ---------------------------------------------------------------------------
 
-def main(page: ft.Page, *, initial_view: str = "login", initial_buyer=None,
-         on_shared_logout=None) -> None:
+def main(
+    page: ft.Page,
+    *,
+    initial_view: str = "login",
+    initial_buyer=None,
+    on_shared_logout=None,
+    supabase=None,
+) -> None:
     from dataclasses import replace
 
     from buyer_portal import dashboard as buyer_dashboard
@@ -557,24 +586,28 @@ def main(page: ft.Page, *, initial_view: str = "login", initial_buyer=None,
         "email": profile_data.email,
     }
     buyer_identifier = buyer.account_identifier or buyer.email
-    shared_offer = offer_preview.get_offer(buyer_identifier) if buyer_identifier else None
-    payment_method = (
-        shared_offer.payment_method
-        if shared_offer
-        else buyer.offer.payment_method
+    shared_offer = (
+        offer_preview.get_offer(buyer_identifier)
+        if buyer_identifier and supabase is None
+        else None
     )
+    if shared_offer:
+        buying_price_raw = shared_offer.buying_price
+        accepted_quantity_raw = shared_offer.accepted_quantity
+        payment_method = shared_offer.payment_method
+        requirements = shared_offer.requirements
+    else:
+        buying_price_raw = _parse_price_display(buyer.offer.buying_price)
+        accepted_quantity_raw = _parse_quantity_display(buyer.offer.accepted_quantity)
+        payment_method = buyer.offer.payment_method
+        requirements = buyer.offer.requirements
     if payment_method not in manage_offer.PAYMENT_METHODS:
         payment_method = manage_offer.PAYMENT_METHODS[0]
-    requirements = (
-        shared_offer.requirements if shared_offer else buyer.offer.requirements
-    )
     if requirements.strip().casefold() == "not submitted":
         requirements = "No additional requirements"
     offer_values = {
-        "buying_price": shared_offer.buying_price if shared_offer else "23.50",
-        "accepted_quantity": (
-            shared_offer.accepted_quantity if shared_offer else "2000"
-        ),
+        "buying_price": buying_price_raw,
+        "accepted_quantity": accepted_quantity_raw,
         "payment_method": payment_method,
         "requirements": requirements,
     }
@@ -653,11 +686,12 @@ def main(page: ft.Page, *, initial_view: str = "login", initial_buyer=None,
         try:
             price = float(offer_values["buying_price"].replace(",", "").strip())
             quantity = int(offer_values["accepted_quantity"].replace(",", "").strip())
-        except (ValueError, KeyError):
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
             common.show_feedback(page, "Enter a valid buying price and accepted quantity.")
             return
         if (
-            price <= 0
+            not math.isfinite(price)
+            or price <= 0
             or quantity <= 0
             or offer_values.get("payment_method")
             not in manage_offer.PAYMENT_METHODS
@@ -667,7 +701,7 @@ def main(page: ft.Page, *, initial_view: str = "login", initial_buyer=None,
                 "Enter a valid price, quantity, and payment method.",
             )
             return
-        if not buyer_identifier:
+        if supabase is None and not buyer_identifier:
             common.show_feedback(
                 page,
                 "A buyer account identifier is required to submit an offer.",
@@ -675,32 +709,65 @@ def main(page: ft.Page, *, initial_view: str = "login", initial_buyer=None,
             return
         raw_price = offer_values["buying_price"].replace(",", "").strip()
         raw_quantity = str(quantity)
-        try:
-            shared_offer = offer_preview.save_offer(
-                buyer_identifier,
-                buying_price=raw_price,
-                accepted_quantity=raw_quantity,
-                payment_method=offer_values["payment_method"],
-                requirements=(
-                    offer_values.get("requirements", "").strip()
-                    or "No additional requirements"
-                ),
-            )
-        except ValueError as exc:
-            common.show_feedback(page, str(exc))
-            return
-        buyer_offer = replace(
-            buyer.offer,
-            buying_price=f"₱{float(shared_offer.buying_price):,.2f} / kg",
-            accepted_quantity=(
-                f"Up to {int(shared_offer.accepted_quantity):,} kg"
-            ),
-            payment_method=shared_offer.payment_method,
-            requirements=shared_offer.requirements,
-            status=shared_offer.status,
-            status_note=shared_offer.status_note,
-            last_updated=shared_offer.last_updated,
+        requirements_value = (
+            offer_values.get("requirements", "").strip()
+            or "No additional requirements"
         )
+        if supabase is not None:
+            try:
+                response = supabase.rpc(
+                    "submit_buyer_offer",
+                    {
+                        "new_price": price,
+                        "new_max_quantity": quantity,
+                        "new_payment_method": offer_values["payment_method"],
+                        "new_requirements": requirements_value,
+                    },
+                ).execute()
+                if response.data is None:
+                    raise RuntimeError("The offer submission returned no offer ID.")
+            except Exception:
+                common.show_feedback(
+                    page,
+                    "Your offer could not be submitted. Check your connection and account eligibility, then try again.",
+                )
+                return
+
+            buyer_offer = replace(
+                buyer.offer,
+                buying_price=f"₱{price:,.2f} / kg",
+                accepted_quantity=f"Up to {quantity:,} kg",
+                payment_method=offer_values["payment_method"],
+                requirements=requirements_value,
+                status="Pending Admin Verification",
+                status_note="",
+                last_updated="",
+            )
+        else:
+            try:
+                shared_offer = offer_preview.save_offer(
+                    buyer_identifier,
+                    buying_price=raw_price,
+                    accepted_quantity=raw_quantity,
+                    payment_method=offer_values["payment_method"],
+                    requirements=requirements_value,
+                )
+            except ValueError as exc:
+                common.show_feedback(page, str(exc))
+                return
+
+            buyer_offer = replace(
+                buyer.offer,
+                buying_price=f"₱{float(shared_offer.buying_price):,.2f} / kg",
+                accepted_quantity=(
+                    f"Up to {int(shared_offer.accepted_quantity):,} kg"
+                ),
+                payment_method=shared_offer.payment_method,
+                requirements=shared_offer.requirements,
+                status=shared_offer.status,
+                status_note=shared_offer.status_note,
+                last_updated=shared_offer.last_updated,
+            )
         buyer = replace(buyer, offer=buyer_offer)
         nav_state["view"] = "dashboard"
         render()
@@ -713,18 +780,83 @@ def main(page: ft.Page, *, initial_view: str = "login", initial_buyer=None,
         nonlocal buyer, profile_data
         required = ("business_name", "business_type", "location", "contact_number", "email")
         if any(not profile_values.get(key, "").strip() for key in required):
-            common.show_feedback(page, "Complete all profile fields before saving.")
+            common.show_result_dialog(
+                page,
+                title="Profile not saved",
+                message="Complete all profile fields before saving. Nothing was saved.",
+                outcome="failure",
+            )
             return
         if "@" not in profile_values["email"]:
-            common.show_feedback(page, "Enter a valid email address.")
+            common.show_result_dialog(
+                page,
+                title="Profile not saved",
+                message="Enter a valid email address. Nothing was saved.",
+                outcome="failure",
+            )
             return
+        new_values = {
+            "business_name": profile_values["business_name"].strip(),
+            "business_type": profile_values["business_type"].strip(),
+            "location": profile_values["location"].strip(),
+            "contact_number": profile_values["contact_number"].strip(),
+            "email": profile_values["email"].strip(),
+        }
+        address_changed = new_values["location"] != profile_data.location.strip()
+
+        if supabase is not None:
+            try:
+                auth_response = supabase.auth.get_user()
+                authenticated_user = getattr(auth_response, "user", None)
+                user_id = getattr(authenticated_user, "id", None)
+                if not isinstance(user_id, str) or not user_id:
+                    raise RuntimeError("No authenticated buyer is available.")
+
+                update_response = (
+                    supabase.table("buyer_profiles")
+                    .update(
+                        {
+                            "business_name": new_values["business_name"],
+                            "business_type": new_values["business_type"],
+                            "address": new_values["location"],
+                            "contact_number": new_values["contact_number"],
+                        }
+                    )
+                    .eq("user_id", user_id)
+                    .select("user_id")
+                    .maybe_single()
+                    .execute()
+                )
+                updated_profile = getattr(update_response, "data", None)
+                if (
+                    not isinstance(updated_profile, dict)
+                    or updated_profile.get("user_id") != user_id
+                ):
+                    raise RuntimeError("The buyer profile was not updated.")
+            except Exception:
+                common.show_result_dialog(
+                    page,
+                    title="Profile not saved",
+                    message=(
+                        "Your profile could not be saved. Check your connection and "
+                        "account permissions, then try again. Nothing was saved."
+                    ),
+                    outcome="failure",
+                )
+                return
+
+        saved_email = (
+            profile_data.email
+            if supabase is not None
+            else new_values["email"]
+        )
         profile_data = replace(
             profile_data,
-            business_name=profile_values["business_name"].strip(),
-            business_type=profile_values["business_type"].strip(),
-            location=profile_values["location"].strip(),
-            contact_number=profile_values["contact_number"].strip(),
-            email=profile_values["email"].strip(),
+            business_name=new_values["business_name"],
+            business_type=new_values["business_type"],
+            location=new_values["location"],
+            contact_number=new_values["contact_number"],
+            email=saved_email,
         )
         buyer = replace(
             buyer,
@@ -732,9 +864,90 @@ def main(page: ft.Page, *, initial_view: str = "login", initial_buyer=None,
             business_type=profile_data.business_type,
             location=profile_data.location,
         )
+        profile_values.update(
+            {
+                "business_name": profile_data.business_name,
+                "business_type": profile_data.business_type,
+                "location": profile_data.location,
+                "contact_number": profile_data.contact_number,
+                "email": profile_data.email,
+            }
+        )
         nav_state["view"] = "profile"
         render()
-        common.show_feedback(page, "Profile changes saved.")
+
+        if supabase is None:
+            common.show_result_dialog(
+                page,
+                title="Profile saved",
+                message="Profile changes were saved in this preview.",
+                outcome="success",
+            )
+            return
+
+        if not address_changed:
+            common.show_result_dialog(
+                page,
+                title="Profile saved",
+                message=(
+                    "Your profile changes were saved. The address is unchanged, "
+                    "so geocoding was not needed."
+                    + (
+                        " Email remains linked to your sign-in account."
+                        if new_values["email"] != profile_data.email
+                        else ""
+                    )
+                ),
+                outcome="success",
+            )
+            return
+
+        dialog_title = "Profile saved"
+        try:
+            result = supabase.functions.invoke(
+                "geocode-buyer-address",
+                {"body": {}, "responseType": "json"},
+            )
+            status = result.get("status") if isinstance(result, dict) else None
+            if status == "success":
+                message = "Profile changes saved and the business address was verified."
+                outcome = "success"
+            elif status == "needs_review":
+                dialog_title = "Address needs review"
+                message = (
+                    "Profile changes saved, but the location could not yet be verified. "
+                    "The address match needs manual review."
+                )
+                outcome = "warning"
+            else:
+                message = (
+                    "Profile changes saved, but the location could not yet be verified."
+                )
+                outcome = "warning"
+        except FunctionsHttpError as error:
+            if error.status == 409:
+                message = (
+                    "Profile changes saved, but the address changed before verification. "
+                    "Save the current address again to retry."
+                )
+            else:
+                message = (
+                    "Profile changes saved, but the location could not yet be verified."
+                )
+            outcome = "warning"
+        except Exception:
+            message = (
+                "Profile changes saved, but the location could not yet be verified."
+            )
+            outcome = "warning"
+        if new_values["email"] != profile_data.email:
+            message += " Email remains linked to your sign-in account."
+        common.show_result_dialog(
+            page,
+            title=dialog_title,
+            message=message,
+            outcome=outcome,
+        )
 
     def on_logout(_event: ft.ControlEvent) -> None:
         if on_shared_logout is not None:

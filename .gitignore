@@ -8,3 +8,15 @@ __pycache__/
 build/
 dist/
 logs/
+# Python compiled files
+*.py[cod]
+
+# Environment files
+.env.*
+!.env.example
+
+# JavaScript dependencies
+node_modules/
+
+# Supabase temporary files
+supabase/.temp/

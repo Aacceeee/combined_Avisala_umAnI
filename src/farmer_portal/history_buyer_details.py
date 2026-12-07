@@ -14,10 +14,10 @@ from collections.abc import Callable
 from pathlib import Path
 
 import flet as ft
-import comparison_history as history
-import buyer_details
-import ai_assistant as assistant
-import buyer_screen_common as screen_common
+from . import comparison_history as history
+from . import buyer_details
+from . import ai_assistant as assistant
+from . import buyer_screen_common as screen_common
 
 
 FRAME_WIDTH = 393
@@ -117,7 +117,11 @@ def mobile_screen(
                                     scale, buyer, desktop=False
                                 ),
                                 buyer_details._offer_card(scale, buyer, compact=True),
-                                buyer_details._payment_card(scale, buyer, compact=True),
+                                buyer_details._payment_requirements_card(
+                                    scale,
+                                    buyer,
+                                    compact=True,
+                                ),
                                 buyer_details._distance_card(scale, buyer, compact=True),
                                 buyer_details._status_card(scale, buyer, compact=True),
                             ],
@@ -236,7 +240,10 @@ def desktop_screen(
                     ),
                     ft.Container(
                         expand=True,
-                        content=buyer_details._payment_card(scale, buyer),
+                        content=buyer_details._payment_requirements_card(
+                            scale,
+                            buyer,
+                        ),
                     ),
                 ],
             ),

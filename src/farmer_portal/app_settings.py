@@ -4,8 +4,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 import flet as ft
-import ai_assistant as assistant
-import buyer_screen_common as screen_common
+from . import ai_assistant as assistant
+from . import buyer_screen_common as screen_common
 
 
 MOBILE_BREAKPOINT = 720

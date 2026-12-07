@@ -9,6 +9,7 @@ for the Buyer Portal screens.
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Literal
 
 import flet as ft
 
@@ -89,6 +90,82 @@ def show_feedback(page: ft.Page, message: str) -> None:
             content=ft.Text(message, color="#FFFFFF", font_family="Inter"),
             bgcolor="#265304",
             duration=3500,
+        )
+    )
+
+
+def show_result_dialog(
+    page: ft.Page,
+    *,
+    title: str,
+    message: str,
+    outcome: Literal["success", "warning", "failure"],
+) -> None:
+    visuals = {
+        "success": (ft.Icons.CHECK_CIRCLE_OUTLINE, "#265304"),
+        "warning": (ft.Icons.WARNING_AMBER_ROUNDED, "#8A5A00"),
+        "failure": (ft.Icons.ERROR_OUTLINE, "#8A1F1A"),
+    }
+    icon, accent_color = visuals[outcome]
+    screen_width = page.width or FRAME_WIDTH
+    dialog_width = min(460, max(0, screen_width - 40))
+    content_width = max(0, dialog_width - 48)
+
+    def close_dialog(_event: ft.ControlEvent) -> None:
+        page.pop_dialog()
+
+    page.show_dialog(
+        ft.AlertDialog(
+            modal=True,
+            alignment=ft.Alignment.CENTER,
+            title=ft.Text(
+                title,
+                color="#043108",
+                font_family="Inter",
+                size=24,
+                weight=ft.FontWeight.W_800,
+                text_align=ft.TextAlign.CENTER,
+                max_lines=2,
+                overflow=ft.TextOverflow.ELLIPSIS,
+            ),
+            content=ft.Container(
+                width=content_width,
+                content=ft.Text(
+                    message,
+                    color="#31562C",
+                    font_family="Inter",
+                    size=16,
+                    weight=ft.FontWeight.W_600,
+                    text_align=ft.TextAlign.LEFT,
+                    style=ft.TextStyle(height=1.3),
+                ),
+            ),
+            icon=ft.Container(
+                width=content_width,
+                alignment=ft.Alignment.CENTER,
+                content=ft.Icon(icon, color=accent_color, size=32),
+            ),
+            bgcolor="#D9D9D9",
+            shape=ft.RoundedRectangleBorder(radius=24),
+            inset_padding=ft.Padding.symmetric(horizontal=20, vertical=24),
+            icon_padding=ft.Padding.only(left=24, top=14, right=24, bottom=0),
+            title_padding=ft.Padding.only(left=24, top=6, right=24, bottom=4),
+            content_padding=ft.Padding.only(left=24, top=4, right=24, bottom=0),
+            actions_padding=ft.Padding.only(left=20, top=0, right=16, bottom=12),
+            scrollable=True,
+            actions=[
+                ft.TextButton(
+                    ft.Text(
+                        "Okay",
+                        font_family="Inter",
+                        size=16,
+                        weight=ft.FontWeight.W_700,
+                    ),
+                    on_click=close_dialog,
+                    style=ft.ButtonStyle(color=accent_color),
+                )
+            ],
+            actions_alignment=ft.MainAxisAlignment.END,
         )
     )
 

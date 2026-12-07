@@ -2,10 +2,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import logging
 from pathlib import Path
+from typing import Literal
 
 import flet as ft
-from navigation_palette import (
+import flet_geolocator as ftg
+from .navigation_palette import (
     NAV_ACTIVE,
     NAV_BORDER,
     NAV_MUTED,
@@ -38,6 +41,34 @@ SETTINGS_ICON_ASSET = "farmer_dashboard/dashboard_settings_icon.svg"
 class LocationFormState:
     manual_visible: bool = False
     manual_location: str = ""
+    gps_loading: bool = False
+    gps_detected: bool = False
+    gps_latitude: float | None = None
+    gps_longitude: float | None = None
+    status_message: str = ""
+    status_is_error: bool = False
+
+
+@dataclass(frozen=True)
+class LocationResult:
+    location_text: str | None
+    latitude: float | None
+    longitude: float | None
+    source: Literal["gps", "manual"]
+
+
+def get_or_create_geolocator(page: ft.Page) -> ftg.Geolocator:
+    for service in page.services:
+        if isinstance(service, ftg.Geolocator):
+            return service
+
+    geolocator = ftg.Geolocator(
+        configuration=ftg.GeolocatorConfiguration(
+            accuracy=ftg.GeolocatorPositionAccuracy.HIGH
+        )
+    )
+    page.services.append(geolocator)
+    return geolocator
 
 
 def clamp(value: float, lower: float, upper: float) -> float:
@@ -248,12 +279,11 @@ def manual_location_field(
                 font_family="Inter",
             ),
             cursor_color="#336A09",
-            border=ft.NoInputBorder(),
+            border=ft.InputBorder.NONE,
             content_padding=0,
             text_vertical_align=ft.VerticalAlignment.CENTER,
             filled=False,
             dense=True,
-            text_input_action=ft.TextInputAction.DONE,
             on_change=on_change,
             on_submit=on_submit,
         ),
@@ -267,16 +297,23 @@ def build_mobile_location(
     on_manual_location: Callable[[ft.ControlEvent], None],
     on_next: Callable[[ft.ControlEvent], None],
     on_location_change: Callable[[ft.ControlEvent], None],
+    on_confirm_gps: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Stack:
+    panel_height = 520 if state.gps_detected else 456
     layers: list[ft.Control] = [
         build_mobile_back(scale),
         *build_mobile_brand(scale),
         positioned(
-            glass_panel(363 * scale, 456 * scale, radius=40, scale=scale),
+            glass_panel(
+                363 * scale,
+                panel_height * scale,
+                radius=40,
+                scale=scale,
+            ),
             15,
             212,
             363,
-            456,
+            panel_height,
             scale,
         ),
         image_layer(HEADER_ICON_ASSET, 39, 221, 54, 46, scale),
@@ -304,36 +341,13 @@ def build_mobile_location(
             max_lines=2,
         ),
         positioned(
-            ft.Container(
+            location_action(
+                scale,
+                primary=True,
                 width=284 * scale,
                 height=48 * scale,
-                bgcolor="#265304",
-                border=ft.Border.all(scale, "#FFFFFF"),
-                border_radius=24 * scale,
-                shadow=shadow(scale),
-                content=ft.Row(
-                    spacing=10 * scale,
-                    alignment=ft.MainAxisAlignment.CENTER,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    controls=[
-                        ft.Image(
-                            src=CURRENT_LOCATION_PIN_ASSET,
-                            width=25 * scale,
-                            height=30 * scale,
-                            fit=ft.BoxFit.CONTAIN,
-                        ),
-                        ft.Text(
-                            "Use My Current Location",
-                            size=16 * scale,
-                            color="#FFFFFF",
-                            font_family="Inter",
-                            weight=ft.FontWeight.W_600,
-                            no_wrap=True,
-                            style=ft.TextStyle(shadow=shadow(scale)),
-                        ),
-                    ],
-                ),
                 on_click=on_current_location,
+                loading=state.gps_loading,
             ),
             55,
             301,
@@ -402,17 +416,27 @@ def build_mobile_location(
             else []
         ),
         text_layer(
-            "Location will only be used to find nearby "
-            "buyers and calculate distance.",
+            (
+                state.status_message
+                or "Location will only be used to find nearby "
+                "buyers and calculate distance."
+            ),
             57,
             501 if state.manual_visible else 451,
             278,
-            35,
+            48,
             scale,
-            size=13,
-            italic=True,
+            size=11 if state.status_message else 13,
+            color=(
+                "#FFD6D6"
+                if state.status_is_error
+                else "#D8F4CF"
+                if state.status_message
+                else "#FFFFFF"
+            ),
+            italic=not state.status_message,
             no_wrap=False,
-            max_lines=2,
+            max_lines=3,
         ),
         positioned(
             ft.Container(
@@ -451,6 +475,25 @@ def build_mobile_location(
             284,
             48,
             scale,
+        ),
+        *(
+            [
+                positioned(
+                    location_confirm_action(
+                        scale,
+                        on_click=on_confirm_gps,
+                        width=284 * scale,
+                        height=48 * scale,
+                    ),
+                    55,
+                    620,
+                    284,
+                    48,
+                    scale,
+                )
+            ]
+            if state.gps_detected and on_confirm_gps is not None
+            else []
         ),
     ]
     return ft.Stack(
@@ -679,6 +722,7 @@ def location_action(
     width: float,
     height: float,
     on_click: Callable[[ft.ControlEvent], None] | None = None,
+    loading: bool = False,
 ) -> ft.Container:
     return ft.Container(
         width=width,
@@ -696,14 +740,27 @@ def location_action(
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
             controls=(
                 [
-                    ft.Image(
-                        src=CURRENT_LOCATION_PIN_ASSET,
-                        width=25 * scale,
-                        height=30 * scale,
-                        fit=ft.BoxFit.CONTAIN,
+                    (
+                        ft.ProgressRing(
+                            width=20 * scale,
+                            height=20 * scale,
+                            color="#FFFFFF",
+                            stroke_width=2 * scale,
+                        )
+                        if loading
+                        else ft.Image(
+                            src=CURRENT_LOCATION_PIN_ASSET,
+                            width=25 * scale,
+                            height=30 * scale,
+                            fit=ft.BoxFit.CONTAIN,
+                        )
                     ),
                     ft.Text(
-                        "Use My Current Location",
+                        (
+                            "Getting current location..."
+                            if loading
+                            else "Use My Current Location"
+                        ),
                         size=16 * scale,
                         color="#FFFFFF",
                         font_family="Inter",
@@ -725,6 +782,33 @@ def location_action(
                     )
                 ]
             ),
+        ),
+        on_click=None if loading else on_click,
+    )
+
+
+def location_confirm_action(
+    scale: float,
+    *,
+    on_click: Callable[[ft.ControlEvent], None] | None,
+    width: float,
+    height: float,
+) -> ft.Container:
+    return ft.Container(
+        width=width,
+        height=height,
+        bgcolor="#D9D9D9",
+        border=ft.Border.all(2 * scale, "#336A09"),
+        border_radius=24 * scale,
+        shadow=shadow(scale),
+        alignment=ft.Alignment.CENTER,
+        content=ft.Text(
+            "Confirm Current Location",
+            size=15 * scale,
+            color="#043108",
+            font_family="Inter",
+            weight=ft.FontWeight.W_700,
+            no_wrap=True,
         ),
         on_click=on_click,
     )
@@ -776,6 +860,7 @@ def build_desktop_panel(
     on_next: Callable[[ft.ControlEvent], None],
     on_location_change: Callable[[ft.ControlEvent], None],
     *,
+    on_confirm_gps: Callable[[ft.ControlEvent], None] | None = None,
     max_height: float | None = None,
 ) -> ft.Container:
     pad_v = 32 * scale
@@ -808,6 +893,7 @@ def build_desktop_panel(
                     width=content_width,
                     height=action_height,
                     on_click=on_current_location,
+                    loading=state.gps_loading,
                 ),
                 ft.Row(
                     spacing=12 * scale,
@@ -856,14 +942,36 @@ def build_desktop_panel(
                     else []
                 ),
                 ft.Text(
-                    "Location will only be used to find nearby buyers and "
-                    "calculate distance.",
+                    (
+                        state.status_message
+                        or "Location will only be used to find nearby buyers "
+                        "and calculate distance."
+                    ),
                     size=14 * scale,
-                    color="#FFFFFF",
+                    color=(
+                        "#FFD6D6"
+                        if state.status_is_error
+                        else "#D8F4CF"
+                        if state.status_message
+                        else "#FFFFFF"
+                    ),
                     font_family="Inter",
-                    italic=True,
-                    max_lines=2,
+                    italic=not state.status_message,
+                    max_lines=3,
                     style=ft.TextStyle(shadow=shadow(scale)),
+                ),
+                *(
+                    [
+                        location_confirm_action(
+                            scale,
+                            on_click=on_confirm_gps,
+                            width=content_width,
+                            height=action_height,
+                        )
+                    ]
+                    if state.gps_detected
+                    and on_confirm_gps is not None
+                    else []
                 ),
                 desktop_next_button(
                     scale,
@@ -883,6 +991,7 @@ def build_desktop_screen(
     on_manual_location: Callable[[ft.ControlEvent], None],
     on_next: Callable[[ft.ControlEvent], None],
     on_location_change: Callable[[ft.ControlEvent], None],
+    on_confirm_gps: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Control:
     side_margin = clamp(width * 0.045, 28, 84)
     scale = clamp(min(width / 1360, height / 900), 0.78, 1.12)
@@ -891,7 +1000,12 @@ def build_desktop_screen(
     header_height = (78 if width >= 1060 else 142) * scale
     panel_top_min = 20 * scale + header_height + 20 * scale
     panel_width = min(content_width, 520 * scale)
-    natural_height = (486 if state.manual_visible else 416) * scale
+    natural_height = (
+        416
+        + (70 if state.manual_visible else 0)
+        + (46 if state.status_message else 0)
+        + (56 if state.gps_detected else 0)
+    ) * scale
     available_height = max(240 * scale, height - panel_top_min - 16 * scale)
     constrained_height = (
         available_height if natural_height > available_height else None
@@ -925,6 +1039,7 @@ def build_desktop_screen(
                     on_manual_location,
                     on_next,
                     on_location_change,
+                    on_confirm_gps=on_confirm_gps,
                     max_height=constrained_height,
                 ),
             ),
@@ -942,21 +1057,72 @@ def show_feedback(page: ft.Page, message: str) -> None:
     )
 
 
-def main(page: ft.Page, *, on_continue=None) -> None:
+def main(
+    page: ft.Page,
+    *,
+    on_continue: Callable[[LocationResult], None] | None = None,
+) -> None:
     page.padding = 0
     page.spacing = 0
     page.bgcolor = "#337302"
     page.fonts = {"Inter": "fonts/Inter-Variable.ttf"}
     page.theme = ft.Theme(font_family="Inter")
     form_state = LocationFormState()
+    geolocator = get_or_create_geolocator(page)
 
-    def on_current_location(_event: ft.ControlEvent) -> None:
-        form_state.manual_visible = True
+    async def on_current_location(_event: ft.ControlEvent) -> None:
+        if form_state.gps_loading:
+            return
+        form_state.gps_loading = True
+        form_state.gps_detected = False
+        form_state.status_message = ""
+        form_state.status_is_error = False
         render()
-        show_feedback(
-            page,
-            "Current location access isn't available here. Enter it manually.",
-        )
+        try:
+            permission = await geolocator.request_permission()
+            if permission not in (
+                ftg.GeolocatorPermissionStatus.WHILE_IN_USE,
+                ftg.GeolocatorPermissionStatus.ALWAYS,
+            ):
+                form_state.manual_visible = True
+                form_state.status_is_error = True
+                form_state.status_message = (
+                    "Location permission is unavailable or denied. "
+                    "Enter your location manually to continue."
+                )
+                return
+
+            position = await geolocator.get_current_position()
+            latitude = getattr(position, "latitude", None)
+            longitude = getattr(position, "longitude", None)
+            if latitude is None or longitude is None:
+                form_state.manual_visible = True
+                form_state.status_is_error = True
+                form_state.status_message = (
+                    "Your coordinates could not be detected. "
+                    "Enter your location manually to continue."
+                )
+                return
+
+            form_state.gps_latitude = float(latitude)
+            form_state.gps_longitude = float(longitude)
+            form_state.gps_detected = True
+            form_state.status_message = (
+                "Current location detected. Confirm it to continue."
+            )
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "Unable to retrieve the farmer's current location"
+            )
+            form_state.manual_visible = True
+            form_state.status_is_error = True
+            form_state.status_message = (
+                "Current location could not be obtained. "
+                "Enter your location manually to continue."
+            )
+        finally:
+            form_state.gps_loading = False
+            render()
 
     def on_manual_location(_event: ft.ControlEvent) -> None:
         form_state.manual_visible = True
@@ -966,6 +1132,14 @@ def main(page: ft.Page, *, on_continue=None) -> None:
         form_state.manual_location = event.control.value or ""
 
     def on_next(_event: ft.ControlEvent) -> None:
+        if (
+            form_state.gps_detected
+            and form_state.gps_latitude is not None
+            and form_state.gps_longitude is not None
+        ):
+            on_confirm_gps(_event)
+            return
+
         location = form_state.manual_location.strip()
         if len(location) < 2:
             form_state.manual_visible = True
@@ -976,9 +1150,31 @@ def main(page: ft.Page, *, on_continue=None) -> None:
             show_feedback(page, "Keep the location under 120 characters.")
             return
         if on_continue:
-            on_continue(_event)
+            on_continue(
+                LocationResult(
+                    location_text=location,
+                    latitude=None,
+                    longitude=None,
+                    source="manual",
+                )
+            )
             return
         show_feedback(page, "Location entered for this session.")
+
+    def on_confirm_gps(_event: ft.ControlEvent) -> None:
+        if not form_state.gps_detected:
+            return
+        if on_continue:
+            on_continue(
+                LocationResult(
+                    location_text=form_state.manual_location.strip() or None,
+                    latitude=form_state.gps_latitude,
+                    longitude=form_state.gps_longitude,
+                    source="gps",
+                )
+            )
+            return
+        show_feedback(page, "Current location confirmed for this session.")
 
     root = ft.Stack(expand=True, clip_behavior=ft.ClipBehavior.NONE)
     page.add(root)
@@ -1034,6 +1230,7 @@ def main(page: ft.Page, *, on_continue=None) -> None:
                         on_manual_location,
                         on_next,
                         on_location_change,
+                        on_confirm_gps,
                     ),
                 ),
             ]
@@ -1066,6 +1263,7 @@ def main(page: ft.Page, *, on_continue=None) -> None:
                     on_manual_location,
                     on_next,
                     on_location_change,
+                    on_confirm_gps,
                 ),
             ]
         root.controls = layers

@@ -74,16 +74,6 @@ def _input(
     multiline: bool = False,
     keyboard_type: ft.KeyboardType | None = None,
 ) -> ft.TextField:
-    input_border = {
-        ft.ControlState.DEFAULT: ft.OutlineInputBorder(
-            border_radius=24 * scale,
-            side=ft.BorderSide(width=1.2 * scale, color="#2E6908"),
-        ),
-        ft.ControlState.FOCUSED: ft.OutlineInputBorder(
-            border_radius=24 * scale,
-            side=ft.BorderSide(width=1.5 * scale, color="#1E5100"),
-        ),
-    }
     return ft.TextField(
         width=width,
         value=value,
@@ -99,7 +89,12 @@ def _input(
         hint_style=ft.TextStyle(color="#9BA696", size=13 * scale),
         filled=True,
         fill_color="#FFF9F8",
-        border=input_border,
+        border=ft.InputBorder.OUTLINE,
+        border_radius=24 * scale,
+        border_width=1.2 * scale,
+        border_color="#2E6908",
+        focused_border_width=1.5 * scale,
+        focused_border_color="#1E5100",
         content_padding=ft.Padding.symmetric(
             horizontal=12 * scale,
             vertical=(12 if multiline else 10) * scale,
@@ -119,16 +114,6 @@ def _payment_dropdown(
         ft.DropdownOption(key=option, text=option)
         for option in PAYMENT_METHODS
     ]
-    input_border = {
-        ft.ControlState.DEFAULT: ft.OutlineInputBorder(
-            border_radius=24 * scale,
-            side=ft.BorderSide(width=1.2 * scale, color="#2E6908"),
-        ),
-        ft.ControlState.FOCUSED: ft.OutlineInputBorder(
-            border_radius=24 * scale,
-            side=ft.BorderSide(width=1.5 * scale, color="#1E5100"),
-        ),
-    }
     return ft.Dropdown(
         width=width,
         value=value or None,
@@ -140,7 +125,12 @@ def _payment_dropdown(
         hint_style=ft.TextStyle(color="#9BA696", size=13 * scale),
         filled=True,
         fill_color="#FFF9F8",
-        border=input_border,
+        border=ft.InputBorder.OUTLINE,
+        border_radius=24 * scale,
+        border_width=1.2 * scale,
+        border_color="#2E6908",
+        focused_border_width=1.5 * scale,
+        focused_border_color="#1E5100",
         content_padding=ft.Padding.symmetric(horizontal=12 * scale),
         height=44 * scale,
         dense=True,

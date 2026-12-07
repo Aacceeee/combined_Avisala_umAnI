@@ -165,7 +165,7 @@ def build_field(
         text_vertical_align=ft.VerticalAlignment.CENTER,
         offset=ft.Offset(0, 0.12),
         cursor_color="#336A09",
-        border=ft.NoInputBorder(),
+        border=ft.InputBorder.NONE,
         content_padding=0,
         filled=False,
         dense=True,

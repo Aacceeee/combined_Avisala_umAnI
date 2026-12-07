@@ -88,6 +88,12 @@ def _offer_card(scale: float, offer: ManagedOffer, *, compact: bool) -> ft.Conta
         "Palay Trader": ft.Icons.STORE,
         "Cooperative": ft.Icons.GROUPS,
     }.get(offer.business_type, ft.Icons.STORE)
+    timestamp_label = "Submitted" if offer.submitted_at is not None else "Last Updated"
+    timestamp_value = (
+        offer.submitted_at
+        if offer.submitted_at is not None
+        else offer.last_updated
+    )
     card_controls: list[ft.Control] = [
         ft.Row(
             spacing=8 * scale,
@@ -135,7 +141,7 @@ def _offer_card(scale: float, offer: ManagedOffer, *, compact: bool) -> ft.Conta
                 ft.Container(width=1 * scale, height=29 * scale, bgcolor="#C9CCC5"),
                 _metric(scale, "Accepted Quantity", offer.accepted_quantity),
                 ft.Container(width=1 * scale, height=29 * scale, bgcolor="#C9CCC5"),
-                _metric(scale, "Last Updated", offer.last_updated),
+                _metric(scale, timestamp_label, timestamp_value),
                 ft.Icon(ft.Icons.CHEVRON_RIGHT, size=21 * scale, color="#434543"),
             ],
         ),
@@ -338,7 +344,7 @@ def _search_filter_row(
                             text_style=ft.TextStyle(size=(12 if compact else 15) * scale, color=common.ADMIN_LIGHT_SURFACE, font_family="Inter"),
                             text_vertical_align=ft.VerticalAlignment.CENTER,
                             offset=ft.Offset(0, 0.14),
-                            border=ft.NoInputBorder(),
+                            border=ft.InputBorder.NONE,
                             content_padding=0,
                             filled=False,
                             dense=True,
@@ -365,7 +371,7 @@ def _search_filter_row(
                             options=[ft.DropdownOption(key=value, text=value) for value in BUSINESS_TYPES],
                             text_size=(11 if compact else 13) * scale,
                             color=common.ADMIN_LIGHT_SURFACE,
-                            border=ft.NoInputBorder(),
+                            border=ft.InputBorder.NONE,
                             content_padding=0,
                             height=(42 if compact else 50) * scale,
                             offset=ft.Offset(0, 0.14),
@@ -500,6 +506,27 @@ def _layout_content(
     ]
 
 
+def _estimated_offer_list_height(
+    scale: float,
+    offers: Sequence[ManagedOffer],
+    *,
+    compact: bool,
+) -> float:
+    count = max(1, len(offers))
+    card_height = 107 if compact else 112
+    card_spacing = 7 if compact else 12
+    optional_details_height = 44 if compact else 52
+    details_count = sum(
+        bool(offer.payment_conditions or offer.requirements)
+        for offer in offers
+    )
+    return (
+        count * card_height
+        + max(0, count - 1) * card_spacing
+        + details_count * optional_details_height
+    ) * scale
+
+
 def mobile_screen(
     scale: float,
     offers: Sequence[ManagedOffer],
@@ -515,20 +542,17 @@ def mobile_screen(
     on_buyers: Callable[[ft.ControlEvent], None] | None = None,
     on_offers: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Stack:
-    visible_count = max(
-        1,
-        len(
-            _filtered_offers(
-                offers,
-                status=status,
-                query=query,
-                business_type=business_type,
-            )
-        ),
+    visible_offers = _filtered_offers(
+        offers,
+        status=status,
+        query=query,
+        business_type=business_type,
     )
-    natural_height = (
-        250 + visible_count * 107 + max(0, visible_count - 1) * 7
-    ) * scale
+    natural_height = 250 * scale + _estimated_offer_list_height(
+        scale,
+        visible_offers,
+        compact=True,
+    )
     return ft.Stack(
         width=FRAME_WIDTH * scale,
         height=FRAME_HEIGHT * scale,
@@ -606,11 +630,20 @@ def desktop_screen(
         width=content_width,
     )
     panel_width = min(content_width, 1120 * scale)
-    visible_count = max(1, len(_filtered_offers(offers, status=status, query=query, business_type=business_type)))
+    visible_offers = _filtered_offers(
+        offers,
+        status=status,
+        query=query,
+        business_type=business_type,
+    )
     natural_height = (
-        76 + 56 + 8 + 52 + visible_count * 112
-        + (visible_count - 1) * 12 + 42 + 60 + 44
-    ) * scale
+        (76 + 56 + 8 + 52 + 42 + 60 + 44) * scale
+        + _estimated_offer_list_height(
+            scale,
+            visible_offers,
+            compact=False,
+        )
+    )
     panel_height = min(height - 112 * scale - 40 * scale, natural_height)
     panel = ft.Container(
         left=(width - panel_width) / 2,

@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 
 import flet as ft
-import ai_assistant as assistant
-import buyer_screen_common as screen_common
+from . import ai_assistant as assistant
+from . import buyer_screen_common as screen_common
 
 
 MOBILE_BREAKPOINT = 720
@@ -27,6 +28,20 @@ class Buyer:
     last_confirmed: str
     phone_number: str
     verified: bool = True
+    buyer_profile_id: str | None = None
+    offer_id: str | None = None
+    business_type: str = ""
+    requirements: str = ""
+    buyer_verification_status: str | None = None
+    is_active: bool | None = None
+    offer_verification_status: str | None = None
+    is_current: bool | None = None
+    is_sample: bool = True
+    latitude: float | None = None
+    longitude: float | None = None
+    geocoding_status: str | None = None
+    distance_km: float | None = None
+    price_per_kg: Decimal | float | int | None = None
 
 
 BUYERS = (
@@ -137,13 +152,52 @@ def _buyer_profile_card(
     desktop: bool,
 ) -> ft.Container:
     image_size = (108 if desktop else 70) * scale
+    supplemental_content: list[ft.Control] = []
+    if buyer.is_sample:
+        supplemental_content.append(
+            ft.Text(
+                (
+                    buyer.description
+                    if desktop
+                    else "Sample profile · verification illustrative."
+                ),
+                size=(13 if desktop else 10) * scale,
+                color="#545954",
+                font_family="Inter",
+                text_align=ft.TextAlign.CENTER,
+                max_lines=2 if desktop else 1,
+            )
+        )
+    elif buyer.business_type:
+        supplemental_content.append(
+            ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                controls=[
+                    ft.Text(
+                        "Business type",
+                        size=(13 if desktop else 10) * scale,
+                        color="#545954",
+                        font_family="Inter",
+                    ),
+                    ft.Text(
+                        buyer.business_type,
+                        size=(13 if desktop else 11) * scale,
+                        color="#043108",
+                        font_family="Inter",
+                        weight=ft.FontWeight.W_700,
+                        text_align=ft.TextAlign.RIGHT,
+                        no_wrap=True,
+                    ),
+                ],
+            )
+        )
     return ft.Container(
         bgcolor="#D9D9D9",
-        border_radius=30 * scale,
-        padding=(18 if desktop else 10) * scale,
+        border_radius=16 * scale,
+        padding=(16 if desktop else 12) * scale,
         shadow=assistant.shadow(scale),
         content=ft.Column(
-            spacing=(10 if desktop else 6) * scale,
+            spacing=(8 if desktop else 6) * scale,
             controls=[
                 ft.Row(
                     spacing=16 * scale,
@@ -154,7 +208,7 @@ def _buyer_profile_card(
                             width=image_size,
                             height=image_size,
                             fit=ft.BoxFit.COVER,
-                            border_radius=18 * scale,
+                            border_radius=14 * scale,
                         ),
                         ft.Column(
                             expand=True,
@@ -171,7 +225,7 @@ def _buyer_profile_card(
                                 ),
                                 ft.Container(
                                     bgcolor="#A2E66C",
-                                    border_radius=22 * scale,
+                                    border_radius=14 * scale,
                                     padding=ft.Padding.symmetric(
                                         horizontal=10 * scale,
                                         vertical=5 * scale,
@@ -185,7 +239,11 @@ def _buyer_profile_card(
                                                 color="#265304",
                                             ),
                                             ft.Text(
-                                                "Verified Buyer · sample",
+                                                (
+                                                    "Verified Buyer · sample"
+                                                    if buyer.is_sample
+                                                    else "Verified Buyer"
+                                                ),
                                                 size=11 * scale,
                                                 color="#043108",
                                                 font_family="Inter",
@@ -216,18 +274,7 @@ def _buyer_profile_card(
                         ),
                     ],
                 ),
-                ft.Text(
-                    (
-                        buyer.description
-                        if desktop
-                        else "Sample profile · verification illustrative."
-                    ),
-                    size=(13 if desktop else 10) * scale,
-                    color="#545954",
-                    font_family="Inter",
-                    text_align=ft.TextAlign.CENTER,
-                    max_lines=2 if desktop else 1,
-                ),
+                *supplemental_content,
             ],
         ),
     )
@@ -241,8 +288,8 @@ def _offer_card(
 ) -> ft.Container:
     return ft.Container(
         bgcolor="#D9D9D9",
-        border_radius=28 * scale,
-        padding=(8 if compact else 14) * scale,
+        border_radius=16 * scale,
+        padding=(10 if compact else 14) * scale,
         shadow=assistant.shadow(scale),
         content=ft.Column(
             spacing=(4 if compact else 8) * scale,
@@ -315,44 +362,73 @@ def _offer_card(
     )
 
 
-def _payment_card(
+def _payment_requirements_card(
     scale: float,
     buyer: Buyer,
     *,
     compact: bool = False,
 ) -> ft.Container:
-    return ft.Container(
-        bgcolor="#D9D9D9",
-        border_radius=28 * scale,
-        padding=(8 if compact else 14) * scale,
-        shadow=assistant.shadow(scale),
-        content=ft.Column(
-            spacing=(4 if compact else 6) * scale,
-            controls=[
+    sections: list[ft.Control] = [
+        _detail_heading(
+            scale,
+            "Payment Conditions",
+            ft.Icons.PAYMENT,
+            compact=compact,
+        ),
+        ft.Text(
+            buyer.payment,
+            size=(16 if compact else 19) * scale,
+            color="#043108",
+            font_family="Inter",
+            weight=ft.FontWeight.W_800,
+        ),
+    ]
+    if buyer.is_sample or buyer.payment_description:
+        sections.append(
+            ft.Text(
+                (
+                    "Sample terms; confirm details before trading."
+                    if compact and buyer.is_sample
+                    else buyer.payment_description
+                ),
+                size=(10 if compact else 12) * scale,
+                color="#545954",
+                font_family="Inter",
+                max_lines=1 if compact else 3,
+            )
+        )
+    if buyer.requirements:
+        sections.extend(
+            [
+                ft.Container(
+                    height=1 * scale,
+                    bgcolor="#B8C9B0",
+                    margin=ft.Margin.symmetric(vertical=4 * scale),
+                ),
                 _detail_heading(
                     scale,
-                    "Payment Conditions",
-                    ft.Icons.PAYMENT,
+                    "Quality Requirements",
+                    ft.Icons.INFO,
                     compact=compact,
                 ),
                 ft.Text(
-                    buyer.payment,
-                    size=(16 if compact else 19) * scale,
-                    color="#043108",
-                    font_family="Inter",
-                    weight=ft.FontWeight.W_800,
-                ),
-                ft.Text(
-                    (
-                        "Sample terms; confirm details before trading."
-                        if compact
-                        else buyer.payment_description
-                    ),
-                    size=(10 if compact else 12) * scale,
+                    buyer.requirements,
+                    size=(11 if compact else 13) * scale,
                     color="#545954",
                     font_family="Inter",
-                    max_lines=1 if compact else 3,
                 ),
+            ]
+        )
+
+    return ft.Container(
+        bgcolor="#D9D9D9",
+        border_radius=16 * scale,
+        padding=(10 if compact else 14) * scale,
+        shadow=assistant.shadow(scale),
+        content=ft.Column(
+            spacing=(6 if compact else 10) * scale,
+            controls=[
+                *sections,
             ],
         ),
     )
@@ -366,7 +442,7 @@ def _distance_card(
 ) -> ft.Container:
     return ft.Container(
         bgcolor="#D9D9D9",
-        border_radius=26 * scale,
+        border_radius=16 * scale,
         padding=(8 if compact else 14) * scale,
         shadow=assistant.shadow(scale),
         content=ft.Row(
@@ -460,7 +536,7 @@ def _status_card(
 ) -> ft.Container:
     return ft.Container(
         bgcolor="#D9D9D9",
-        border_radius=26 * scale,
+        border_radius=16 * scale,
         padding=(8 if compact else 14) * scale,
         shadow=assistant.shadow(scale),
         content=ft.Row(
@@ -516,20 +592,28 @@ def _status_card(
                                         ],
                                     ),
                                 ),
-                                ft.Container(
-                                    width=1 * scale,
-                                    height=(18 if compact else 22) * scale,
-                                    bgcolor="#9A9A94",
-                                ),
-                                ft.Text(
-                                    f"For ex: Last Confirmed: "
-                                    f"{buyer.last_confirmed}",
-                                    expand=True,
-                                    size=(9 if compact else 11) * scale,
-                                    color="#545954",
-                                    font_family="Inter",
-                                    no_wrap=True,
-                                    overflow=ft.TextOverflow.ELLIPSIS,
+                                *(
+                                    [
+                                        ft.Container(
+                                            width=1 * scale,
+                                            height=(18 if compact else 22)
+                                            * scale,
+                                            bgcolor="#9A9A94",
+                                        ),
+                                        ft.Text(
+                                            f"For ex: Last Confirmed: "
+                                            f"{buyer.last_confirmed}",
+                                            expand=True,
+                                            size=(9 if compact else 11)
+                                            * scale,
+                                            color="#545954",
+                                            font_family="Inter",
+                                            no_wrap=True,
+                                            overflow=ft.TextOverflow.ELLIPSIS,
+                                        ),
+                                    ]
+                                    if buyer.last_confirmed
+                                    else []
                                 ),
                             ],
                         ),
@@ -551,7 +635,7 @@ def _contact_button(
         height=50 * scale,
         bgcolor="#265304",
         border=ft.Border.all(scale, "#FFFFFF"),
-        border_radius=28 * scale,
+        border_radius=16 * scale,
         alignment=ft.Alignment.CENTER,
         shadow=assistant.shadow(scale, blur=8, offset_y=4),
         on_click=on_contact,
@@ -636,11 +720,19 @@ def mobile_screen(
                                             weight=ft.FontWeight.W_800,
                                             no_wrap=True,
                                         ),
-                                        _sample_badge(scale),
+                                        *(
+                                            [_sample_badge(scale)]
+                                            if buyer.is_sample
+                                            else []
+                                        ),
                                     ],
                                 ),
                                 ft.Text(
-                                    "Example buyer profile and offer information.",
+                                    (
+                                        "Example buyer profile and offer information."
+                                        if buyer.is_sample
+                                        else "Verified business profile and current offer."
+                                    ),
                                     size=11 * scale,
                                     color="#FFFFFF",
                                     font_family="Inter",
@@ -648,8 +740,22 @@ def mobile_screen(
                                 ),
                                 _buyer_profile_card(scale, buyer, desktop=False),
                                 _offer_card(scale, buyer, compact=True),
-                                _payment_card(scale, buyer, compact=True),
-                                _distance_card(scale, buyer, compact=True),
+                                _payment_requirements_card(
+                                    scale,
+                                    buyer,
+                                    compact=True,
+                                ),
+                                *(
+                                    [
+                                        _distance_card(
+                                            scale,
+                                            buyer,
+                                            compact=True,
+                                        )
+                                    ]
+                                    if buyer.distance
+                                    else []
+                                ),
                                 _status_card(scale, buyer, compact=True),
                             ],
                         ),
@@ -659,7 +765,7 @@ def mobile_screen(
                             content=_contact_button(
                                 scale,
                                 on_contact,
-                                width=230 * scale,
+                                width=(panel_width - 30 * scale),
                             ),
                         ),
                     ],
@@ -708,7 +814,6 @@ def desktop_screen(
         panel_top,
         max(panel_top_min, height - panel_height - 16 * scale),
     )
-    inner_width = panel_width - 56 * scale
     content = ft.Column(
         expand=True,
         spacing=12 * scale,
@@ -729,39 +834,55 @@ def desktop_screen(
                                 weight=ft.FontWeight.W_800,
                             ),
                             ft.Text(
-                                "Example buyer profile and offer information.",
+                                (
+                                    "Example buyer profile and offer information."
+                                    if buyer.is_sample
+                                    else "Verified business profile and current offer."
+                                ),
                                 size=14 * scale,
                                 color="#FFFFFF",
                                 font_family="Inter",
                             ),
                         ],
                     ),
-                    _sample_badge(scale),
+                    *(
+                        [_sample_badge(scale)]
+                        if buyer.is_sample
+                        else []
+                    ),
                 ],
             ),
             _buyer_profile_card(scale, buyer, desktop=True),
             ft.Row(
                 spacing=12 * scale,
+                vertical_alignment=ft.CrossAxisAlignment.STRETCH,
                 controls=[
                     ft.Container(
-                        width=inner_width * 0.43,
+                        expand=1,
                         content=_offer_card(scale, buyer),
                     ),
                     ft.Container(
-                        expand=True,
-                        content=_payment_card(scale, buyer),
+                        expand=1,
+                        content=_payment_requirements_card(scale, buyer),
                     ),
                 ],
             ),
             ft.Row(
                 spacing=12 * scale,
+                vertical_alignment=ft.CrossAxisAlignment.STRETCH,
                 controls=[
-                    ft.Container(
-                        expand=True,
-                        content=_distance_card(scale, buyer),
+                    *(
+                        [
+                            ft.Container(
+                                expand=1,
+                                content=_distance_card(scale, buyer),
+                            )
+                        ]
+                        if buyer.distance
+                        else []
                     ),
                     ft.Container(
-                        expand=True,
+                        expand=1,
                         content=_status_card(scale, buyer),
                     ),
                 ],

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import flet as ft
 
-from navigation_palette import (
+from .navigation_palette import (
     NAV_ACTIVE,
     NAV_BORDER,
     NAV_MUTED,
@@ -13,7 +13,7 @@ from navigation_palette import (
     NAV_SURFACE,
     NAV_TEXT,
 )
-import comparison_records
+from . import comparison_records
 
 
 FRAME_WIDTH = 393
