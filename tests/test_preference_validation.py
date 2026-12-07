@@ -1,6 +1,5 @@
 """Tests for preference_validation.py"""
 
-import pytest
 from decimal import Decimal
 from src.farmer_portal.preference_validation import (
     validate_structure,
@@ -17,12 +16,6 @@ from src.farmer_portal.preference_validation import (
     VALID_INTENSITIES,
     VALID_DIRECTIONS,
     FORBIDDEN_FIELDS,
-)
-from src.farmer_portal.preference_parser import (
-    CRITERIA_TEMPLATE_MAP,
-    PAYMENT_TEMPLATE_MAP,
-    CRITERIA_ORDER,
-    PAYMENT_METHOD_ORDER,
 )
 
 
@@ -745,7 +738,6 @@ class TestConstants:
 
     def test_forbidden_fields_contains_saaty_fields(self):
         assert "template_id" in FORBIDDEN_FIELDS
-        template = CRITERIA_TEMPLATE_MAP["C1"]
         assert "weights" in FORBIDDEN_FIELDS
         assert "saaty" in FORBIDDEN_FIELDS
         assert "cr" in FORBIDDEN_FIELDS

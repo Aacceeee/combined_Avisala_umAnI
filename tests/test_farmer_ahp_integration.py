@@ -1,6 +1,5 @@
 import asyncio
 import sys
-from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch, AsyncMock
@@ -12,19 +11,11 @@ import pytest
 
 from farmer_portal import ahp
 from farmer_portal import ai_assistant
-from farmer_portal import buyer_details
 from farmer_portal.buyer_repository import (
     FarmerBuyerRepositoryError,
-    SupabaseFarmerBuyerRepository,
 )
-from farmer_portal import comparison_results
-from farmer_portal import farmer_dashboard
-from farmer_portal import harvest_details
-from farmer_portal import location
 import main as shared_main
-import supabase_client
 from farmer_portal.preference_validation import (
-    InterviewAnswer,
     InterviewState,
     INTERVIEW_QUESTIONS,
     _parse_interview_answer,
@@ -135,7 +126,6 @@ def test_ai_assistant_review_shows_judgments():
         captured["confirmed"] = confirmed
 
     ai_assistant.main(page, on_complete=on_complete)
-    render_fn = None
     for ctrl in page.controls:
         if hasattr(ctrl, "content") and hasattr(ctrl.content, "controls"):
             for c in ctrl.content.controls:
@@ -193,7 +183,6 @@ def test_comparison_results_weighted_score():
 
 def test_buyer_repository_mock():
     # Smoke test for repository interface
-    from farmer_portal.buyer_repository import FarmerBuyerRepositoryError
     assert issubclass(FarmerBuyerRepositoryError, Exception)
 
 

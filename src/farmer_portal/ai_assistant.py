@@ -1741,9 +1741,7 @@ def _build_interview_question_card(
     """Build a single interview question card with direction and intensity selection."""
     left_label = question["left_label"]
     right_label = question["right_label"]
-    pair = question["pair"]
     question_id = question["id"]
-    layer = question["layer"]
 
     # Direction options
     direction_options = [
@@ -3809,7 +3807,6 @@ def _prepare_ahp_from_ai_preferences(
         CRITERIA_ORDER,
         PAYMENT_METHOD_ORDER,
     )
-    from decimal import Decimal
 
     # Map Gemini's 12 criteria keys to AHP's 3 criteria keys
     GEMINI_TO_AHP_CRITERIA = {
@@ -3828,7 +3825,6 @@ def _prepare_ahp_from_ai_preferences(
     }
 
     # Reverse mapping for related_to field translation
-    GEMINI_TO_AHP_RELATED = {v: k for k, v in GEMINI_TO_AHP_CRITERIA.items()}
     # For reverse mapping, we need to handle multiple Gemini keys mapping to same AHP key
     # We'll use the first one found
 

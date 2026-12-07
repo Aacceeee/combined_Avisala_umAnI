@@ -10,6 +10,8 @@ if __package__ in (None, ""):
 
 import flet as ft
 
+from supabase import FunctionsHttpError
+
 from admin_portal import common
 from admin_portal.buyer_repository import BuyerRepository
 

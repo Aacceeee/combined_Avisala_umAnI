@@ -1449,11 +1449,9 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
                         user_id,
                         type(result).__name__,
                     )
-                    geocoding_status = "unexpected_response"
                 else:
                     status = result.get("status")
                     if status in ("success", "needs_review", "failed"):
-                        geocoding_status = status
                         logger.info(
                             "Buyer geocoding completed for user_id=%s with status=%s",
                             user_id,
@@ -1466,7 +1464,6 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
                             status,
                             result,
                         )
-                        geocoding_status = "unexpected_status"
             except FunctionsHttpError as error:
                 if error.status == 409:
                     logger.info(

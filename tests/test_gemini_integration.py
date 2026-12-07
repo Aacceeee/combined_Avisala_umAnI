@@ -1,17 +1,11 @@
 """Regression tests for Gemini integration with Flet farmer portal."""
 
-import pytest
 from src.farmer_portal.gemini_service import (
-    extract_preferences,
-    PreferenceExtractionError,
     GeminiExtractionResult,
     gemini_result_to_parsed_preference,
     ExtractedCriteria,
-    ExtractedPaymentMethod,
     ExtractedPreferences,
     Gap,
-    Ambiguity,
-    Restriction,
     Negation,
     Acceptance,
     _call_gemini_direct,
@@ -24,8 +18,6 @@ from src.farmer_portal.ai_assistant import (
 )
 from src.farmer_portal.preference_validation import (
     validate_template_compatibility,
-    _extract_criteria_judgments,
-    _extract_payment_judgments,
 )
 
 
@@ -697,12 +689,9 @@ class TestAIToAHPIntegration:
         
         # Distance and payment_conditions should not have judgments if not specified
         # (Only price-related pairs should have judgments)
-        has_distance_judgment = any("distance" in str(pair) for pair in criteria_judgments.keys())
         # The price preference creates judgments between price and distance, price and payment_conditions
         # This is expected - it's derived from the explicit price preference
         # But distance vs payment_conditions should not be invented
-        distance_payment_pair = ("distance_to_buyer", "payment_reliability")
-        distance_payment_pair_alt = ("payment_reliability", "distance_to_buyer")
         # These should not be in judgments unless explicitly stated
         # (They might be set to default 1.0 in template C16)
 
@@ -748,7 +737,6 @@ class TestPreferenceConfirmationCard:
 
     def test_preference_confirmation_shows_extracted_preferences(self):
         """Confirmation card should display extracted preferences in natural language."""
-        import flet as ft
         from src.farmer_portal.ai_assistant import preference_confirmation_card, AssistantFormState
         from src.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedPreferences, ExtractedCriteria, Gap
@@ -813,7 +801,7 @@ class TestTemplateMatchingClarification:
     def test_generate_clarification_question_for_missing_payment_conditions(self):
         """Should generate natural question when payment_conditions preference is missing."""
         from src.farmer_portal.ai_assistant import _generate_clarification_question
-        from src.farmer_portal.gemini_service import ExtractedPreferences, ExtractedCriteria, Gap
+        from src.farmer_portal.gemini_service import ExtractedPreferences, ExtractedCriteria
         extracted = ExtractedPreferences(
             criteria={
                 "offered_price": ExtractedCriteria(type="EXPLICIT", intensity="STRONG", related_to="distance_to_buyer", direction="GREATER"),
@@ -847,7 +835,7 @@ class TestTemplateMatchingClarification:
     def test_generate_clarification_question_for_missing_payment_methods(self):
         """Should generate natural question when payment methods are not ranked."""
         from src.farmer_portal.ai_assistant import _generate_clarification_question
-        from src.farmer_portal.gemini_service import ExtractedPreferences, ExtractedCriteria, Gap
+        from src.farmer_portal.gemini_service import ExtractedPreferences, ExtractedCriteria
         extracted = ExtractedPreferences(
             criteria={
                 "offered_price": ExtractedCriteria(type="EXPLICIT", intensity="STRONG", related_to="distance_to_buyer", direction="GREATER"),
@@ -1088,7 +1076,7 @@ class TestConversationScenarioRegression:
 
     def _make_extracted_criteria(self, offered_price=None, distance_to_buyer=None, payment_reliability=None):
         """Helper to create ExtractedPreferences with specific criteria."""
-        from src.farmer_portal.gemini_service import ExtractedCriteria, ExtractedPaymentMethod, ExtractedPreferences, Negation, Acceptance
+        from src.farmer_portal.gemini_service import ExtractedPreferences
         
         criteria = {
             "offered_price": offered_price,
@@ -1128,8 +1116,7 @@ class TestConversationScenarioRegression:
         """Test that price and distance preferences are preserved when payment is corrected."""
         from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
         from src.farmer_portal.gemini_service import (
-            GeminiExtractionResult, ExtractedCriteria, ExtractedPaymentMethod,
-            ExtractedPreferences, Gap, Ambiguity, Negation, Acceptance
+            GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences, Gap
         )
         
         state = AssistantFormState()
@@ -1367,8 +1354,7 @@ class TestConversationScenarioRegression:
         """Test that correcting payment method replaces the old one, doesn't keep both."""
         from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
         from src.farmer_portal.gemini_service import (
-            GeminiExtractionResult, ExtractedCriteria, ExtractedPaymentMethod,
-            ExtractedPreferences, Gap, Ambiguity, Negation, Acceptance
+            GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
         
         state = AssistantFormState()
@@ -1460,8 +1446,7 @@ class TestConversationScenarioRegression:
         """Test that explicit rejection of cash_upon_weighing is recorded correctly."""
         from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
         from src.farmer_portal.gemini_service import (
-            GeminiExtractionResult, ExtractedCriteria, ExtractedPaymentMethod,
-            ExtractedPreferences, Gap, Ambiguity, Negation, Acceptance
+            GeminiExtractionResult, ExtractedPreferences
         )
         
         state = AssistantFormState()
@@ -1505,8 +1490,7 @@ class TestConversationScenarioRegression:
         """Test that farmer can change their mind about payment method."""
         from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
         from src.farmer_portal.gemini_service import (
-            GeminiExtractionResult, ExtractedCriteria, ExtractedPaymentMethod,
-            ExtractedPreferences, Gap, Ambiguity, Negation, Acceptance
+            GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
         
         state = AssistantFormState()
@@ -1598,8 +1582,7 @@ class TestConversationScenarioRegression:
         """Test that multiple follow-up messages don't lose previous preferences."""
         from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
         from src.farmer_portal.gemini_service import (
-            GeminiExtractionResult, ExtractedCriteria, ExtractedPaymentMethod,
-            ExtractedPreferences, Gap, Ambiguity, Negation, Acceptance
+            GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences, Gap
         )
         
         state = AssistantFormState()
@@ -1728,8 +1711,7 @@ class TestConversationScenarioRegression:
         """Test that a new message about payment doesn't erase price/distance."""
         from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
         from src.farmer_portal.gemini_service import (
-            GeminiExtractionResult, ExtractedCriteria, ExtractedPaymentMethod,
-            ExtractedPreferences, Gap, Ambiguity, Negation, Acceptance
+            GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
         
         state = AssistantFormState()
@@ -1822,8 +1804,7 @@ class TestConversationScenarioRegression:
         """Test that a payment method cannot be both accepted and rejected."""
         from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
         from src.farmer_portal.gemini_service import (
-            GeminiExtractionResult, ExtractedCriteria, ExtractedPaymentMethod,
-            ExtractedPreferences, Gap, Ambiguity, Negation, Acceptance
+            GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
         
         state = AssistantFormState()
@@ -1911,8 +1892,7 @@ class TestConversationScenarioRegression:
         """Test that review screen uses the complete accumulated state."""
         from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences, _prepare_ahp_from_ai_preferences
         from src.farmer_portal.gemini_service import (
-            GeminiExtractionResult, ExtractedCriteria, ExtractedPaymentMethod,
-            ExtractedPreferences, Gap, Ambiguity, Negation, Acceptance
+            GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences, Gap
         )
         
         state = AssistantFormState()
@@ -2057,8 +2037,7 @@ class TestConversationScenarioRegression:
         """Test that a stale Gemini response doesn't overwrite a newer correction."""
         from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
         from src.farmer_portal.gemini_service import (
-            GeminiExtractionResult, ExtractedCriteria, ExtractedPaymentMethod,
-            ExtractedPreferences, Gap, Ambiguity, Negation, Acceptance
+            GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
         
         state = AssistantFormState()
@@ -2305,8 +2284,7 @@ class TestPhase2ConversationalIntelligence:
         """Test that a greeting message results in no extracted preferences."""
         from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
         from src.farmer_portal.gemini_service import (
-            GeminiExtractionResult, ExtractedCriteria, ExtractedPaymentMethod,
-            ExtractedPreferences, Gap, Ambiguity
+            GeminiExtractionResult, ExtractedPreferences
         )
 
         state = AssistantFormState()
@@ -2355,8 +2333,7 @@ class TestPhase2ConversationalIntelligence:
         """Test that a joke with genuine preference only extracts the genuine part."""
         from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
         from src.farmer_portal.gemini_service import (
-            GeminiExtractionResult, ExtractedCriteria, ExtractedPaymentMethod,
-            ExtractedPreferences, Gap, Ambiguity
+            GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
 
         state = AssistantFormState()
@@ -2401,8 +2378,7 @@ class TestPhase2ConversationalIntelligence:
         """Test that an unrelated message doesn't erase existing preferences."""
         from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
         from src.farmer_portal.gemini_service import (
-            GeminiExtractionResult, ExtractedCriteria, ExtractedPaymentMethod,
-            ExtractedPreferences, Gap, Ambiguity
+            GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
 
         state = AssistantFormState()
@@ -2483,8 +2459,7 @@ class TestPhase2ConversationalIntelligence:
         """Test that AI suggestions in assistant_reply don't become extracted preferences."""
         from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
         from src.farmer_portal.gemini_service import (
-            GeminiExtractionResult, ExtractedCriteria, ExtractedPaymentMethod,
-            ExtractedPreferences, Gap, Ambiguity
+            GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences, Gap
         )
 
         state = AssistantFormState()
@@ -2537,8 +2512,7 @@ class TestPhase2ConversationalIntelligence:
         """Test that vague request like 'good buyer' gets guidance on criteria."""
         from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
         from src.farmer_portal.gemini_service import (
-            GeminiExtractionResult, ExtractedCriteria, ExtractedPaymentMethod,
-            ExtractedPreferences, Gap, Ambiguity
+            GeminiExtractionResult, ExtractedPreferences, Gap
         )
 
         state = AssistantFormState()
@@ -2584,8 +2558,7 @@ class TestWorkflowBugFixes:
         """Test that greeting with clarification_needed=True but no extracted prefs doesn't trigger modal logic."""
         from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
         from src.farmer_portal.gemini_service import (
-            GeminiExtractionResult, ExtractedCriteria, ExtractedPaymentMethod,
-            ExtractedPreferences, Gap, Ambiguity
+            GeminiExtractionResult, ExtractedPreferences
         )
 
         state = AssistantFormState()
@@ -2632,8 +2605,7 @@ class TestWorkflowBugFixes:
         """Test that price and distance with pairwise comparisons are displayed in review."""
         from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences, _format_ai_preferences_for_display
         from src.farmer_portal.gemini_service import (
-            GeminiExtractionResult, ExtractedCriteria, ExtractedPaymentMethod,
-            ExtractedPreferences, Gap, Ambiguity
+            GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
 
         state = AssistantFormState()
@@ -2712,11 +2684,9 @@ class TestConfirmationPathRegression:
             _prepare_ahp_from_ai_preferences, build_confirmed_preferences
         )
         from src.farmer_portal.gemini_service import (
-            GeminiExtractionResult, ExtractedCriteria, ExtractedPaymentMethod,
-            ExtractedPreferences, Gap, Ambiguity
+            GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
         from src.farmer_portal.preference_validation import validate_template_compatibility
-        from decimal import Decimal
         
         state = AssistantFormState()
 
@@ -2801,7 +2771,7 @@ class TestConfirmationPathRegression:
                 payment_state[key] = {}
         
         # This should NOT raise ValueError: tuple.index(x): x not in tuple
-        validation_result = validate_template_compatibility({
+        validate_template_compatibility({
             "criteria": criteria_state,
             "payment_methods": payment_state,
         })
@@ -2834,15 +2804,12 @@ class TestConfirmationPathRegression:
         would cause CRITERIA_ORDER.index("distance_to_buyer") to fail.
         """
         from src.farmer_portal.ai_assistant import (
-            AssistantFormState, _merge_extracted_preferences, 
-            _prepare_ahp_from_ai_preferences, build_confirmed_preferences
+            AssistantFormState, _merge_extracted_preferences
         )
         from src.farmer_portal.gemini_service import (
-            GeminiExtractionResult, ExtractedCriteria, ExtractedPaymentMethod,
-            ExtractedPreferences, Gap, Ambiguity
+            GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
         from src.farmer_portal.preference_validation import validate_template_compatibility
-        from decimal import Decimal
         
         state = AssistantFormState()
 
@@ -2920,11 +2887,9 @@ class TestConfirmationPathRegression:
             _prepare_ahp_from_ai_preferences, build_confirmed_preferences
         )
         from src.farmer_portal.gemini_service import (
-            GeminiExtractionResult, ExtractedCriteria, ExtractedPaymentMethod,
-            ExtractedPreferences, Gap, Ambiguity
+            GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
         from src.farmer_portal.preference_validation import validate_template_compatibility
-        from decimal import Decimal
         
         state = AssistantFormState()
 
@@ -3027,8 +2992,7 @@ class TestConfirmationPathRegression:
         """Test that ai_preferences_ready is False when no template matches."""
         from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences, _prepare_ahp_from_ai_preferences
         from src.farmer_portal.gemini_service import (
-            GeminiExtractionResult, ExtractedCriteria, ExtractedPaymentMethod,
-            ExtractedPreferences, Gap, Ambiguity
+            GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
 
         state = AssistantFormState()
@@ -3086,8 +3050,7 @@ class TestConfirmationPathRegression:
         """Test that ai_preferences_ready is True when pairwise comparisons enable template match."""
         from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences, _prepare_ahp_from_ai_preferences
         from src.farmer_portal.gemini_service import (
-            GeminiExtractionResult, ExtractedCriteria, ExtractedPaymentMethod,
-            ExtractedPreferences, Gap, Ambiguity
+            GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
 
         state = AssistantFormState()

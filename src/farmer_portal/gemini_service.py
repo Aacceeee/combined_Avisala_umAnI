@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from typing import Literal
 
 from supabase import Client
-from supabase_functions.errors import FunctionsHttpError
 
 from dotenv import load_dotenv
 load_dotenv()
@@ -655,7 +654,6 @@ def _parse_extracted(extracted: object) -> ExtractedPreferences:
 
 def gemini_result_to_parsed_preference(result: GeminiExtractionResult):
     from .preference_parser import ParsedPreference, CRITERIA_TEMPLATE_MAP, PAYMENT_TEMPLATE_MAP
-    from . import preference_parser
 
     criteria_judgments: dict[tuple[str, str], float] = {}
     payment_judgments: dict[tuple[str, str], float] = {}

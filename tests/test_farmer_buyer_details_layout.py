@@ -30,6 +30,10 @@ def _buyer() -> buyer_details.Buyer:
     )
 
 
+def _null_callback(_event) -> None:
+    """Null callback used as a placeholder in tests."""
+
+
 def _walk(control):
     yield control
     content = getattr(control, "content", None)
@@ -95,7 +99,7 @@ def test_payment_and_quality_requirements_share_one_divided_container() -> None:
 
 
 def test_distance_container_keeps_illustration_and_contact_callback() -> None:
-    callback = lambda _event: None
+    callback = _null_callback
     distance_card = buyer_details._distance_card(1, _buyer(), compact=True)
     contact_button = buyer_details._contact_button(1, callback, width=300)
 
@@ -115,7 +119,7 @@ def test_distance_container_keeps_illustration_and_contact_callback() -> None:
 @pytest.mark.parametrize("layout", ["mobile", "desktop"])
 def test_details_layouts_render_grouped_content_and_unavailable_distance(layout) -> None:
     buyer = replace(_buyer(), distance="Distance unavailable")
-    callback = lambda _event: None
+    callback = _null_callback
 
     if layout == "mobile":
         screen = buyer_details.mobile_screen(
@@ -145,7 +149,7 @@ def test_details_layouts_render_grouped_content_and_unavailable_distance(layout)
 
 @pytest.mark.parametrize("layout", ["mobile", "desktop"])
 def test_history_details_layouts_render_shared_payment_requirements(layout) -> None:
-    callback = lambda _event: None
+    callback = _null_callback
 
     if layout == "mobile":
         screen = history_buyer_details.mobile_screen(
@@ -173,7 +177,7 @@ def test_history_details_layouts_render_shared_payment_requirements(layout) -> N
 
 @pytest.mark.parametrize("layout", ["mobile", "desktop"])
 def test_details_glass_panel_retains_original_styling(layout) -> None:
-    callback = lambda _event: None
+    callback = _null_callback
     if layout == "mobile":
         screen = buyer_details.mobile_screen(1, _buyer(), callback, callback)
     else:
@@ -196,7 +200,7 @@ def test_details_glass_panel_retains_original_styling(layout) -> None:
 
 
 def test_desktop_detail_rows_use_equal_stretched_columns() -> None:
-    callback = lambda _event: None
+    callback = _null_callback
     screen = buyer_details.desktop_screen(
         1366,
         900,
