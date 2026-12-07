@@ -1006,11 +1006,11 @@ def main(
             )
             return
         if live_buyer_mode:
-            if supabase is None:
+            if common.supabase is None:
                 common.show_feedback(page, "Supabase client not available.")
                 return
             try:
-                result = supabase.functions.invoke(
+                result = common.supabase.functions.invoke(
                     "admin-retry-buyer-geocoding",
                     {"body": {"buyer_profile_id": buyer.buyer_profile_id}, "responseType": "json"},
                 )
