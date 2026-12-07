@@ -12,7 +12,10 @@ BUSINESS_TYPES = ("Palay Trader", "Rice Trader", "Rice Mill", "Cooperative", "Ot
 
 def _field(label: str, key: str, hint: str, values: dict[str, str], scale: float,
            on_change: Callable[[str, ft.ControlEvent], None], *, password: bool = False,
-           keyboard_type: ft.KeyboardType | None = None) -> ft.Column:
+           keyboard_type: ft.KeyboardType | None = None,
+           error_text: str | None = None) -> ft.Column:
+    border_color = "#A33B2B" if error_text else "#347500"
+    border_width = 1.5 * scale if error_text else scale
     return ft.Column(
         spacing=4 * scale,
         controls=[
@@ -20,7 +23,7 @@ def _field(label: str, key: str, hint: str, values: dict[str, str], scale: float
                     weight=ft.FontWeight.W_700),
             ft.Container(
                 height=42 * scale, bgcolor="#F7F7EF",
-                border=ft.Border.all(scale, "#347500"), border_radius=24 * scale,
+                border=ft.Border.all(border_width, border_color), border_radius=24 * scale,
                 shadow=common.shadow(scale, blur=3, offset_y=2),
                 padding=ft.Padding.symmetric(horizontal=11 * scale),
                 content=ft.TextField(
@@ -31,6 +34,22 @@ def _field(label: str, key: str, hint: str, values: dict[str, str], scale: float
                     can_reveal_password=password, keyboard_type=keyboard_type,
                     on_change=lambda event, field_key=key: on_change(field_key, event),
                 ),
+            ),
+            *(
+                [
+                    ft.Container(
+                        padding=ft.Padding.only(left=4 * scale, top=2 * scale),
+                        content=ft.Text(
+                            error_text,
+                            size=11 * scale,
+                            color="#A33B2B",
+                            font_family="Inter",
+                            weight=ft.FontWeight.W_600,
+                        ),
+                    )
+                ]
+                if error_text
+                else []
             ),
         ],
     )
@@ -56,14 +75,17 @@ def _section(title: str, icon: ft.Icons, controls: list[ft.Control], scale: floa
 
 
 def build_screen(width: float, height: float, values: dict[str, str], *, on_change,
-                 on_submit, on_back, on_sign_in) -> ft.Stack:
+                 on_submit, on_back, on_sign_in,
+                 field_errors: dict[str, str] | None = None) -> ft.Stack:
+    field_errors = field_errors or {}
     compact = width < common.MOBILE_BREAKPOINT
     scale = common.clamp(
         min(width / 393, height / 852) if compact else min(width / 1366, height / 900),
         0.72, 1.12,
     )
     business_fields = [
-        _field("Business Name", "business_name", "Enter business name...", values, scale, on_change),
+        _field("Business Name", "business_name", "Enter business name...", values, scale, on_change,
+               error_text=field_errors.get("business_name")),
         ft.Column(spacing=4 * scale, controls=[
             ft.Text("Business Type", size=12 * scale, color="#173D12", font_family="Inter", weight=ft.FontWeight.W_700),
             ft.Container(
@@ -78,20 +100,43 @@ def build_screen(width: float, height: float, values: dict[str, str], *, on_chan
                     on_select=lambda event: on_change("business_type", event),
                 ),
             ),
+            *(
+                [
+                    ft.Container(
+                        padding=ft.Padding.only(left=4 * scale, top=2 * scale),
+                        content=ft.Text(
+                            field_errors.get("business_type", ""),
+                            size=11 * scale,
+                            color="#A33B2B",
+                            font_family="Inter",
+                            weight=ft.FontWeight.W_600,
+                        ),
+                    )
+                ]
+                if field_errors.get("business_type")
+                else []
+            ),
         ]),
-        _field("Address / Location", "address", "Enter address or location...", values, scale, on_change),
+        _field("Address / Location", "address", "Enter address or location...", values, scale, on_change,
+               error_text=field_errors.get("address")),
     ]
     contact_fields = [
-        _field("Full Name", "full_name", "Enter account holder's full name...", values, scale, on_change),
+        _field("Full Name", "full_name", "Enter account holder's full name...", values, scale, on_change,
+               error_text=field_errors.get("full_name")),
         _field("Contact Number", "contact_number", "Enter phone number...", values, scale, on_change,
-               keyboard_type=ft.KeyboardType.PHONE),
+               keyboard_type=ft.KeyboardType.PHONE,
+               error_text=field_errors.get("contact_number")),
         _field("Email Address", "email", "Enter email address...", values, scale, on_change,
-               keyboard_type=ft.KeyboardType.EMAIL),
+               keyboard_type=ft.KeyboardType.EMAIL,
+               error_text=field_errors.get("email")),
     ]
     credential_fields = [
-        _field("Username", "username", "Choose a username...", values, scale, on_change),
-        _field("Password", "password", "Create a password...", values, scale, on_change, password=True),
-        _field("Confirm Password", "confirm_password", "Re-enter your password...", values, scale, on_change, password=True),
+        _field("Username", "username", "Choose a username...", values, scale, on_change,
+               error_text=field_errors.get("username")),
+        _field("Password", "password", "Create a password...", values, scale, on_change, password=True,
+               error_text=field_errors.get("password")),
+        _field("Confirm Password", "confirm_password", "Re-enter your password...", values, scale, on_change, password=True,
+               error_text=field_errors.get("confirm_password")),
     ]
     business = _section("Business Information", ft.Icons.STORE, business_fields, scale)
     contact = _section("Contact Information", ft.Icons.CONTACT_PHONE, contact_fields, scale)

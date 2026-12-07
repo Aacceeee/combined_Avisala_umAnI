@@ -687,7 +687,11 @@ def _find_template_match(judgments: dict, layer: str) -> str | None:
 
 
 def _judgments_match(template_judgments: dict, extracted_judgments: dict) -> bool:
-    """Exact match required — no closest match (D4)."""
-    # Convert template judgments to Decimal for comparison
+    """Match within tolerance — no closest match (D4)."""
     template_decimal = {k: Decimal(str(v)) for k, v in template_judgments.items()}
-    return template_decimal == extracted_judgments
+    if set(template_decimal.keys()) != set(extracted_judgments.keys()):
+        return False
+    for key in template_decimal:
+        if abs(template_decimal[key] - extracted_judgments[key]) > Decimal("1e-12"):
+            return False
+    return True

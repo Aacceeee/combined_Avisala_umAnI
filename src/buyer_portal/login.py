@@ -26,6 +26,8 @@ if __package__ in (None, ""):
 import flet as ft
 from supabase_functions.errors import FunctionsHttpError
 from buyer_portal import common
+import validation
+import error_handling
 
 
 FRAME_WIDTH = common.FRAME_WIDTH
@@ -612,6 +614,7 @@ def main(
         "requirements": requirements,
     }
     nav_state = {"view": initial_view}
+    operation_state = {"processing": False}
 
     root = ft.Stack(expand=True, clip_behavior=ft.ClipBehavior.NONE)
     page.add(root)
@@ -645,6 +648,23 @@ def main(
             )
             render()
             return
+        identifier = login_state.identifier.strip()
+        if "@" in identifier:
+            ok, error = validation.email(identifier, "Email address")
+        else:
+            ok, error = validation.username(identifier, "Username")
+        if not ok:
+            login_state.error_message = error
+            render()
+            return
+        ok, error = validation.password(login_state.password, "Password")
+        if not ok:
+            login_state.error_message = error
+            render()
+            return
+        if operation_state["processing"]:
+            return
+        operation_state["processing"] = True
         login_state.error_message = ""
         nav_state["view"] = "dashboard"
         render()
@@ -683,23 +703,43 @@ def main(
 
     def on_submit_offer(_event: ft.ControlEvent) -> None:
         nonlocal buyer
-        try:
-            price = float(offer_values["buying_price"].replace(",", "").strip())
-            quantity = int(offer_values["accepted_quantity"].replace(",", "").strip())
-        except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
-            common.show_feedback(page, "Enter a valid buying price and accepted quantity.")
+        if operation_state["processing"]:
             return
-        if (
-            not math.isfinite(price)
-            or price <= 0
-            or quantity <= 0
-            or offer_values.get("payment_method")
-            not in manage_offer.PAYMENT_METHODS
-        ):
-            common.show_feedback(
-                page,
-                "Enter a valid price, quantity, and payment method.",
-            )
+        price_ok, price_error = validation.finite_number(
+            str(offer_values.get("buying_price", "")).replace(",", "").strip(),
+            "Buying price",
+            min_value=0.01,
+            max_value=100000,
+        )
+        quantity_text = str(offer_values.get("accepted_quantity", "")).replace(",", "").strip()
+        quantity_ok, quantity_error = validation.finite_number(
+            quantity_text,
+            "Accepted quantity",
+            min_value=1,
+            max_value=10000000,
+        )
+        payment_ok, payment_error = validation.dropdown_value(
+            offer_values.get("payment_method", ""),
+            tuple(manage_offer.PAYMENT_METHODS),
+            "Payment method",
+        )
+        requirements_ok, requirements_error = validation.text_length(
+            offer_values.get("requirements", "") or "",
+            "Purchasing requirements",
+            min_length=0,
+            max_length=500,
+        )
+        if not price_ok:
+            common.show_feedback(page, price_error or "Enter a valid buying price.")
+            return
+        if not quantity_ok:
+            common.show_feedback(page, quantity_error or "Enter a valid accepted quantity.")
+            return
+        if not payment_ok:
+            common.show_feedback(page, payment_error or "Select a valid payment method.")
+            return
+        if not requirements_ok:
+            common.show_feedback(page, requirements_error or "Shorten the purchasing requirements.")
             return
         if supabase is None and not buyer_identifier:
             common.show_feedback(
@@ -707,6 +747,13 @@ def main(
                 "A buyer account identifier is required to submit an offer.",
             )
             return
+        price = float(str(offer_values["buying_price"]).replace(",", "").strip())
+        quantity_float = float(quantity_text)
+        if not quantity_float.is_integer():
+            common.show_feedback(page, "Enter a valid whole-number accepted quantity.")
+            return
+        quantity = int(quantity_float)
+        operation_state["processing"] = True
         raw_price = offer_values["buying_price"].replace(",", "").strip()
         raw_quantity = str(quantity)
         requirements_value = (
@@ -726,10 +773,22 @@ def main(
                 ).execute()
                 if response.data is None:
                     raise RuntimeError("The offer submission returned no offer ID.")
-            except Exception:
-                common.show_feedback(
-                    page,
-                    "Your offer could not be submitted. Check your connection and account eligibility, then try again.",
+            except FunctionsHttpError as error:
+                operation_state["processing"] = False
+                error_handling.handle_network_error(
+                    error,
+                    "submitting buyer offer",
+                    page=page,
+                    user_message="Your offer could not be submitted. Check your connection and account eligibility, then try again.",
+                )
+                return
+            except Exception as error:
+                operation_state["processing"] = False
+                error_handling.handle_database_error(
+                    error,
+                    "submitting buyer offer",
+                    page=page,
+                    user_message="Your offer could not be submitted. Check your connection and account eligibility, then try again.",
                 )
                 return
 
@@ -769,6 +828,7 @@ def main(
                 last_updated=shared_offer.last_updated,
             )
         buyer = replace(buyer, offer=buyer_offer)
+        operation_state["processing"] = False
         nav_state["view"] = "dashboard"
         render()
         common.show_feedback(page, "Offer submitted for admin verification.")
@@ -778,20 +838,28 @@ def main(
 
     def on_save_profile(_event: ft.ControlEvent) -> None:
         nonlocal buyer, profile_data
-        required = ("business_name", "business_type", "location", "contact_number", "email")
-        if any(not profile_values.get(key, "").strip() for key in required):
-            common.show_result_dialog(
-                page,
-                title="Profile not saved",
-                message="Complete all profile fields before saving. Nothing was saved.",
-                outcome="failure",
-            )
+        if operation_state["processing"]:
             return
-        if "@" not in profile_values["email"]:
+        field_results = (
+            ("business_name", validation.business_name(profile_values.get("business_name", ""), "Business name")),
+            ("business_type", validation.dropdown_value(
+                profile_values.get("business_type", "").strip(),
+                ("Palay Trader", "Rice Trader", "Rice Mill", "Cooperative", "Other"),
+                "Business type",
+            )),
+            ("location", validation.address(profile_values.get("location", ""), "Address / location")),
+            ("contact_number", validation.philippine_mobile(profile_values.get("contact_number", ""), "Contact number")),
+            ("email", validation.email(profile_values.get("email", "").strip().lower(), "Email address")),
+        )
+        first_error = next(
+            (error for _key, (ok, error) in field_results if not ok),
+            None,
+        )
+        if first_error:
             common.show_result_dialog(
                 page,
                 title="Profile not saved",
-                message="Enter a valid email address. Nothing was saved.",
+                message=f"{first_error} Nothing was saved.",
                 outcome="failure",
             )
             return
@@ -799,10 +867,13 @@ def main(
             "business_name": profile_values["business_name"].strip(),
             "business_type": profile_values["business_type"].strip(),
             "location": profile_values["location"].strip(),
-            "contact_number": profile_values["contact_number"].strip(),
-            "email": profile_values["email"].strip(),
+            "contact_number": validation.normalize_philippine_mobile(
+                profile_values["contact_number"]
+            ),
+            "email": profile_values["email"].strip().lower(),
         }
         address_changed = new_values["location"] != profile_data.location.strip()
+        operation_state["processing"] = True
 
         if supabase is not None:
             try:
@@ -833,15 +904,17 @@ def main(
                     or updated_profile.get("user_id") != user_id
                 ):
                     raise RuntimeError("The buyer profile was not updated.")
-            except Exception:
-                common.show_result_dialog(
-                    page,
+            except Exception as error:
+                operation_state["processing"] = False
+                error_handling.handle_database_error(
+                    error,
+                    "updating buyer profile",
+                    page=page,
                     title="Profile not saved",
-                    message=(
+                    user_message=(
                         "Your profile could not be saved. Check your connection and "
                         "account permissions, then try again. Nothing was saved."
                     ),
-                    outcome="failure",
                 )
                 return
 
@@ -873,6 +946,7 @@ def main(
                 "email": profile_data.email,
             }
         )
+        operation_state["processing"] = False
         nav_state["view"] = "profile"
         render()
 

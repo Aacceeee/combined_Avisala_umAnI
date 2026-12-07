@@ -80,7 +80,10 @@ def _field(
     on_change: Callable[[ft.ControlEvent], None],
     *,
     keyboard_type: ft.KeyboardType | None = None,
+    error_text: str | None = None,
 ) -> ft.Column:
+    border_color = "#A33B2B" if error_text else "#347500"
+    border_width = 1.5 * scale if error_text else 1 * scale
     return ft.Column(
         spacing=4 * scale,
         controls=[
@@ -88,7 +91,7 @@ def _field(
             ft.Container(
                 height=42 * scale,
                 bgcolor="#F7F7EF",
-                border=ft.Border.all(1 * scale, "#347500"),
+                border=ft.Border.all(border_width, border_color),
                 border_radius=24 * scale,
                 shadow=common.shadow(scale, blur=3, offset_y=2),
                 padding=ft.Padding.symmetric(horizontal=10 * scale),
@@ -125,6 +128,22 @@ def _field(
                     ],
                 ),
             ),
+            *(
+                [
+                    ft.Container(
+                        padding=ft.Padding.only(left=4 * scale, top=2 * scale),
+                        content=ft.Text(
+                            error_text,
+                            size=11 * scale,
+                            color="#A33B2B",
+                            font_family="Inter",
+                            weight=ft.FontWeight.W_600,
+                        ),
+                    )
+                ]
+                if error_text
+                else []
+            ),
         ],
     )
 
@@ -133,7 +152,11 @@ def _business_type_field(
     scale: float,
     value: str,
     on_select: Callable[[ft.ControlEvent], None],
+    *,
+    error_text: str | None = None,
 ) -> ft.Column:
+    border_color = "#A33B2B" if error_text else "#347500"
+    border_width = 1.5 * scale if error_text else 1 * scale
     return ft.Column(
         spacing=4 * scale,
         controls=[
@@ -141,7 +164,7 @@ def _business_type_field(
             ft.Container(
                 height=42 * scale,
                 bgcolor="#F7F7EF",
-                border=ft.Border.all(1 * scale, "#347500"),
+                border=ft.Border.all(border_width, border_color),
                 border_radius=24 * scale,
                 shadow=common.shadow(scale, blur=3, offset_y=2),
                 padding=ft.Padding.symmetric(horizontal=10 * scale),
@@ -173,6 +196,22 @@ def _business_type_field(
                         ),
                     ],
                 ),
+            ),
+            *(
+                [
+                    ft.Container(
+                        padding=ft.Padding.only(left=4 * scale, top=2 * scale),
+                        content=ft.Text(
+                            error_text,
+                            size=11 * scale,
+                            color="#A33B2B",
+                            font_family="Inter",
+                            weight=ft.FontWeight.W_600,
+                        ),
+                    )
+                ]
+                if error_text
+                else []
             ),
         ],
     )
@@ -414,17 +453,22 @@ def _form_content(
     on_register: Callable[[ft.ControlEvent], None],
     *,
     compact: bool,
+    field_errors: dict[str, str] | None = None,
 ) -> list[ft.Control]:
+    field_errors = field_errors or {}
     business = _section(
         scale,
         "Business Information",
         ft.Icons.STORE,
         [
             _field(scale, "Business Name", ft.Icons.BUSINESS, state.business_name,
-                   "Enter business name...", lambda event: on_field_change("business_name", event)),
-            _business_type_field(scale, state.business_type, on_type_change),
+                   "Enter business name...", lambda event: on_field_change("business_name", event),
+                   error_text=field_errors.get("business_name")),
+            _business_type_field(scale, state.business_type, on_type_change,
+                                 error_text=field_errors.get("business_type")),
             _field(scale, "Address / Location", ft.Icons.LOCATION_ON, state.address,
-                   "Enter address or location...", lambda event: on_field_change("address", event)),
+                   "Enter address or location...", lambda event: on_field_change("address", event),
+                   error_text=field_errors.get("address")),
         ],
     )
     contact = _section(
@@ -434,10 +478,12 @@ def _form_content(
         [
             _field(scale, "Contact Number", ft.Icons.PHONE, state.contact_number,
                    "Enter phone number...", lambda event: on_field_change("contact_number", event),
-                   keyboard_type=ft.KeyboardType.PHONE),
+                   keyboard_type=ft.KeyboardType.PHONE,
+                   error_text=field_errors.get("contact_number")),
             _field(scale, "Email Address", ft.Icons.EMAIL, state.email,
                    "Enter email address...", lambda event: on_field_change("email", event),
-                   keyboard_type=ft.KeyboardType.EMAIL),
+                   keyboard_type=ft.KeyboardType.EMAIL,
+                   error_text=field_errors.get("email")),
         ],
     )
     settings = _account_settings(scale, state, on_setting, compact=compact)
@@ -716,6 +762,7 @@ def mobile_screen(
     on_dashboard: Callable[[ft.ControlEvent], None] | None = None,
     on_buyers: Callable[[ft.ControlEvent], None] | None = None,
     on_offers: Callable[[ft.ControlEvent], None] | None = None,
+    field_errors: dict[str, str] | None = None,
 ) -> ft.Stack:
     return ft.Stack(
         width=FRAME_WIDTH * scale,
@@ -749,6 +796,7 @@ def mobile_screen(
                         on_reset,
                         on_register,
                         compact=True,
+                        field_errors=field_errors,
                     ),
                 ),
             ),
@@ -781,6 +829,7 @@ def desktop_screen(
     on_dashboard: Callable[[ft.ControlEvent], None] | None = None,
     on_buyers: Callable[[ft.ControlEvent], None] | None = None,
     on_offers: Callable[[ft.ControlEvent], None] | None = None,
+    field_errors: dict[str, str] | None = None,
 ) -> ft.Stack:
     scale = common.clamp(min(width / 1366, height / 900), 0.78, 1.15)
     side = common.clamp(width * 0.05, 30, 84)
@@ -816,6 +865,7 @@ def desktop_screen(
                 on_reset,
                 on_register,
                 compact=False,
+                field_errors=field_errors,
             ),
         ),
     )

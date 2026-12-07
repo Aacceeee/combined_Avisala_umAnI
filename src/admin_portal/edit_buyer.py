@@ -52,7 +52,8 @@ def _actions(scale: float, on_cancel, on_save) -> ft.Row:
 
 def _content(scale, buyer: AdminBuyer, state: BuyerRegistrationState,
              on_field_change, on_type_change, on_setting, on_cancel, on_save,
-             *, compact: bool) -> list[ft.Control]:
+             *, compact: bool, field_errors: dict[str, str] | None = None) -> list[ft.Control]:
+    field_errors = field_errors or {}
     heading = ft.Column(
         spacing=1 * scale,
         controls=[
@@ -68,10 +69,13 @@ def _content(scale, buyer: AdminBuyer, state: BuyerRegistrationState,
         scale, "Business Information", ft.Icons.STORE,
         [
             _field(scale, "Business Name", ft.Icons.BUSINESS, state.business_name,
-                   "Enter business name...", lambda event: on_field_change("business_name", event)),
-            _business_type_field(scale, state.business_type, on_type_change),
+                   "Enter business name...", lambda event: on_field_change("business_name", event),
+                   error_text=field_errors.get("business_name")),
+            _business_type_field(scale, state.business_type, on_type_change,
+                                 error_text=field_errors.get("business_type")),
             _field(scale, "Address / Location", ft.Icons.LOCATION_ON, state.address,
-                   "Enter address or location...", lambda event: on_field_change("address", event)),
+                   "Enter address or location...", lambda event: on_field_change("address", event),
+                   error_text=field_errors.get("address")),
         ],
     )
     contact = _section(
@@ -79,10 +83,12 @@ def _content(scale, buyer: AdminBuyer, state: BuyerRegistrationState,
         [
             _field(scale, "Contact Number", ft.Icons.PHONE, state.contact_number,
                    "Enter phone number...", lambda event: on_field_change("contact_number", event),
-                   keyboard_type=ft.KeyboardType.PHONE),
+                   keyboard_type=ft.KeyboardType.PHONE,
+                   error_text=field_errors.get("contact_number")),
             _field(scale, "Email Address", ft.Icons.EMAIL, state.email,
                    "Enter email address...", lambda event: on_field_change("email", event),
-                   keyboard_type=ft.KeyboardType.EMAIL),
+                   keyboard_type=ft.KeyboardType.EMAIL,
+                   error_text=field_errors.get("email")),
         ],
     )
     settings = _account_settings(scale, state, on_setting, compact=compact)
@@ -103,7 +109,8 @@ def _content(scale, buyer: AdminBuyer, state: BuyerRegistrationState,
 
 def mobile_screen(scale: float, buyer: AdminBuyer, state: BuyerRegistrationState, *,
                   on_back, on_field_change, on_type_change, on_setting, on_save,
-                  on_dashboard=None, on_buyers=None, on_offers=None) -> ft.Stack:
+                  on_dashboard=None, on_buyers=None, on_offers=None,
+                  field_errors: dict[str, str] | None = None) -> ft.Stack:
     return ft.Stack(
         width=FRAME_WIDTH * scale,
         height=FRAME_HEIGHT * scale,
@@ -120,7 +127,8 @@ def mobile_screen(scale: float, buyer: AdminBuyer, state: BuyerRegistrationState
                     expand=True, scroll=ft.ScrollMode.AUTO,
                     horizontal_alignment=ft.CrossAxisAlignment.STRETCH, spacing=8 * scale,
                     controls=_content(scale, buyer, state, on_field_change, on_type_change,
-                                      on_setting, on_back, on_save, compact=True),
+                                      on_setting, on_back, on_save, compact=True,
+                                      field_errors=field_errors),
                 ),
             ),
             ft.Container(
@@ -134,7 +142,8 @@ def mobile_screen(scale: float, buyer: AdminBuyer, state: BuyerRegistrationState
 
 def desktop_screen(width: float, height: float, buyer: AdminBuyer, state: BuyerRegistrationState, *,
                    on_back, on_field_change, on_type_change, on_setting, on_save,
-                   on_dashboard=None, on_buyers=None, on_offers=None) -> ft.Stack:
+                   on_dashboard=None, on_buyers=None, on_offers=None,
+                   field_errors: dict[str, str] | None = None) -> ft.Stack:
     scale = common.clamp(min(width / 1366, height / 900), 0.78, 1.15)
     side = common.clamp(width * 0.05, 30, 84)
     content_width = width - 2 * side
@@ -149,7 +158,8 @@ def desktop_screen(width: float, height: float, buyer: AdminBuyer, state: BuyerR
         content=ft.Column(
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH, spacing=9 * scale,
             controls=_content(scale, buyer, state, on_field_change, on_type_change,
-                              on_setting, on_back, on_save, compact=False),
+                              on_setting, on_back, on_save, compact=False,
+                              field_errors=field_errors),
         ),
     )
     return ft.Stack(

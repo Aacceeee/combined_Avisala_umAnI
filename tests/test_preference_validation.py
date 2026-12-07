@@ -622,6 +622,28 @@ class TestJudgmentsMatch:
         extracted = {("a", "b"): Decimal("5")}
         assert _judgments_match(template, extracted) is False
 
+    def test_tolerant_near_match_true(self):
+        """Values within 1e-12 tolerance match (floating point artifact)."""
+        template = {("a", "b"): 5.0}
+        extracted = {("a", "b"): Decimal("5.0000000000001")}
+        assert _judgments_match(template, extracted) is True
+
+    def test_tolerant_beyond_tolerance_false(self):
+        """Values differing by more than 1e-12 are rejected (genuinely different)."""
+        template = {("a", "b"): 5.0}
+        extracted = {("a", "b"): Decimal("5.0000000001")}
+        assert _judgments_match(template, extracted) is False
+
+    def test_tolerant_multiple_pairs_within_tolerance_true(self):
+        """All pairs within tolerance match."""
+        template = {("a", "b"): 5.0, ("a", "c"): 3.0, ("b", "c"): 1.0}
+        extracted = {
+            ("a", "b"): Decimal("5.0000000000001"),
+            ("a", "c"): Decimal("2.9999999999999"),
+            ("b", "c"): Decimal("1"),
+        }
+        assert _judgments_match(template, extracted) is True
+
 
 class TestValidateTemplateCompatibility:
     """Gate 2: Template Compatibility integration tests."""

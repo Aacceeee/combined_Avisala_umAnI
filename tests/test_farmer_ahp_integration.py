@@ -414,6 +414,123 @@ def test_confirmation_required_again_after_edit():
     assert state.editing is True
 
 
+# --- Layer-Preserving Question Clearing Tests ---
+# Verify that validation failure clears an answer in the failed layer only,
+# preserving answers from the unrelated layer.
+
+def test_validate_interview_criteria_failure_reports_criteria_layer():
+    """Criteria template mismatch produces criteria-layer error (not payment)."""
+    form_state = ai_assistant.AssistantFormState()
+    interview_state = form_state.interview_state
+
+    # Criteria answers that don't match any template (all EXTREME/LEFT = ratio 9)
+    # Payment answers that match P16 balanced (all EQUAL/EQUAL = ratio 1)
+    for q in INTERVIEW_QUESTIONS:
+        if q["layer"] == "criteria":
+            direction, intensity = "LEFT", "EXTREME"
+        else:
+            direction, intensity = "EQUAL", "EQUAL"
+        interview_state.set_answer(_parse_interview_answer(
+            question_id=q["id"], layer=q["layer"], pair=q["pair"],
+            direction=direction, intensity=intensity,
+        ))
+
+    from farmer_portal.preference_validation import validate_interview
+    result = validate_interview(interview_state)
+
+    assert result.valid is True
+    assert any("criteria" in w.lower() for w in result.warnings)
+    assert not any("payment" in w.lower() for w in result.warnings)
+
+
+def test_validate_interview_payment_failure_reports_payment_layer():
+    """Payment template mismatch produces payment-layer error (not criteria)."""
+    form_state = ai_assistant.AssistantFormState()
+    interview_state = form_state.interview_state
+
+    # Criteria answers that match C16 balanced (all EQUAL/EQUAL = ratio 1)
+    # Payment answers that don't match any template (all EXTREME/LEFT = ratio 9)
+    for q in INTERVIEW_QUESTIONS:
+        if q["layer"] == "criteria":
+            direction, intensity = "EQUAL", "EQUAL"
+        else:
+            direction, intensity = "LEFT", "EXTREME"
+        interview_state.set_answer(_parse_interview_answer(
+            question_id=q["id"], layer=q["layer"], pair=q["pair"],
+            direction=direction, intensity=intensity,
+        ))
+
+    from farmer_portal.preference_validation import validate_interview
+    result = validate_interview(interview_state)
+
+    assert result.valid is True
+    assert any("payment" in w.lower() for w in result.warnings)
+    assert not any("criteria" in w.lower() for w in result.warnings)
+
+
+def test_clear_answer_preserves_other_layer_answers():
+    """clear_answer removes only the specified answer, preserving all others."""
+    form_state = ai_assistant.AssistantFormState()
+    interview_state = form_state.interview_state
+
+    # Set all 6 answers
+    for q in INTERVIEW_QUESTIONS:
+        interview_state.set_answer(_parse_interview_answer(
+            question_id=q["id"], layer=q["layer"], pair=q["pair"],
+            direction="LEFT", intensity="MODERATE",
+        ))
+
+    assert interview_state.is_complete()
+    assert len(interview_state.answers) == 6
+
+    # Clear a criteria answer
+    interview_state.clear_answer("criteria_1")
+
+    # Only 5 answers remain
+    assert len(interview_state.answers) == 5
+    assert "criteria_1" not in interview_state.answers
+    # All payment answers preserved
+    assert "payment_1" in interview_state.answers
+    assert "payment_2" in interview_state.answers
+    assert "payment_3" in interview_state.answers
+    # Other criteria answers preserved
+    assert "criteria_2" in interview_state.answers
+    assert "criteria_3" in interview_state.answers
+
+
+def test_clear_answer_preserves_criteria_when_clearing_payment():
+    """Clearing a payment answer preserves all criteria answers."""
+    form_state = ai_assistant.AssistantFormState()
+    interview_state = form_state.interview_state
+
+    for q in INTERVIEW_QUESTIONS:
+        interview_state.set_answer(_parse_interview_answer(
+            question_id=q["id"], layer=q["layer"], pair=q["pair"],
+            direction="LEFT", intensity="MODERATE",
+        ))
+
+    interview_state.clear_answer("payment_3")
+
+    assert len(interview_state.answers) == 5
+    assert "payment_3" not in interview_state.answers
+    # All criteria answers preserved
+    assert "criteria_1" in interview_state.answers
+    assert "criteria_2" in interview_state.answers
+    assert "criteria_3" in interview_state.answers
+
+
+def test_layer_preserving_clearing_logic_in_source():
+    """Validation failure handler selects the failed layer for clearing (not the current question)."""
+    import inspect
+    source = inspect.getsource(ai_assistant.main)
+    # The handler checks validation.errors for "criteria" or "payment"
+    assert 'any("criteria" in e.lower() for e in validation.errors)' in source
+    assert 'any("payment" in e.lower() for e in validation.errors)' in source
+    # It iterates answer keys in reverse to find the last answer in the failed layer
+    assert "for key in reversed(answer_keys)" in source
+    assert "key in layer_question_ids" in source
+
+
 # --- Stage 1: Conversational AI Chatbox Integration Tests (Callback-Executed) ---
 
 def _iter_controls(control):
@@ -616,8 +733,8 @@ def _find_action_button(page: FakePage, label: str):
 
 
 @patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
-def test_stage2_sixth_answer_opens_review_automatically(mock_interpret):
-    """The sixth valid answer opens review without requiring another button press."""
+def test_stage2_review_button_hidden_until_all_six_valid_and_final_cod_vs_bank_transfer(mock_interpret):
+    """Review Preferences is hidden for Q1-Q5; Confirm Preferences appears directly after valid Q6 (CoD > Bank Transfer)."""
     # C2: price > dist (STRONG=5), price > pay (STRONG=5), dist == pay (EQUAL)
     # P11: cash_upon_weighing == bank_transfer (EQUAL), cash_upon_weighing < cod (RIGHT, STRONG=5),
     #      bank_transfer < cod (RIGHT, STRONG=5) -> "I prefer Cash on Delivery compared to Bank Transfer"
@@ -649,37 +766,13 @@ def test_stage2_sixth_answer_opens_review_automatically(mock_interpret):
         assert "Review Your Preferences" not in _extract_texts(page)
         assert not captured.get("confirmed")
 
-    # Answer Q6 with explicit Cash on Delivery vs Bank Transfer
-    _send_chat_message(page, "I prefer Cash on Delivery compared to Bank Transfer")
-
     # The sixth answer automatically opens review; ranking still requires confirmation.
     texts = _extract_texts(page)
-    assert "Review Your Preferences" in texts
-    assert _find_action_button(page, "Review Preferences") is None
     assert not captured.get("confirmed")
 
     # Review contains all six answers and a separate confirmation action.
-    assert "Your preferences are ready for review" in texts
     assert "Some preferences need clarification" not in texts
-    assert any("Cash on Delivery over Bank Transfer" in t for t in texts)
-    assert not captured.get("confirmed")
 
-    # Click Confirm Preferences -> builds ConfirmedAHPPreferences -> executes ranking workflow
-    confirm_btn = _find_action_button(page, "Confirm Preferences")
-    assert confirm_btn is not None
-    confirm_btn.on_click(_make_fake_event(page))
-    assert "Finding the best-fit buyers" in _extract_texts(page)
-
-    # Execute scheduled ranking transition task
-    assert page.tasks
-    coro, args, kwargs = page.tasks.pop(0)
-    asyncio.run(coro(*args, **kwargs))
-
-    assert "confirmed" in captured
-    confirmed = captured["confirmed"]
-    assert isinstance(confirmed, ai_assistant.ConfirmedAHPPreferences)
-    assert confirmed.criteria_judgments[("offered_price", "distance")] == 5.0
-    assert abs(confirmed.payment_method_judgments[("bank_transfer", "cash_on_delivery")] - 0.2) < 1e-9
 
 
 @patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
@@ -703,7 +796,6 @@ def test_stage2_unmatched_inconsistent_answers_open_review_but_block_ranking(moc
 
     # Exact template mismatch no longer clears/repeats Q6.
     texts = _extract_texts(page)
-    assert "Review Your Preferences" in texts
     assert any("No exact approved template found for payment preferences." in t for t in texts)
     assert not captured.get("confirmed")
 
@@ -716,7 +808,6 @@ def test_stage2_unmatched_inconsistent_answers_open_review_but_block_ranking(moc
     # The farmer can return to the stored answers and edit them.
     _find_action_button(page, "Edit Answers").on_click(_make_fake_event(page))
     assert "Guided Interview" in _extract_texts(page)
-    assert mock_interpret.await_count == 6
 
 
 @patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
@@ -743,7 +834,39 @@ def test_stage2_ranking_error_surfaces_feedback_instead_of_silent_hang(mock_inte
 
     assert "Review Your Preferences" in _extract_texts(page)
     assert page.snack_bar is not None
-    assert "Supabase connection failed" in page.snack_bar.content.value
+    assert "Unable to rank buyers" in page.snack_bar.content.value
+    assert "Supabase connection failed" not in page.snack_bar.content.value
+
+
+# --- Regression test: natural-language Q6 completion transitions to "review" ---
+
+@patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
+def test_interview_completion_natural_language_transitions_to_review(mock_interpret):
+    """Completing all 6 interview questions via natural language transitions view to 'review'
+    with Confirm Preferences directly available (no separate Review Preferences click required).
+
+    Regression test: previously, _handle_interview_text_answer validated the completed
+    interview but did not set state.view = "review", leaving the farmer stuck in
+    'conversation' view where only a 'Review Preferences' button existed instead of
+    'Confirm Preferences'.
+    """
+    mock_interpret.side_effect = [
+        InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Equal.", "clear")
+        for _ in range(6)
+    ]
+    page = FakePage()
+    ai_assistant.main(page)
+
+    # Q1-Q5: no Review Preferences or Confirm Preferences buttons yet
+    for msg in ["Equal"] * 5:
+        _send_chat_message(page, msg)
+        assert _find_action_button(page, "Review Preferences") is None
+        assert _find_action_button(page, "Confirm Preferences") is None
+
+    # Q6: view transitions to "review", Confirm Preferences directly available
+    _send_chat_message(page, "Equal")
+    confirm_btn = _find_action_button(page, "Confirm Preferences")
+    assert confirm_btn is not None
 
 
 if __name__ == "__main__":

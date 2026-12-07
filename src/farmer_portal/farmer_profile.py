@@ -15,6 +15,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 import flet as ft
+import validation
 from . import ai_assistant as assistant
 from . import comparison_history as history
 from . import buyer_screen_common as screen_common
@@ -953,12 +954,19 @@ def main(
 
         def save_profile(_event: ft.ControlEvent) -> None:
             name_value = (full_name_field.value or "").strip()
-            if not name_value:
-                screen_common.show_feedback(page, "Full name is required.")
+            ok, error = validation.person_name(name_value, "Full name")
+            if not ok:
+                screen_common.show_feedback(page, error)
                 return
 
             phone_value = (phone_field.value or "").strip() or None
             location_value = (location_field.value or "").strip()
+            if phone_value:
+                ok, error = validation.philippine_mobile(phone_value, "Contact number")
+                if not ok:
+                    screen_common.show_feedback(page, error)
+                    return
+                phone_value = validation.normalize_philippine_mobile(phone_value)
             saved_fields: list[str] = []
             attention_fields: list[str] = []
             warnings: list[str] = []
@@ -1032,46 +1040,51 @@ def main(
                     attention_fields.append(
                         "Farm location (enter a non-empty location)"
                     )
-                elif on_location_change is None:
-                    attention_fields.append(
-                        "Farm location (location service unavailable)"
-                    )
                 else:
-                    try:
-                        status, _latitude, _longitude = on_location_change(
-                            location_value,
-                            current_profile.saved_location,
-                        )
-                        if status == "location_changed":
-                            attention_fields.append(
-                                "Farm location (your saved location changed; "
-                                "reload and retry)"
-                            )
-                        elif status in ("success", "needs_review", "failed"):
-                            saved_fields.append("Farm location")
-                            if status == "needs_review":
-                                warnings.append(
-                                    "Farm location was saved, but its match "
-                                    "needs review."
-                                )
-                            elif status == "failed":
-                                warnings.append(
-                                    "Farm location was saved, but it could "
-                                    "not be geocoded."
-                                )
-                        else:
-                            raise RuntimeError(
-                                "The location response was not recognized."
-                            )
-                    except Exception as error:
-                        logging.getLogger(__name__).warning(
-                            "Farmer location update failed (%s)",
-                            type(error).__name__,
-                        )
+                    ok, error = validation.address(location_value, "Farm location")
+                    if not ok:
+                        screen_common.show_feedback(page, error)
+                        return
+                    if on_location_change is None:
                         attention_fields.append(
-                            "Farm location (save could not be confirmed; "
-                            "reload before retrying)"
+                            "Farm location (location service unavailable)"
                         )
+                    else:
+                        try:
+                            status, _latitude, _longitude = on_location_change(
+                                location_value,
+                                current_profile.saved_location,
+                            )
+                            if status == "location_changed":
+                                attention_fields.append(
+                                    "Farm location (your saved location changed; "
+                                    "reload and retry)"
+                                )
+                            elif status in ("success", "needs_review", "failed"):
+                                saved_fields.append("Farm location")
+                                if status == "needs_review":
+                                    warnings.append(
+                                        "Farm location was saved, but its match "
+                                        "needs review."
+                                    )
+                                elif status == "failed":
+                                    warnings.append(
+                                        "Farm location was saved, but it could "
+                                        "not be geocoded."
+                                    )
+                            else:
+                                raise RuntimeError(
+                                    "The location response was not recognized."
+                                )
+                        except Exception as error:
+                            logging.getLogger(__name__).warning(
+                                "Farmer location update failed (%s)",
+                                type(error).__name__,
+                            )
+                            attention_fields.append(
+                                "Farm location (save could not be confirmed; "
+                                "reload before retrying)"
+                            )
 
             if not name_changed and not phone_changed and not location_changed:
                 close_edit_dialog(_event)
