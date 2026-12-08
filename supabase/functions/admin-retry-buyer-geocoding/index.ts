@@ -1,5 +1,6 @@
 import "@supabase/functions-js/edge-runtime.d.ts";
 import { withSupabase } from "@supabase/server";
+import { checkPermission, recordAuditEvent } from "../_shared/rbac.ts";
 
 type GeocodingStatus = "success" | "failed" | "needs_review";
 type ProfileUpdateResult = "saved" | "address_changed" | "error";
@@ -68,32 +69,56 @@ export default {
       );
     }
 
-    // Verify the caller is an admin
-    let profileResult;
-    try {
-      profileResult = await ctx.supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", userId)
-        .maybeSingle();
-    } catch {
+    const permission = await checkPermission(
+      ctx,
+      "admin.buyer_records.update",
+      "buyer_profiles",
+    );
+    if (permission.status === "unavailable" || permission.status === "audit_error") {
       return response(
-        { status: "failed", message: "Unable to verify this account." },
+        { status: "failed", message: "Unable to verify this account's permissions." },
         500,
       );
     }
-    if (profileResult.error) {
-      return response(
-        { status: "failed", message: "Unable to verify this account." },
-        500,
-      );
-    }
-    if (profileResult.data?.role !== "admin") {
+    if (permission.status !== "allowed") {
       return response(
         { status: "failed", message: "This action is only available to administrators." },
         403,
       );
     }
+
+    const saveGeocoding = async (
+      buyerProfileId: string,
+      values: Record<string, string | number | null>,
+    ): Promise<boolean> => {
+      const update = await ctx.supabaseAdmin
+        .from("buyer_profiles")
+        .update(values)
+        .eq("id", buyerProfileId);
+      if (update.error) {
+        await recordAuditEvent(
+          ctx,
+          userId,
+          "data_change",
+          "update_geocoding",
+          "buyer_profiles",
+          buyerProfileId,
+          "failure",
+          { operation: "admin_retry_buyer_geocoding" },
+        );
+        return false;
+      }
+      return recordAuditEvent(
+        ctx,
+        userId,
+        "data_change",
+        "update_geocoding",
+        "buyer_profiles",
+        buyerProfileId,
+        "success",
+        { updated_fields: Object.keys(values) },
+      );
+    };
 
     // Parse request body for target buyer_profile_id
     let targetBuyerProfileId: string | undefined;
@@ -203,30 +228,34 @@ export default {
       );
     }
     if (geoData.results.length === 0) {
-      // Save failed status
-      await ctx.supabaseAdmin
-        .from("buyer_profiles")
-        .update({
+      const saved = await saveGeocoding(targetBuyerProfileId, {
           latitude: null,
           longitude: null,
           geocoding_status: "failed",
-        })
-        .eq("id", targetBuyerProfileId);
+        });
+      if (!saved) {
+        return response(
+          { status: "failed", message: "The geocoding status could not be saved." },
+          500,
+        );
+      }
       return response(
         { status: "failed", message: "No usable match was found for the saved address." },
         422,
       );
     }
     if (geoData.results.length > 1) {
-      // Save needs_review status
-      await ctx.supabaseAdmin
-        .from("buyer_profiles")
-        .update({
+      const saved = await saveGeocoding(targetBuyerProfileId, {
           latitude: null,
           longitude: null,
           geocoding_status: "needs_review",
-        })
-        .eq("id", targetBuyerProfileId);
+        });
+      if (!saved) {
+        return response(
+          { status: "failed", message: "The geocoding status could not be saved." },
+          500,
+        );
+      }
       return response(
         { status: "needs_review", message: "Multiple matches found; the address needs manual review." },
         200,
@@ -262,14 +291,17 @@ export default {
       typeof rank.match_type !== "string" ||
       rank.match_type.length === 0
     ) {
-      await ctx.supabaseAdmin
-        .from("buyer_profiles")
-        .update({
+      const saved = await saveGeocoding(targetBuyerProfileId, {
           latitude: null,
           longitude: null,
           geocoding_status: "failed",
-        })
-        .eq("id", targetBuyerProfileId);
+        });
+      if (!saved) {
+        return response(
+          { status: "failed", message: "The geocoding status could not be saved." },
+          500,
+        );
+      }
       return response(
         { status: "failed", message: "The geocoding result could not be validated." },
         422,
@@ -279,14 +311,17 @@ export default {
       rank.match_type !== ACCEPTED_MATCH_TYPE ||
       rank.confidence < MIN_ACCEPTED_CONFIDENCE
     ) {
-      await ctx.supabaseAdmin
-        .from("buyer_profiles")
-        .update({
+      const saved = await saveGeocoding(targetBuyerProfileId, {
           latitude: null,
           longitude: null,
           geocoding_status: "needs_review",
-        })
-        .eq("id", targetBuyerProfileId);
+        });
+      if (!saved) {
+        return response(
+          { status: "failed", message: "The geocoding status could not be saved." },
+          500,
+        );
+      }
       return response(
         { status: "needs_review", message: "The address match needs manual review." },
         200,
@@ -294,14 +329,17 @@ export default {
     }
 
     // Save success status with coordinates
-    await ctx.supabaseAdmin
-      .from("buyer_profiles")
-      .update({
+    const saved = await saveGeocoding(targetBuyerProfileId, {
         latitude,
         longitude,
         geocoding_status: "success",
-      })
-      .eq("id", targetBuyerProfileId);
+      });
+    if (!saved) {
+      return response(
+        { status: "failed", message: "The geocoding result could not be saved." },
+        500,
+      );
+    }
 
     return response({
       status: "success",

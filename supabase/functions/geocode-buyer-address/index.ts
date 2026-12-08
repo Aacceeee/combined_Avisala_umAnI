@@ -1,5 +1,6 @@
 import "@supabase/functions-js/edge-runtime.d.ts";
 import { withSupabase } from "@supabase/server";
+import { checkPermission, recordAuditEvent } from "../_shared/rbac.ts";
 
 type GeocodingStatus = "success" | "failed" | "needs_review";
 type ProfileUpdateResult = "saved" | "address_changed" | "error";
@@ -70,26 +71,19 @@ export default {
       );
     }
 
-    let profileResult;
-    try {
-      profileResult = await ctx.supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", userId)
-        .maybeSingle();
-    } catch {
+    const permission = await checkPermission(
+      ctx,
+      "buyer.profile.update_own",
+      "buyer_profiles",
+      userId,
+    );
+    if (permission.status === "unavailable" || permission.status === "audit_error") {
       return response(
-        { status: "failed", message: "Unable to verify this account." },
+        { status: "failed", message: "Unable to verify this account's permissions." },
         500,
       );
     }
-    if (profileResult.error) {
-      return response(
-        { status: "failed", message: "Unable to verify this account." },
-        500,
-      );
-    }
-    if (profileResult.data?.role !== "buyer") {
+    if (permission.status !== "allowed") {
       return response(
         { status: "failed", message: "This action is only available to buyers." },
         403,
@@ -141,6 +135,16 @@ export default {
           .select("id,address")
           .maybeSingle();
         if (error) {
+          await recordAuditEvent(
+            ctx,
+            userId,
+            "data_change",
+            "geocode_update",
+            "buyer_profiles",
+            buyerProfile.id,
+            "failure",
+            { operation: "geocode_update" },
+          );
           return "error";
         }
         if (!data) {
@@ -152,8 +156,32 @@ export default {
         ) {
           return "address_changed";
         }
+        if (
+          !(await recordAuditEvent(
+            ctx,
+            userId,
+            "data_change",
+            "geocode_update",
+            "buyer_profiles",
+            buyerProfile.id,
+            "success",
+            { updated_fields: Object.keys(values) },
+          ))
+        ) {
+          return "error";
+        }
         return "saved";
       } catch {
+        await recordAuditEvent(
+          ctx,
+          userId,
+          "data_change",
+          "geocode_update",
+          "buyer_profiles",
+          buyerProfile.id,
+          "failure",
+          { operation: "geocode_update" },
+        );
         return "error";
       }
     };

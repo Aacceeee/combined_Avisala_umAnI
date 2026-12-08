@@ -7,6 +7,7 @@ from typing import Protocol
 
 from supabase import Client
 
+from audit_logging import record_permission_denial
 from admin_portal.data import AdminBuyer, PendingOffer
 
 
@@ -226,14 +227,75 @@ class SupabaseBuyerRepository:
     def __init__(self, supabase: Client) -> None:
         self._supabase = supabase
 
+    def _execute_admin_rpc(
+        self,
+        function_name: str,
+        parameters: Mapping[str, object] | None,
+        permission: str,
+        resource: str,
+        resource_id: str | None = None,
+    ):
+        try:
+            query = (
+                self._supabase.rpc(function_name, parameters)
+                if parameters is not None
+                else self._supabase.rpc(function_name)
+            )
+            return query.execute()
+        except Exception as error:
+            if (
+                getattr(error, "code", None) == "42501"
+                or "42501" in str(error)
+            ):
+                record_permission_denial(
+                    self._supabase,
+                    permission,
+                    resource,
+                    resource_id,
+                )
+            raise
+
     def _list_admin_buyer_records(self) -> list[Mapping[str, object]]:
-        response = self._supabase.rpc("admin_list_buyers").execute()
+        response = self._execute_admin_rpc(
+            "admin_list_buyers",
+            None,
+            "admin.buyer_records.read",
+            "buyer_profiles",
+        )
         records = response.data
         if not isinstance(records, list):
             raise TypeError("admin_list_buyers returned an invalid response.")
         if any(not isinstance(record, Mapping) for record in records):
             raise TypeError("admin_list_buyers returned an invalid buyer record.")
         return records
+
+    def list_user_access(self) -> list[Mapping[str, object]]:
+        result = self._supabase.functions.invoke(
+            "admin-user-management",
+            {"body": {"action": "list"}, "responseType": "json"},
+        )
+        if not isinstance(result, Mapping) or result.get("status") != "success":
+            message = result.get("message") if isinstance(result, Mapping) else None
+            raise RuntimeError(message or "User access records could not be loaded.")
+        users = result.get("users")
+        if not isinstance(users, list) or any(
+            not isinstance(user, Mapping) for user in users
+        ):
+            raise TypeError("The user-management endpoint returned invalid data.")
+        return users
+
+    def manage_user_access(self, action: str, **values: object) -> Mapping[str, object]:
+        result = self._supabase.functions.invoke(
+            "admin-user-management",
+            {
+                "body": {"action": action, **values},
+                "responseType": "json",
+            },
+        )
+        if not isinstance(result, Mapping) or result.get("status") != "success":
+            message = result.get("message") if isinstance(result, Mapping) else None
+            raise RuntimeError(message or "The user-access change was rejected.")
+        return result
 
     def list_buyers(self) -> list[AdminBuyer]:
         return [
@@ -261,14 +323,17 @@ class SupabaseBuyerRepository:
         if new_status == "Rejected" and not reason.strip():
             raise ValueError("A rejection reason is required.")
 
-        self._supabase.rpc(
+        self._execute_admin_rpc(
             "admin_review_buyer",
             {
                 "target_buyer_id": buyer_profile_id,
                 "new_status": new_status,
                 "reason": reason.strip() if new_status == "Rejected" else "",
             },
-        ).execute()
+            "admin.buyer_verification.review",
+            "buyer_profiles",
+            buyer_profile_id,
+        )
 
     def set_buyer_active(
         self, buyer_profile_id: str | None, active: bool
@@ -278,13 +343,16 @@ class SupabaseBuyerRepository:
         if not isinstance(active, bool):
             raise ValueError("Buyer activation must be a boolean.")
 
-        self._supabase.rpc(
+        self._execute_admin_rpc(
             "admin_set_buyer_active",
             {
                 "target_buyer_id": buyer_profile_id,
                 "new_is_active": active,
             },
-        ).execute()
+            "admin.buyer_accounts.activate",
+            "buyer_profiles",
+            buyer_profile_id,
+        )
 
     def review_offer(
         self,
@@ -299,14 +367,17 @@ class SupabaseBuyerRepository:
         if new_status == "Rejected" and not (note or "").strip():
             raise ValueError("A rejection reason is required.")
 
-        self._supabase.rpc(
+        self._execute_admin_rpc(
             "admin_review_offer",
             {
                 "target_offer_id": offer_id,
                 "new_status": new_status,
                 "note": (note or "").strip() if new_status == "Rejected" else note,
             },
-        ).execute()
+            "admin.buyer_offers.review",
+            "buyer_offers",
+            offer_id,
+        )
 
     def add_buyer(self, buyer: AdminBuyer) -> None:
         raise NotImplementedError(

@@ -629,7 +629,8 @@ def test_admin_retry_edge_function_exists():
     content = edge_function.read_text()
     # The function name is in the export default, not as a string literal
     assert "admin-retry-buyer-geocoding" in str(edge_function)  # Path contains the name
-    assert "role !== \"admin\"" in content
+    assert "checkPermission(" in content
+    assert '"admin.buyer_records.update"' in content
     assert "buyer_profile_id" in content
     assert "ctx.supabaseAdmin" in content
     assert "GEOAPIFY_API_KEY" in content

@@ -46,6 +46,22 @@ def test_list_buyers_invokes_admin_list_buyers_rpc() -> None:
     client.rpc.return_value.execute.assert_called_once_with()
 
 
+def test_list_user_access_uses_permission_checked_management_function() -> None:
+    client = Mock()
+    client.functions.invoke.return_value = {
+        "status": "success",
+        "users": [{"user_id": "user-1", "role_keys": ["admin"]}],
+    }
+
+    users = SupabaseBuyerRepository(client).list_user_access()
+
+    assert users == [{"user_id": "user-1", "role_keys": ["admin"]}]
+    client.functions.invoke.assert_called_once_with(
+        "admin-user-management",
+        {"body": {"action": "list"}, "responseType": "json"},
+    )
+
+
 def test_review_buyer_calls_rpc_with_profile_id_and_clears_approval_reason() -> None:
     client = _client_with_records([])
 
