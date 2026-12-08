@@ -96,11 +96,15 @@ _OFFER_STATUS_MAP = {
     "Pending Admin Verification": "Pending",
     "Verified": "Verified",
     "Needs Confirmation": "Needs Confirmation",
+    "Rejected": "Rejected",
+    "Inactive": "Inactive",
 }
 _ADMIN_OFFER_STATUSES = {
     "Pending Admin Verification",
     "Verified",
     "Needs Confirmation",
+    "Rejected",
+    "Inactive",
 }
 
 
@@ -214,6 +218,7 @@ def _map_admin_offer(record: Mapping[str, object]) -> PendingOffer:
             str(buyer_profile_id) if buyer_profile_id is not None else None
         ),
         status=str(status),
+        status_note=str(record.get("status_note") or ""),
     )
 
 
@@ -289,15 +294,17 @@ class SupabaseBuyerRepository:
     ) -> None:
         if not offer_id:
             raise ValueError("An offer ID is required for offer review.")
-        if new_status not in {"Verified", "Needs Confirmation"}:
+        if new_status not in {"Verified", "Needs Confirmation", "Rejected"}:
             raise ValueError(f"Unsupported offer review status: {new_status}.")
+        if new_status == "Rejected" and not (note or "").strip():
+            raise ValueError("A rejection reason is required.")
 
         self._supabase.rpc(
             "admin_review_offer",
             {
                 "target_offer_id": offer_id,
                 "new_status": new_status,
-                "note": note,
+                "note": (note or "").strip() if new_status == "Rejected" else note,
             },
         ).execute()
 
@@ -307,6 +314,37 @@ class SupabaseBuyerRepository:
         )
 
     def update_buyer(self, previous: AdminBuyer, updated: AdminBuyer) -> None:
-        raise NotImplementedError(
-            "Updating buyers through Supabase is not supported by the current RPC."
+        buyer_profile_id = previous.buyer_profile_id
+        if not buyer_profile_id or updated.buyer_profile_id != buyer_profile_id:
+            raise ValueError("A buyer profile ID is required to update buyer details.")
+
+        values = {
+            "business_name": updated.business_name.strip(),
+            "business_type": updated.business_type.strip(),
+            "address": updated.address.strip(),
+            "contact_number": updated.contact_number.strip(),
+            "email": updated.email.strip(),
+        }
+        if not all(values.values()):
+            raise ValueError("Complete all required buyer information.")
+        email_parts = values["email"].rsplit("@", 1)
+        if len(email_parts) != 2 or not email_parts[0] or "." not in email_parts[1]:
+            raise ValueError("Enter a valid email address.")
+
+        result = self._supabase.functions.invoke(
+            "admin-update-buyer",
+            {
+                "body": {
+                    "buyer_profile_id": buyer_profile_id,
+                    **values,
+                },
+                "responseType": "json",
+            },
         )
+        if not isinstance(result, Mapping) or result.get("status") != "success":
+            message = (
+                result.get("message")
+                if isinstance(result, Mapping)
+                else None
+            )
+            raise RuntimeError(message or "Buyer details could not be updated.")

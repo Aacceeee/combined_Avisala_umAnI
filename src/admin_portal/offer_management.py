@@ -15,6 +15,7 @@ STATUSES = (
     "Pending Verification",
     "Verified",
     "Needs Confirmation",
+    "Rejected",
     "Inactive",
 )
 BUSINESS_TYPES = ("All Types", "Rice Mill", "Palay Trader", "Cooperative")
@@ -38,6 +39,9 @@ def _back_button(scale: float, on_back: Callable[[ft.ControlEvent], None] | None
 def _status_badge(scale: float, status: str) -> ft.Container:
     if status == "Verified":
         bg, fg, icon = "#B7E99B", "#173D12", ft.Icons.CHECK_CIRCLE
+        label = "Approved"
+    elif status == "Rejected":
+        bg, fg, icon = "#FFD1D1", "#8B0000", ft.Icons.CANCEL
         label = status
     elif status == "Needs Confirmation":
         bg, fg, icon = "#F4D58C", "#704900", ft.Icons.ERROR_OUTLINE
@@ -82,7 +86,13 @@ def _metric(scale: float, label: str, value: str) -> ft.Column:
     )
 
 
-def _offer_card(scale: float, offer: ManagedOffer, *, compact: bool) -> ft.Container:
+def _offer_card(
+    scale: float,
+    offer: ManagedOffer,
+    *,
+    compact: bool,
+    on_select: Callable[[ManagedOffer], Callable[[ft.ControlEvent], None]] | None,
+) -> ft.Container:
     icon = {
         "Rice Mill": ft.Icons.WAREHOUSE,
         "Palay Trader": ft.Icons.STORE,
@@ -174,6 +184,8 @@ def _offer_card(scale: float, offer: ManagedOffer, *, compact: bool) -> ft.Conta
         bgcolor="#F1F1EC",
         border_radius=20 * scale,
         padding=10 * scale,
+        on_click=on_select(offer) if on_select else None,
+        tooltip="Open offer details" if on_select else None,
         content=ft.Column(
             spacing=5 * scale,
             controls=card_controls,
@@ -220,6 +232,7 @@ def _segments(
         label = (
             "Pending" if compact and status == "Pending Verification"
             else "Needs Confirm." if compact and status == "Needs Confirmation"
+            else "Reject" if compact and status == "Rejected"
             else status
         )
         segment_weight = {
@@ -227,6 +240,7 @@ def _segments(
             "Pending Verification": 3,
             "Verified": 3,
             "Needs Confirmation": 4,
+            "Rejected": 3,
             "Inactive": 3,
         }[status] if compact else 1
         count = (
@@ -318,6 +332,8 @@ def _search_filter_row(
         hint = f"Search {offer_count} verified offers..."
     elif status == "Inactive":
         hint = f"Search {offer_count} inactive offers..."
+    elif status == "Rejected":
+        hint = f"Search {offer_count} rejected offers..."
     else:
         hint = f"Search {offer_count} buyer offers..."
     return ft.Row(
@@ -392,16 +408,20 @@ def _summary(
     compact: bool,
 ) -> ft.Container:
     values = (
-        ("Total Offers", len(offers)),
+        ("Total" if compact else "Total Offers", len(offers)),
         (
             "Pending",
-            sum(offer.status == "Pending Admin Verification" for offer in offers),
+            sum(
+                offer.status in {"Pending Admin Verification", "Pending Verification"}
+                for offer in offers
+            ),
         ),
         ("Verified", sum(offer.status == "Verified" for offer in offers)),
         (
-            "Needs Confirmation",
+            "Needs Conf." if compact else "Needs Confirmation",
             sum(offer.status == "Needs Confirmation" for offer in offers),
         ),
+        ("Rejected", sum(offer.status == "Rejected" for offer in offers)),
         ("Inactive", sum(offer.status == "Inactive" for offer in offers)),
     )
     return ft.Container(
@@ -414,13 +434,46 @@ def _summary(
             controls=[
                 ft.Text(
                     f"{label}: {value}",
-                    size=(8.5 if compact else 12) * scale,
+                    size=(7.5 if compact else 12) * scale,
                     color="#173D12",
                     font_family="Inter",
                     weight=ft.FontWeight.W_600,
                     no_wrap=True,
                 )
                 for label, value in values
+            ],
+        ),
+    )
+
+
+def _view_all_button(
+    scale: float,
+    on_view_all: Callable[[ft.ControlEvent], None] | None,
+    *,
+    compact: bool,
+) -> ft.Container:
+    return ft.Container(
+        visible=on_view_all is not None,
+        on_click=on_view_all,
+        border_radius=14 * scale,
+        padding=ft.Padding.symmetric(horizontal=6 * scale, vertical=4 * scale),
+        content=ft.Row(
+            tight=True,
+            spacing=2 * scale,
+            controls=[
+                ft.Text(
+                    "View All",
+                    size=(10 if compact else 12) * scale,
+                    color="#FFFFFF",
+                    font_family="Inter",
+                    weight=ft.FontWeight.W_700,
+                    no_wrap=True,
+                ),
+                ft.Icon(
+                    ft.Icons.CHEVRON_RIGHT,
+                    size=(15 if compact else 18) * scale,
+                    color="#FFFFFF",
+                ),
             ],
         ),
     )
@@ -438,13 +491,21 @@ def _layout_content(
     on_status_change: Callable[[str], None],
     on_search: Callable[[ft.ControlEvent], None] | None,
     on_business_type: Callable[[ft.ControlEvent], None] | None,
+    on_select: Callable[[ManagedOffer], Callable[[ft.ControlEvent], None]] | None,
+    on_refresh: Callable[[ft.ControlEvent], None] | None,
+    on_view_all: Callable[[ft.ControlEvent], None] | None,
 ) -> list[ft.Control]:
     visible = _filtered_offers(offers, status=status, query=query, business_type=business_type)
     matching_status_count = len(
         _filtered_offers(offers, status=status, query="", business_type=business_type)
     )
     cards: list[ft.Control] = [
-        _offer_card(scale, offer, compact=compact)
+        _offer_card(
+            scale,
+            offer,
+            compact=compact,
+            on_select=on_select,
+        )
         for offer in visible
     ] or [
         ft.Container(
@@ -455,26 +516,45 @@ def _layout_content(
         )
     ]
     return [
-        ft.Column(
-            spacing=1 * scale,
+        ft.Row(
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
             controls=[
-                ft.Text(
-                    "Offer Management",
-                    size=(26 if compact else 36) * scale,
-                    color="#FFFFFF",
-                    font_family="Inter",
-                    weight=ft.FontWeight.W_900,
-                    no_wrap=True,
-                    style=common.text_shadow(scale),
+                ft.Column(
+                    expand=True,
+                    spacing=1 * scale,
+                    controls=[
+                        ft.Text(
+                            "Offer Management",
+                            size=(26 if compact else 36) * scale,
+                            color="#FFFFFF",
+                            font_family="Inter",
+                            weight=ft.FontWeight.W_900,
+                            no_wrap=True,
+                            style=common.text_shadow(scale),
+                        ),
+                        ft.Text(
+                            "Monitor and manage buyer offers.",
+                            size=(14 if compact else 18) * scale,
+                            color="#FFFFFF",
+                            font_family="Inter",
+                            weight=ft.FontWeight.W_600,
+                            no_wrap=True,
+                            style=common.text_shadow(scale),
+                        ),
+                    ],
                 ),
-                ft.Text(
-                    "Monitor and manage buyer offers.",
-                    size=(14 if compact else 18) * scale,
-                    color="#FFFFFF",
-                    font_family="Inter",
-                    weight=ft.FontWeight.W_600,
-                    no_wrap=True,
-                    style=common.text_shadow(scale),
+                _view_all_button(
+                    scale,
+                    on_view_all,
+                    compact=compact,
+                ),
+                ft.IconButton(
+                    visible=on_refresh is not None,
+                    icon=ft.Icons.REFRESH,
+                    tooltip="Reload offers",
+                    icon_color="#FFFFFF",
+                    on_click=on_refresh,
                 ),
             ],
         ),
@@ -541,6 +621,9 @@ def mobile_screen(
     on_dashboard: Callable[[ft.ControlEvent], None] | None = None,
     on_buyers: Callable[[ft.ControlEvent], None] | None = None,
     on_offers: Callable[[ft.ControlEvent], None] | None = None,
+    on_select: Callable[[ManagedOffer], Callable[[ft.ControlEvent], None]] | None = None,
+    on_refresh: Callable[[ft.ControlEvent], None] | None = None,
+    on_view_all: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Stack:
     visible_offers = _filtered_offers(
         offers,
@@ -584,6 +667,8 @@ def mobile_screen(
                         content_width=339 * scale,
                         on_status_change=on_status_change or (lambda _value: None),
                         on_search=on_search, on_business_type=on_business_type,
+                        on_select=on_select, on_refresh=on_refresh,
+                        on_view_all=on_view_all,
                     ),
                 ),
             ),
@@ -617,6 +702,9 @@ def desktop_screen(
     on_dashboard: Callable[[ft.ControlEvent], None] | None = None,
     on_buyers: Callable[[ft.ControlEvent], None] | None = None,
     on_offers: Callable[[ft.ControlEvent], None] | None = None,
+    on_select: Callable[[ManagedOffer], Callable[[ft.ControlEvent], None]] | None = None,
+    on_refresh: Callable[[ft.ControlEvent], None] | None = None,
+    on_view_all: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Stack:
     scale = common.clamp(min(width / 1366, height / 900), 0.78, 1.15)
     side = common.clamp(width * 0.05, 30, 84)
@@ -666,6 +754,8 @@ def desktop_screen(
                 content_width=panel_width - 44 * scale,
                 on_status_change=on_status_change or (lambda _value: None),
                 on_search=on_search, on_business_type=on_business_type,
+                on_select=on_select, on_refresh=on_refresh,
+                on_view_all=on_view_all,
             ),
         ),
     )

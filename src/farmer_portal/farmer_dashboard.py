@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import logging
 from pathlib import Path
 
 import flet as ft
@@ -112,6 +113,13 @@ def _recent_comparison_card(
 ) -> ft.Container:
     image_size = max(48 * scale, height - 16 * scale)
     buyer_width = (96 if width < 500 * scale else 116) * scale
+
+    def on_buyer_badge_hover(event: ft.ControlEvent) -> None:
+        event.control.bgcolor = (
+            "#B7D2B1" if event.data == "true" else "#A7C6A0"
+        )
+        event.control.update()
+
     return ft.Container(
         width=width,
         height=height,
@@ -191,49 +199,68 @@ def _recent_comparison_card(
                         ),
                     ],
                 ),
-                ft.Container(
-                    width=buyer_width,
-                    height=min(height - 16 * scale, 64 * scale),
-                    bgcolor="#A7C6A0",
-                    border_radius=28 * scale,
-                    alignment=ft.Alignment.CENTER,
-                    padding=5 * scale,
-                    content=ft.Row(
-                        spacing=2 * scale,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        controls=[
-                            ft.Column(
-                                expand=True,
-                                spacing=2 * scale,
-                                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                                alignment=ft.MainAxisAlignment.CENTER,
-                                controls=[
-                                    ft.Text(
-                                        "Top Buyer",
-                                        size=(8 if width < 500 * scale else 10)
-                                        * scale,
-                                        color="#31562C",
-                                        font_family="Inter",
-                                        no_wrap=True,
-                                    ),
-                                    ft.Text(
-                                        record.top_buyer,
-                                        size=(9 if width < 500 * scale else 11)
-                                        * scale,
-                                        color="#043108",
-                                        font_family="Inter",
-                                        weight=ft.FontWeight.W_800,
-                                        no_wrap=True,
-                                        overflow=ft.TextOverflow.ELLIPSIS,
-                                    ),
-                                ],
-                            ),
-                            ft.Icon(
-                                ft.Icons.CHEVRON_RIGHT,
-                                size=18 * scale,
-                                color="#043108",
-                            ),
-                        ],
+                ft.GestureDetector(
+                    mouse_cursor=ft.MouseCursor.CLICK,
+                    content=ft.Container(
+                        width=buyer_width,
+                        height=min(height - 16 * scale, 64 * scale),
+                        bgcolor="#A7C6A0",
+                        border_radius=28 * scale,
+                        alignment=ft.Alignment.CENTER,
+                        padding=5 * scale,
+                        tooltip=f"View {record.top_buyer} comparison details",
+                        on_click=on_open(record),
+                        on_hover=on_buyer_badge_hover,
+                        content=ft.Row(
+                            spacing=2 * scale,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            controls=[
+                                ft.Column(
+                                    expand=True,
+                                    spacing=2 * scale,
+                                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                                    alignment=ft.MainAxisAlignment.CENTER,
+                                    controls=[
+                                        ft.Text(
+                                            "Top Buyer",
+                                            size=(8 if width < 500 * scale else 10)
+                                            * scale,
+                                            color="#31562C",
+                                            font_family="Inter",
+                                            no_wrap=True,
+                                        ),
+                                        ft.Text(
+                                            record.top_buyer,
+                                            size=(9 if width < 500 * scale else 11)
+                                            * scale,
+                                            color="#043108",
+                                            font_family="Inter",
+                                            weight=ft.FontWeight.W_800,
+                                            no_wrap=True,
+                                            overflow=ft.TextOverflow.ELLIPSIS,
+                                        ),
+                                        *(
+                                            [
+                                                ft.Text(
+                                                    record.distance_label,
+                                                    size=8 * scale,
+                                                    color="#31562C",
+                                                    font_family="Inter",
+                                                    no_wrap=True,
+                                                )
+                                            ]
+                                            if record.distance_km is not None
+                                            else []
+                                        ),
+                                    ],
+                                ),
+                                ft.Icon(
+                                    ft.Icons.CHEVRON_RIGHT,
+                                    size=18 * scale,
+                                    color="#043108",
+                                ),
+                            ],
+                        ),
                     ),
                 ),
             ],
@@ -318,11 +345,12 @@ def dashboard_background_gradient() -> ft.RadialGradient:
 def build_dashboard_content(
     scale: float,
     *,
+    farmer_name: str = "Farmer",
     use_reference_background: bool = True,
-    records: tuple[comparison_records.ComparisonRecord, ...] = (
-        comparison_records.SAMPLE_COMPARISONS
-    ),
+    records: tuple[comparison_records.ComparisonRecord, ...] = (),
+    records_error: str | None = None,
     on_view_all: Callable[[ft.ControlEvent], None] | None = None,
+    on_home: Callable[[ft.ControlEvent], None] | None = None,
     on_history: Callable[[ft.ControlEvent], None] | None = None,
     on_profile: Callable[[ft.ControlEvent], None] | None = None,
     on_settings: Callable[[ft.ControlEvent], None] | None = None,
@@ -331,7 +359,7 @@ def build_dashboard_content(
         Callable[[comparison_records.ComparisonRecord], None] | None
     ) = None,
 ) -> ft.Stack:
-    recent_records = comparison_records.newest_first(records)[:2]
+    recent_records = comparison_records.newest_first(records)[:3]
     layers: list[ft.Control] = []
     if use_reference_background:
         layers.extend(
@@ -435,12 +463,14 @@ def build_dashboard_content(
                         ),
                     ),
                     ft.Text(
-                        "Mark!",
+                        f"{farmer_name}!",
+                        expand=True,
                         size=25 * scale,
                         color="#FFFFFF",
                         font_family="Inter",
                         weight=ft.FontWeight.W_800,
                         no_wrap=True,
+                        overflow=ft.TextOverflow.ELLIPSIS,
                         style=ft.TextStyle(
                             shadow=ft.BoxShadow(
                                 color=ft.Colors.with_opacity(
@@ -455,7 +485,7 @@ def build_dashboard_content(
             ),
             36,
             222,
-            148,
+            257,
             35,
             scale,
         ),
@@ -746,28 +776,38 @@ def build_dashboard_content(
                     spacing=4 * scale,
                     controls=[
                         ft.Text(
-                            "No comparisons yet",
+                            records_error or "No recent comparisons yet.",
                             size=12 * scale,
                             color="#043108",
                             font_family="Inter",
                             weight=ft.FontWeight.W_800,
                         ),
                         ft.Text(
-                            "Your previous buyer comparisons will appear here "
-                            "once you start comparing.",
+                            (
+                                "Please try again later."
+                                if records_error
+                                else "Your previous buyer comparisons will appear "
+                                "here once you start comparing."
+                            ),
                             size=10 * scale,
                             color="#2A4F27",
                             font_family="Inter",
                             text_align=ft.TextAlign.CENTER,
                             max_lines=2,
                         ),
-                        ft.Text(
-                            "Start your first comparison",
-                            size=10 * scale,
-                            color="#043108",
-                            font_family="Inter",
-                            weight=ft.FontWeight.W_700,
-                            text_align=ft.TextAlign.CENTER,
+                        *(
+                            []
+                            if records_error
+                            else [
+                                ft.Text(
+                                    "Start your first comparison",
+                                    size=10 * scale,
+                                    color="#043108",
+                                    font_family="Inter",
+                                    weight=ft.FontWeight.W_700,
+                                    text_align=ft.TextAlign.CENTER,
+                                )
+                            ]
                         ),
                     ],
                 ),
@@ -793,6 +833,17 @@ def build_dashboard_content(
                 height=60 * scale,
                 bgcolor=ft.Colors.with_opacity(0, "#000000"),
                 on_click=on_history,
+            )
+        )
+    if on_home is not None:
+        layers.append(
+            ft.Container(
+                left=52 * scale,
+                top=763 * scale,
+                width=74 * scale,
+                height=60 * scale,
+                bgcolor=ft.Colors.with_opacity(0, "#000000"),
+                on_click=on_home,
             )
         )
     if on_profile is not None:
@@ -919,6 +970,7 @@ def build_desktop_nav_item(
 def build_desktop_nav(
     scale: float,
     *,
+    on_home: Callable[[ft.ControlEvent], None] | None = None,
     on_history: Callable[[ft.ControlEvent], None] | None = None,
     on_profile: Callable[[ft.ControlEvent], None] | None = None,
     on_settings: Callable[[ft.ControlEvent], None] | None = None,
@@ -933,7 +985,11 @@ def build_desktop_nav(
             spacing=3 * scale,
             controls=[
                 build_desktop_nav_item(
-                    "Home", HOME_ICON_ASSET, scale, selected=True
+                    "Home",
+                    HOME_ICON_ASSET,
+                    scale,
+                    selected=True,
+                    on_click=on_home,
                 ),
                 ft.Container(
                     on_click=on_history,
@@ -950,7 +1006,11 @@ def build_desktop_nav(
     )
 
 
-def build_desktop_welcome(width: float, scale: float) -> ft.Container:
+def build_desktop_welcome(
+    width: float,
+    scale: float,
+    farmer_name: str = "Farmer",
+) -> ft.Container:
     return ft.Container(
         width=width,
         bgcolor="#4D0A0C07",
@@ -983,12 +1043,14 @@ def build_desktop_welcome(width: float, scale: float) -> ft.Container:
                             no_wrap=True,
                         ),
                         ft.Text(
-                            "Mark!",
+                            f"{farmer_name}!",
+                            expand=True,
                             size=34 * scale,
                             color="#FFFFFF",
                             font_family="Inter",
                             weight=ft.FontWeight.W_800,
                             no_wrap=True,
+                            overflow=ft.TextOverflow.ELLIPSIS,
                         ),
                     ],
                 ),
@@ -1058,17 +1120,15 @@ def build_desktop_recent(
     height: float,
     scale: float,
     *,
-    records: tuple[comparison_records.ComparisonRecord, ...] = (
-        comparison_records.SAMPLE_COMPARISONS
-    ),
+    records: tuple[comparison_records.ComparisonRecord, ...] = (),
+    records_error: str | None = None,
+    on_start: Callable[[ft.ControlEvent], None] | None = None,
     on_view_all: Callable[[ft.ControlEvent], None] | None = None,
     on_view_result: (
         Callable[[comparison_records.ComparisonRecord], None] | None
     ) = None,
 ) -> ft.Container:
-    recent_records = comparison_records.newest_first(records)[
-        : 3 if height >= 350 * scale else 2
-    ]
+    recent_records = comparison_records.newest_first(records)[:3]
     header = ft.Row(
         spacing=12 * scale,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -1156,7 +1216,7 @@ def build_desktop_recent(
                 scroll=ft.ScrollMode.AUTO,
                 controls=[
                     ft.Text(
-                        "No comparisons yet",
+                        records_error or "No recent comparisons yet.",
                         size=17 * scale,
                         color="#043108",
                         font_family="Inter",
@@ -1164,21 +1224,34 @@ def build_desktop_recent(
                         text_align=ft.TextAlign.CENTER,
                     ),
                     ft.Text(
-                        "Your previous buyer comparisons will appear here "
-                        "once you start comparing.",
+                        (
+                            "Please try again later."
+                            if records_error
+                            else "Your previous buyer comparisons will appear "
+                            "here once you start comparing."
+                        ),
                         size=14 * scale,
                         color="#2A4F27",
                         font_family="Inter",
                         weight=ft.FontWeight.W_500,
                         text_align=ft.TextAlign.CENTER,
                     ),
-                    ft.Text(
-                        "Start your first comparison",
-                        size=14 * scale,
-                        color="#043108",
-                        font_family="Inter",
-                        weight=ft.FontWeight.W_700,
-                        text_align=ft.TextAlign.CENTER,
+                    *(
+                        []
+                        if records_error
+                        else [
+                            ft.Container(
+                                on_click=on_start,
+                                content=ft.Text(
+                                    "Start your first comparison",
+                                    size=14 * scale,
+                                    color="#043108",
+                                    font_family="Inter",
+                                    weight=ft.FontWeight.W_700,
+                                    text_align=ft.TextAlign.CENTER,
+                                ),
+                            )
+                        ]
                     ),
                 ],
             ),
@@ -1211,9 +1284,9 @@ def build_responsive_dashboard(
     width: float,
     height: float,
     *,
-    records: tuple[comparison_records.ComparisonRecord, ...] = (
-        comparison_records.SAMPLE_COMPARISONS
-    ),
+    farmer_name: str = "Farmer",
+    records: tuple[comparison_records.ComparisonRecord, ...] = (),
+    records_error: str | None = None,
     on_view_all: Callable[[ft.ControlEvent], None] | None = None,
     on_history: Callable[[ft.ControlEvent], None] | None = None,
     on_profile: Callable[[ft.ControlEvent], None] | None = None,
@@ -1222,6 +1295,7 @@ def build_responsive_dashboard(
     on_view_result: (
         Callable[[comparison_records.ComparisonRecord], None] | None
     ) = None,
+    on_home: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Control:
     scale = clamp(width / 1000, 0.82, 1.15)
     side_margin = clamp(width * 0.055, 24, 84)
@@ -1231,8 +1305,13 @@ def build_responsive_dashboard(
     wide_layout = width >= 1000
 
     brand = build_desktop_brand(scale)
-    navigation = build_desktop_nav(scale, on_history=on_history, on_profile=on_profile,
-                                   on_settings=on_settings)
+    navigation = build_desktop_nav(
+        scale,
+        on_home=on_home,
+        on_history=on_history,
+        on_profile=on_profile,
+        on_settings=on_settings,
+    )
     if inline_header:
         header: ft.Control = ft.Row(
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -1271,7 +1350,7 @@ def build_responsive_dashboard(
                     horizontal_alignment=ft.CrossAxisAlignment.START,
                     spacing=22 * scale,
                     controls=[
-                        build_desktop_welcome(left_width, scale),
+                        build_desktop_welcome(left_width, scale, farmer_name),
                         build_desktop_start_action(
                             action_width, scale, on_click=on_start
                         ),
@@ -1282,6 +1361,8 @@ def build_responsive_dashboard(
                     recent_height,
                     scale,
                     records=records,
+                    records_error=records_error,
+                    on_start=on_start,
                     on_view_all=on_view_all,
                     on_view_result=on_view_result,
                 ),
@@ -1308,7 +1389,7 @@ def build_responsive_dashboard(
                     spacing=gap,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     controls=[
-                        build_desktop_welcome(welcome_width, scale),
+                        build_desktop_welcome(welcome_width, scale, farmer_name),
                         build_desktop_start_action(
                             action_width, scale, on_click=on_start
                         ),
@@ -1319,6 +1400,8 @@ def build_responsive_dashboard(
                     recent_height,
                     scale,
                     records=records,
+                    records_error=records_error,
+                    on_start=on_start,
                     on_view_all=on_view_all,
                     on_view_result=on_view_result,
                 ),
@@ -1363,14 +1446,48 @@ def build_responsive_dashboard(
     )
 
 
-def main(page: ft.Page, *, on_start=None, on_history=None, on_profile=None, on_settings=None,
-         on_view_result=None, on_shared_logout=None) -> None:
+def main(
+    page: ft.Page,
+    *,
+    supabase=None,
+    on_start=None,
+    on_home=None,
+    on_history=None,
+    on_profile=None,
+    on_settings=None,
+    on_view_result=None,
+    on_shared_logout=None,
+) -> None:
     page.padding = 0
     page.spacing = 0
     page.bgcolor = "#337302"
     page.fonts = {"Inter": "fonts/Inter-Variable.ttf"}
     page.theme = ft.Theme(font_family="Inter")
-    preview_state = {"show_sample": True}
+    farmer_name = "Farmer"
+    if supabase is not None:
+        try:
+            from .farmer_profile import load_farmer_profile
+
+            profile = load_farmer_profile(supabase)
+            if profile.name != "Name not provided":
+                farmer_name = profile.name.strip().split()[0]
+        except Exception as error:
+            logging.getLogger(__name__).warning(
+                "Farmer dashboard profile load failed (%s)",
+                type(error).__name__,
+            )
+    records: tuple[comparison_records.ComparisonRecord, ...] = ()
+    records_error: str | None = None
+    if supabase is not None:
+        try:
+            records = comparison_records.load_comparison_records(supabase)
+        except Exception as error:
+            logging.getLogger(__name__).warning(
+                "Farmer comparison history load failed (%s)",
+                type(error).__name__,
+            )
+            records = ()
+            records_error = "Comparison history could not be loaded."
 
     root = ft.Stack(expand=True, clip_behavior=ft.ClipBehavior.NONE)
     page.add(root)
@@ -1378,11 +1495,7 @@ def main(page: ft.Page, *, on_start=None, on_history=None, on_profile=None, on_s
     def render(_event: ft.ControlEvent | None = None) -> None:
         width = page.width or FRAME_WIDTH
         height = page.height or FRAME_HEIGHT
-        records = (
-            comparison_records.SAMPLE_COMPARISONS
-            if preview_state["show_sample"]
-            else ()
-        )
+        render_records = records
         if width <= 620:
             scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, MAX_SCALE)
             screen_width = FRAME_WIDTH * scale
@@ -1419,8 +1532,11 @@ def main(page: ft.Page, *, on_start=None, on_history=None, on_profile=None, on_s
                     clip_behavior=ft.ClipBehavior.HARD_EDGE,
                     content=build_dashboard_content(
                         scale,
+                        farmer_name=farmer_name,
                         use_reference_background=False,
-                        records=records,
+                        records=render_records,
+                        records_error=records_error,
+                        on_home=on_home,
                         on_start=on_start,
                         on_history=on_history,
                         on_profile=on_profile,
@@ -1448,9 +1564,12 @@ def main(page: ft.Page, *, on_start=None, on_history=None, on_profile=None, on_s
                     height=height,
                     gradient=dashboard_background_gradient(),
                 ),
-                build_responsive_dashboard(width, height, records=records,
+                build_responsive_dashboard(width, height, farmer_name=farmer_name,
+                                           records=render_records,
+                                           records_error=records_error,
                                            on_start=on_start, on_history=on_history,
                                            on_profile=on_profile, on_settings=on_settings,
+                                           on_home=on_home,
                                            on_view_all=on_history,
                                            on_view_result=on_view_result),
             ]
@@ -1458,12 +1577,6 @@ def main(page: ft.Page, *, on_start=None, on_history=None, on_profile=None, on_s
         root.controls = controls
         page.update()
 
-    def on_key(event: ft.KeyboardEvent) -> None:
-        if event.key and event.key.lower() == "h":
-            preview_state["show_sample"] = not preview_state["show_sample"]
-            render()
-
-    page.on_keyboard_event = on_key
     page.on_resize = render
     render()
 

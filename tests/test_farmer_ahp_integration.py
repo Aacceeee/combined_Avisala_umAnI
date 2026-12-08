@@ -635,6 +635,35 @@ def test_stage1_chat_input_invokes_gemini_passes_history_and_advances(mock_inter
 
 
 @patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
+def test_stage1_yes_no_answer_requests_a_specific_choice_without_advancing(mock_interpret):
+    mock_interpret.return_value = InterviewInterpretationResult(
+        direction="EQUAL",
+        intensity="EQUAL",
+        confidence=0.95,
+        assistant_reply="Understood, both are equally important.",
+        reasoning="Farmer explicitly selected equal preference.",
+    )
+    page = FakePage()
+    ai_assistant.main(page)
+
+    _send_chat_message(page, "yes")
+
+    texts = _extract_texts(page)
+    assert mock_interpret.await_count == 0
+    assert texts.count(INTERVIEW_QUESTIONS[0]["question"]) == 1
+    assert any("Please choose one" in text for text in texts)
+    assert INTERVIEW_QUESTIONS[1]["question"] not in texts
+
+    _send_chat_message(page, "They are equally important.")
+
+    texts = _extract_texts(page)
+    assert mock_interpret.await_count == 1
+    assert "They are equally important." in texts
+    assert "Understood, both are equally important." in texts
+    assert INTERVIEW_QUESTIONS[1]["question"] in texts
+
+
+@patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
 def test_stage1_unclear_answer_repeats_same_question_without_advancing(mock_interpret):
     """Low-confidence interpretation shows clarification, repeats Q1, and does not advance to Q2."""
     mock_interpret.return_value = InterviewInterpretationResult(
@@ -653,7 +682,7 @@ def test_stage1_unclear_answer_repeats_same_question_without_advancing(mock_inte
     assert "I am not sure, maybe?" in texts
     assert "Could you tell me whether price or distance matters more to you?" in texts
     assert INTERVIEW_QUESTIONS[1]["question"] not in texts
-    assert texts.count(INTERVIEW_QUESTIONS[0]["question"]) == 2
+    assert texts.count(INTERVIEW_QUESTIONS[0]["question"]) == 1
 
 
 @patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)

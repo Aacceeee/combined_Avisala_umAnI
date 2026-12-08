@@ -116,8 +116,13 @@ class FakeBuyerProfileQuery:
 
 class FakeBuyerOfferQuery:
     """Mock for buyer_offers table query."""
-    def __init__(self, offer_data: dict | None) -> None:
+    def __init__(
+        self,
+        offer_data: dict | None,
+        error: Exception | None = None,
+    ) -> None:
         self.offer_data = offer_data
+        self.error = error
         self.operations = []
 
     def select(self, columns: str):
@@ -133,6 +138,8 @@ class FakeBuyerOfferQuery:
         return self
 
     def execute(self):
+        if self.error is not None:
+            raise self.error
         return SimpleNamespace(data=self.offer_data)
 
 
@@ -143,10 +150,12 @@ class FakeSupabaseForLogin:
         *,
         buyer_profile: dict | None = None,
         buyer_offer: dict | None = None,
+        buyer_offer_error: Exception | None = None,
         auth_user_id: str = "auth-user-id",
     ) -> None:
         self.buyer_profile = buyer_profile
         self.buyer_offer = buyer_offer
+        self.buyer_offer_error = buyer_offer_error
         self.auth_user_id = auth_user_id
         self.auth = SimpleNamespace(
             sign_in_with_password=lambda _credentials: SimpleNamespace(
@@ -165,7 +174,10 @@ class FakeSupabaseForLogin:
             self.queries.append(("buyer_profiles", query))
             return query
         if name == "buyer_offers":
-            query = FakeBuyerOfferQuery(self.buyer_offer)
+            query = FakeBuyerOfferQuery(
+                self.buyer_offer,
+                error=self.buyer_offer_error,
+            )
             self.queries.append(("buyer_offers", query))
             return query
         raise AssertionError(f"Unexpected table {name!r}")
@@ -353,7 +365,8 @@ def test_buyer_login_offer_query_uses_correct_buyer_profile_id(monkeypatch) -> N
     assert len(select_ops) == 1
     selected_columns = select_ops[0][1]
     expected_columns = {"id", "buying_price_per_kg", "max_accepted_quantity_kg",
-                       "payment_method", "requirements", "verification_status", "updated_at"}
+                       "payment_method", "requirements", "verification_status", "updated_at",
+                       "status_note"}
     for col in expected_columns:
         assert col in selected_columns, f"SELECT must include '{col}', got: {selected_columns}"
 
@@ -366,6 +379,106 @@ def test_buyer_login_offer_query_uses_correct_buyer_profile_id(monkeypatch) -> N
     # Verify no error dialog shown (successful login)
     error_dialogs = [d for d in page.dialogs if "unable" in _dialog_text(page).lower() or "not found" in _dialog_text(page).lower()]
     assert len(error_dialogs) == 0, f"Login should succeed, but got error: {_dialog_text(page)}"
+
+
+def test_buyer_login_surfaces_offer_load_failure_instead_of_no_offer(
+    monkeypatch,
+) -> None:
+    import main as shared_main
+    import supabase_client
+
+    buyer_profile = {
+        "id": "buyer-profile-1",
+        "user_id": "auth-user-id",
+        "business_name": "Pili Rice Mill",
+        "business_type": "Rice Mill",
+        "address": "Pili, Camarines Sur",
+        "contact_number": "09123456789",
+        "verification_status": "Verified",
+        "rejection_reason": "",
+        "is_active": True,
+    }
+    supabase = FakeSupabaseForLogin(
+        buyer_profile=buyer_profile,
+        buyer_offer_error=RuntimeError("database unavailable"),
+    )
+    buyer_accounts = []
+    monkeypatch.setattr(supabase_client, "get_supabase_client", lambda: supabase)
+    monkeypatch.setattr(
+        login,
+        "main",
+        lambda _page, **kwargs: buyer_accounts.append(kwargs["initial_buyer"]),
+    )
+
+    page = FakePageLogin()
+    shared_main.main(page, start_view="login")
+    _find_sign_in_button(page.controls[0]).on_click(None)
+
+    [buyer] = buyer_accounts
+    assert buyer.offer.status == "Status unavailable"
+    assert buyer.offer.buying_price == "Unavailable"
+    assert "could not be loaded" in buyer.offer.status_note
+
+
+@pytest.mark.parametrize(
+    ("status", "status_note"),
+    [
+        ("Verified", "Approved and visible to farmers."),
+        ("Rejected", "Delivery terms are incomplete."),
+    ],
+)
+def test_buyer_login_loads_persisted_offer_status_and_review_note(
+    monkeypatch,
+    status: str,
+    status_note: str,
+) -> None:
+    import main as shared_main
+    import supabase_client
+
+    buyer_profile = {
+        "id": "buyer-profile-1",
+        "user_id": "auth-user-id",
+        "business_name": "Pili Rice Mill",
+        "business_type": "Rice Mill",
+        "address": "Pili, Camarines Sur",
+        "contact_number": "09123456789",
+        "verification_status": "Verified",
+        "rejection_reason": "",
+        "is_active": True,
+    }
+    buyer_offer = {
+        "id": "offer-1",
+        "buyer_id": "buyer-profile-1",
+        "buying_price_per_kg": 55.0,
+        "max_accepted_quantity_kg": 2050,
+        "payment_method": "Cash on delivery",
+        "requirements": "Clean and dry palay",
+        "verification_status": status,
+        "updated_at": "2026-12-07T10:00:00Z",
+        "status_note": status_note,
+    }
+    supabase = FakeSupabaseForLogin(
+        buyer_profile=buyer_profile,
+        buyer_offer=buyer_offer,
+    )
+    buyer_accounts = []
+    monkeypatch.setattr(supabase_client, "get_supabase_client", lambda: supabase)
+    monkeypatch.setattr(
+        login,
+        "main",
+        lambda _page, **kwargs: buyer_accounts.append(kwargs["initial_buyer"]),
+    )
+
+    page = FakePageLogin()
+    shared_main.main(page, start_view="login")
+    _find_sign_in_button(page.controls[0]).on_click(None)
+
+    [buyer] = buyer_accounts
+    assert buyer.offer.status == status
+    assert buyer.offer.status_note == status_note
+    offer_query = next(query for table, query in supabase.queries if table == "buyer_offers")
+    assert ("eq", "buyer_id", "buyer-profile-1") in offer_query.operations
+    assert ("eq", "is_current", True) in offer_query.operations
 
 
 def test_buyer_login_with_no_offer_succeeds(monkeypatch) -> None:

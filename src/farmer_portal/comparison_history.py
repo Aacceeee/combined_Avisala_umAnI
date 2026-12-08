@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from decimal import Decimal, InvalidOperation
+import logging
 from pathlib import Path
 
 import flet as ft
+from . import buyer_details
 from . import ai_assistant as assistant
 from . import farmer_dashboard as dashboard
 from . import comparison_records
@@ -36,6 +39,56 @@ def shadow(scale: float, blur: float = 4, offset_y: float = 4) -> ft.BoxShadow:
         blur_radius=blur * scale,
         offset=ft.Offset(0, offset_y * scale),
     )
+
+
+def _buyers_for_record(
+    record: comparison_records.ComparisonRecord | None,
+) -> tuple[buyer_details.Buyer, ...]:
+    if record is None:
+        return ()
+
+    buyers = []
+    for saved_buyer in record.buyer_results:
+        try:
+            price_per_kg = (
+                Decimal(saved_buyer.price_per_kg)
+                if saved_buyer.price_per_kg is not None
+                else None
+            )
+        except InvalidOperation as error:
+            raise ValueError(
+                f"Saved price for {saved_buyer.name} is invalid."
+            ) from error
+        buyers.append(
+            buyer_details.Buyer(
+                name=saved_buyer.name,
+                location=saved_buyer.location,
+                distance=saved_buyer.distance_label,
+                payment=saved_buyer.payment,
+                price=saved_buyer.price,
+                accepted_quantity=saved_buyer.accepted_quantity,
+                payment_description=saved_buyer.payment_description,
+                description=saved_buyer.description,
+                status=saved_buyer.status,
+                last_confirmed=saved_buyer.last_confirmed,
+                phone_number=saved_buyer.phone_number,
+                verified=True,
+                buyer_profile_id=saved_buyer.buyer_id,
+                offer_id=saved_buyer.offer_id,
+                business_type=saved_buyer.business_type,
+                requirements=saved_buyer.requirements,
+                buyer_verification_status="verified",
+                is_active=True,
+                offer_verification_status="verified",
+                is_current=True,
+                is_sample=False,
+                distance_km=saved_buyer.distance_km,
+                price_per_kg=price_per_kg,
+                comparison_rank=saved_buyer.rank,
+                comparison_score=saved_buyer.score,
+            )
+        )
+    return tuple(buyers)
 
 
 def mobile_brand(scale: float) -> list[ft.Control]:
@@ -393,9 +446,8 @@ def mobile_history(
     scale: float,
     on_start: Callable[[ft.ControlEvent], None],
     *,
-    records: tuple[comparison_records.ComparisonRecord, ...] = (
-        comparison_records.SAMPLE_COMPARISONS
-    ),
+    records: tuple[comparison_records.ComparisonRecord, ...] = (),
+    records_load_error: bool = False,
     on_back: Callable[[ft.ControlEvent], None] | None = None,
     on_home: Callable[[ft.ControlEvent], None] | None = None,
     on_view_result: (
@@ -438,11 +490,7 @@ def mobile_history(
                         style=ft.TextStyle(shadow=shadow(scale)),
                     ),
                     ft.Text(
-                        (
-                            "Your past buyer comparisons · sample"
-                            if comparison_records.IS_SAMPLE_DATA
-                            else "Your past buyer comparisons"
-                        ),
+                        "Your past buyer comparisons",
                         size=13 * scale,
                         color="#FFFFFF",
                         font_family="Inter",
@@ -467,7 +515,11 @@ def mobile_history(
             controls=[
                 empty_illustration(scale),
                 ft.Text(
-                    "No comparisons history yet",
+                    (
+                        "Comparison history could not be loaded."
+                        if records_load_error
+                        else "No comparison history yet."
+                    ),
                     size=18 * scale,
                     color="#043108",
                     font_family="Inter",
@@ -477,8 +529,12 @@ def mobile_history(
                     style=ft.TextStyle(shadow=shadow(scale)),
                 ),
                 ft.Text(
-                    "Your previous buyer comparisons will appear here "
-                    "once you start comparing.",
+                    (
+                        "Please try again later."
+                        if records_load_error
+                        else "Your previous buyer comparisons will appear here "
+                        "once you start comparing."
+                    ),
                     width=260 * scale,
                     size=13 * scale,
                     color="#2A4F27",
@@ -487,10 +543,16 @@ def mobile_history(
                     text_align=ft.TextAlign.CENTER,
                     max_lines=3,
                 ),
-                start_comparing_button(
-                    scale,
-                    width=284 * scale,
-                    on_click=on_start,
+                *(
+                    []
+                    if records_load_error
+                    else [
+                        start_comparing_button(
+                            scale,
+                            width=284 * scale,
+                            on_click=on_start,
+                        )
+                    ]
                 ),
             ],
         ),
@@ -579,7 +641,11 @@ def desktop_navigation(
             spacing=3 * scale,
             controls=[
                 ft.Container(
-                    on_click=on_home if label == "Home" else None,
+                    on_click=(
+                        on_home
+                        if label == "Home"
+                        else assistant.NAV_ACTIONS.get(label)
+                    ),
                     content=dashboard.build_desktop_nav_item(
                         label,
                         icon,
@@ -639,6 +705,8 @@ def desktop_empty_card(
     scale: float,
     width: float,
     on_start: Callable[[ft.ControlEvent], None],
+    *,
+    records_load_error: bool = False,
 ) -> ft.Container:
     return ft.Container(
         width=width,
@@ -655,7 +723,11 @@ def desktop_empty_card(
             controls=[
                 empty_illustration(scale * 1.15),
                 ft.Text(
-                    "No comparisons history yet",
+                    (
+                        "Comparison history could not be loaded."
+                        if records_load_error
+                        else "No comparison history yet."
+                    ),
                     size=22 * scale,
                     color="#043108",
                     font_family="Inter",
@@ -664,18 +736,28 @@ def desktop_empty_card(
                     style=ft.TextStyle(shadow=shadow(scale)),
                 ),
                 ft.Text(
-                    "Your previous buyer comparisons will appear here once "
-                    "you start comparing.",
+                    (
+                        "Please try again later."
+                        if records_load_error
+                        else "Your previous buyer comparisons will appear here "
+                        "once you start comparing."
+                    ),
                     size=16 * scale,
                     color="#2A4F27",
                     font_family="Inter",
                     weight=ft.FontWeight.W_600,
                     text_align=ft.TextAlign.CENTER,
                 ),
-                start_comparing_button(
-                    scale,
-                    width=330 * scale,
-                    on_click=on_start,
+                *(
+                    []
+                    if records_load_error
+                    else [
+                        start_comparing_button(
+                            scale,
+                            width=330 * scale,
+                            on_click=on_start,
+                        )
+                    ]
                 ),
             ],
         ),
@@ -687,9 +769,8 @@ def desktop_history(
     height: float,
     on_start: Callable[[ft.ControlEvent], None],
     *,
-    records: tuple[comparison_records.ComparisonRecord, ...] = (
-        comparison_records.SAMPLE_COMPARISONS
-    ),
+    records: tuple[comparison_records.ComparisonRecord, ...] = (),
+    records_load_error: bool = False,
     on_back: Callable[[ft.ControlEvent], None] | None = None,
     on_home: Callable[[ft.ControlEvent], None] | None = None,
     on_view_result: (
@@ -738,7 +819,12 @@ def desktop_history(
             ),
         )
         if ordered_records
-        else desktop_empty_card(scale, card_width, on_start)
+        else desktop_empty_card(
+            scale,
+            card_width,
+            on_start,
+            records_load_error=records_load_error,
+        )
     )
     return ft.Stack(
         width=width,
@@ -794,11 +880,7 @@ def desktop_history(
                                                 weight=ft.FontWeight.W_800,
                                             ),
                                             ft.Text(
-                                                (
-                                                    "Your past buyer comparisons · sample"
-                                                    if comparison_records.IS_SAMPLE_DATA
-                                                    else "Your past buyer comparisons"
-                                                ),
+                                                "Your past buyer comparisons",
                                                 size=15 * scale,
                                                 color="#FFFFFF",
                                                 font_family="Inter",
@@ -826,13 +908,59 @@ def show_feedback(page: ft.Page, message: str) -> None:
     )
 
 
-def main(page: ft.Page, *, initial_record=None, on_home=None, on_start=None) -> None:
+def main(
+    page: ft.Page,
+    *,
+    initial_record=None,
+    initial_record_id: str | None = None,
+    records: tuple[comparison_records.ComparisonRecord, ...] | None = None,
+    supabase=None,
+    on_home=None,
+    on_start=None,
+) -> None:
     page.padding = 0
     page.spacing = 0
     page.bgcolor = "#337302"
     page.fonts = {"Inter": "fonts/Inter-Variable.ttf"}
     page.theme = ft.Theme(font_family="Inter")
     external_home = on_home
+    records_load_error = False
+    if records is None:
+        if supabase is None:
+            records = ()
+        else:
+            try:
+                records = comparison_records.load_comparison_records(supabase)
+            except Exception as error:
+                logging.getLogger(__name__).warning(
+                    "Farmer comparison history load failed (%s)",
+                    type(error).__name__,
+                )
+                records = ()
+                records_load_error = True
+    records = records or ()
+    if initial_record_id is None and isinstance(
+        initial_record,
+        comparison_records.ComparisonRecord,
+    ):
+        initial_record_id = initial_record.id
+    if initial_record_id is not None:
+        initial_record = next(
+            (record for record in records if record.id == initial_record_id),
+            None,
+        )
+    elif supabase is not None and isinstance(
+        initial_record,
+        comparison_records.ComparisonRecord,
+    ):
+        initial_record = next(
+            (
+                record
+                for record in records
+                if record.id == initial_record.id
+            ),
+            None,
+        )
 
     def on_start_comparing(_event: ft.ControlEvent) -> None:
         if on_start is not None:
@@ -858,20 +986,23 @@ def main(page: ft.Page, *, initial_record=None, on_home=None, on_start=None) -> 
             return
         show_feedback(page, "Home is not connected in this preview.")
 
-    import history_comparison_details
-    import history_buyer_details
-    import buyer_contact
-    import buyer_details as bd
+    from . import history_comparison_details
+    from . import history_buyer_details
+    from . import buyer_contact
+    from . import buyer_details as bd
 
     state: dict[str, object] = {
         "view": "details" if initial_record is not None else "history",
         "record": initial_record,
         "buyer": None,
-        "records": comparison_records.SAMPLE_COMPARISONS,
+        "records": (
+            records or ()
+        ),
     }
 
     def on_view_result(record: comparison_records.ComparisonRecord) -> None:
         state["record"] = record
+        state["buyer"] = None
         state["view"] = "details"
         render()
 
@@ -946,7 +1077,7 @@ def main(page: ft.Page, *, initial_record=None, on_home=None, on_start=None) -> 
         render()
 
     def on_new_comparison(_event: ft.ControlEvent) -> None:
-        show_feedback(page, "Start Comparing is a frontend preview and isn't connected yet.")
+        on_start_comparing(_event)
 
     def on_contact(_event: ft.ControlEvent) -> None:
         state["view"] = "contact"
@@ -957,7 +1088,11 @@ def main(page: ft.Page, *, initial_record=None, on_home=None, on_start=None) -> 
         render()
 
     def on_call(_event: ft.ControlEvent) -> None:
-        show_feedback(page, "This sample number can't place calls.")
+        show_feedback(
+            page,
+            "Calling is not connected yet. Use the displayed trader number "
+            "to contact them.",
+        )
 
     def on_settings(_event: ft.ControlEvent) -> None:
         show_feedback(page, "Settings is a frontend preview and isn't connected yet.")
@@ -968,10 +1103,23 @@ def main(page: ft.Page, *, initial_record=None, on_home=None, on_start=None) -> 
     def render(_event: ft.ControlEvent | None = None) -> None:
         width = page.width or FRAME_WIDTH
         height = page.height or FRAME_HEIGHT
-        current_record = state.get("record") or comparison_records.newest_first(
-            comparison_records.SAMPLE_COMPARISONS
-        )[0]
-        current_buyer = state.get("buyer") or bd.BUYERS[0]
+        current_records = state["records"]
+        ordered_records = comparison_records.newest_first(
+            current_records if isinstance(current_records, tuple) else ()
+        )
+        current_record = state.get("record") or (
+            ordered_records[0] if ordered_records else None
+        )
+        if not isinstance(current_record, comparison_records.ComparisonRecord):
+            current_record = None
+        if state["view"] == "details" and current_record is None:
+            state["view"] = "history"
+        current_buyers = _buyers_for_record(current_record)
+        current_buyer = state.get("buyer")
+        if not isinstance(current_buyer, bd.Buyer):
+            current_buyer = None
+        if state["view"] in ("buyer", "contact") and current_buyer is None:
+            state["view"] = "details"
 
         if width < MOBILE_BREAKPOINT:
             scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, 1.15)
@@ -980,7 +1128,7 @@ def main(page: ft.Page, *, initial_record=None, on_home=None, on_start=None) -> 
             screen_left = (width - screen_width) / 2
             screen_top = (height - screen_height) / 2
 
-            if state["view"] == "contact":
+            if state["view"] == "contact" and current_buyer is not None:
                 inner = buyer_contact.mobile_screen(
                     scale,
                     current_buyer,
@@ -990,7 +1138,7 @@ def main(page: ft.Page, *, initial_record=None, on_home=None, on_start=None) -> 
                     on_home,
                     active="History",
                 )
-            elif state["view"] == "buyer":
+            elif state["view"] == "buyer" and current_buyer is not None:
                 inner = history_buyer_details.mobile_screen(
                     scale,
                     current_buyer,
@@ -999,11 +1147,11 @@ def main(page: ft.Page, *, initial_record=None, on_home=None, on_start=None) -> 
                     on_home=on_home,
                     on_settings=on_settings,
                 )
-            elif state["view"] == "details":
+            elif state["view"] == "details" and current_record is not None:
                 inner = history_comparison_details.mobile_screen(
                     scale,
                     current_record,
-                    bd.BUYERS,
+                    current_buyers,
                     on_back_to_history,
                     on_new_comparison,
                     on_view_buyer,
@@ -1014,11 +1162,10 @@ def main(page: ft.Page, *, initial_record=None, on_home=None, on_start=None) -> 
                 inner = mobile_history(
                     scale,
                     on_start_comparing,
-                    records=(
-                        state["records"]
-                        if isinstance(state["records"], tuple)
-                        else comparison_records.SAMPLE_COMPARISONS
-                    ),
+                    records=current_records
+                    if isinstance(current_records, tuple)
+                    else (),
+                    records_load_error=records_load_error,
                     on_back=on_back,
                     on_home=on_home,
                     on_view_result=on_view_result,
@@ -1057,7 +1204,7 @@ def main(page: ft.Page, *, initial_record=None, on_home=None, on_start=None) -> 
                 ),
             ]
         else:
-            if state["view"] == "contact":
+            if state["view"] == "contact" and current_buyer is not None:
                 screen = buyer_contact.desktop_screen(
                     width,
                     height,
@@ -1068,7 +1215,7 @@ def main(page: ft.Page, *, initial_record=None, on_home=None, on_start=None) -> 
                     on_home,
                     active="History",
                 )
-            elif state["view"] == "buyer":
+            elif state["view"] == "buyer" and current_buyer is not None:
                 screen = history_buyer_details.desktop_screen(
                     width,
                     height,
@@ -1078,12 +1225,12 @@ def main(page: ft.Page, *, initial_record=None, on_home=None, on_start=None) -> 
                     on_home=on_home,
                     on_settings=on_settings,
                 )
-            elif state["view"] == "details":
+            elif state["view"] == "details" and current_record is not None:
                 screen = history_comparison_details.desktop_screen(
                     width,
                     height,
                     current_record,
-                    bd.BUYERS,
+                    current_buyers,
                     on_back_to_history,
                     on_new_comparison,
                     on_view_buyer,
@@ -1095,11 +1242,10 @@ def main(page: ft.Page, *, initial_record=None, on_home=None, on_start=None) -> 
                     width,
                     height,
                     on_start_comparing,
-                    records=(
-                        state["records"]
-                        if isinstance(state["records"], tuple)
-                        else comparison_records.SAMPLE_COMPARISONS
-                    ),
+                    records=current_records
+                    if isinstance(current_records, tuple)
+                    else (),
+                    records_load_error=records_load_error,
                     on_back=on_back,
                     on_home=on_home,
                     on_view_result=on_view_result,

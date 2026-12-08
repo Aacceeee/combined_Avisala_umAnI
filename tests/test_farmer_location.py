@@ -80,6 +80,32 @@ def _text_values(page: FakePage) -> set[str]:
     }
 
 
+def test_location_back_and_desktop_navigation_callbacks_are_connected() -> None:
+    callbacks = {
+        label: lambda _event: None
+        for label in ("Back", "Home", "History", "Profile", "Settings")
+    }
+
+    back = location.build_mobile_back(1, callbacks["Back"])
+    assert back.content.on_click is callbacks["Back"]
+
+    header = location.desktop_header(
+        1366,
+        1,
+        on_back=callbacks["Back"],
+        on_home=callbacks["Home"],
+        on_history=callbacks["History"],
+        on_profile=callbacks["Profile"],
+        on_settings=callbacks["Settings"],
+    )
+    assert header.controls[0].on_click is callbacks["Back"]
+    navigation_items = header.controls[3].content.controls
+    assert [item.on_click for item in navigation_items] == [
+        callbacks[label]
+        for label in ("Home", "History", "Profile", "Settings")
+    ]
+
+
 def _start_location(monkeypatch, geolocator, *, width=393, height=852):
     monkeypatch.setattr(location, "get_or_create_geolocator", lambda _page: geolocator)
     page = FakePage()

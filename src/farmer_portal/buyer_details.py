@@ -42,6 +42,8 @@ class Buyer:
     geocoding_status: str | None = None
     distance_km: float | None = None
     price_per_kg: Decimal | float | int | None = None
+    comparison_rank: int | None = None
+    comparison_score: float | None = None
 
 
 BUYERS = (
@@ -930,8 +932,8 @@ def desktop_screen(
 
 
 def main(page: ft.Page) -> None:
-    import app_settings
-    import buyer_contact
+    from . import app_settings
+    from . import buyer_contact
 
     screen_common.configure_page(page)
     buyer = BUYERS[0]

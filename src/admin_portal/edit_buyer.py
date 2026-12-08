@@ -52,7 +52,8 @@ def _actions(scale: float, on_cancel, on_save) -> ft.Row:
 
 def _content(scale, buyer: AdminBuyer, state: BuyerRegistrationState,
              on_field_change, on_type_change, on_setting, on_cancel, on_save,
-             *, compact: bool, field_errors: dict[str, str] | None = None) -> list[ft.Control]:
+             *, compact: bool, include_settings: bool = True,
+             field_errors: dict[str, str] | None = None) -> list[ft.Control]:
     field_errors = field_errors or {}
     heading = ft.Column(
         spacing=1 * scale,
@@ -93,22 +94,24 @@ def _content(scale, buyer: AdminBuyer, state: BuyerRegistrationState,
     )
     settings = _account_settings(scale, state, on_setting, compact=compact)
     actions = _actions(scale, on_cancel, on_save)
+    controls: list[ft.Control] = [heading]
     if compact:
-        return [heading, business, contact, settings, actions]
-    return [
-        heading,
-        ft.Row(
+        controls.extend([business, contact])
+    else:
+        controls.append(ft.Row(
             spacing=10 * scale,
             vertical_alignment=ft.CrossAxisAlignment.START,
             controls=[ft.Container(expand=5, content=business), ft.Container(expand=4, content=contact)],
-        ),
-        settings,
-        actions,
-    ]
+        ))
+    if include_settings:
+        controls.append(settings)
+    controls.append(actions)
+    return controls
 
 
 def mobile_screen(scale: float, buyer: AdminBuyer, state: BuyerRegistrationState, *,
                   on_back, on_field_change, on_type_change, on_setting, on_save,
+                  include_settings: bool = True,
                   on_dashboard=None, on_buyers=None, on_offers=None,
                   field_errors: dict[str, str] | None = None) -> ft.Stack:
     return ft.Stack(
@@ -128,6 +131,7 @@ def mobile_screen(scale: float, buyer: AdminBuyer, state: BuyerRegistrationState
                     horizontal_alignment=ft.CrossAxisAlignment.STRETCH, spacing=8 * scale,
                     controls=_content(scale, buyer, state, on_field_change, on_type_change,
                                       on_setting, on_back, on_save, compact=True,
+                                      include_settings=include_settings,
                                       field_errors=field_errors),
                 ),
             ),
@@ -142,6 +146,7 @@ def mobile_screen(scale: float, buyer: AdminBuyer, state: BuyerRegistrationState
 
 def desktop_screen(width: float, height: float, buyer: AdminBuyer, state: BuyerRegistrationState, *,
                    on_back, on_field_change, on_type_change, on_setting, on_save,
+                   include_settings: bool = True,
                    on_dashboard=None, on_buyers=None, on_offers=None,
                    field_errors: dict[str, str] | None = None) -> ft.Stack:
     scale = common.clamp(min(width / 1366, height / 900), 0.78, 1.15)
@@ -159,6 +164,7 @@ def desktop_screen(width: float, height: float, buyer: AdminBuyer, state: BuyerR
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH, spacing=9 * scale,
             controls=_content(scale, buyer, state, on_field_change, on_type_change,
                               on_setting, on_back, on_save, compact=False,
+                              include_settings=include_settings,
                               field_errors=field_errors),
         ),
     )

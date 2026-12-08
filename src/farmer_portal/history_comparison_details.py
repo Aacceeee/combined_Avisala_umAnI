@@ -290,10 +290,27 @@ def mobile_screen(
             on_view_buyer(b)
         return _handler
 
-    buyer_rows = [
-        _buyer_row(scale, rank + 1, b, tap_buyer(b), compact=True)
-        for rank, b in enumerate(buyers)
-    ]
+    buyer_rows: list[ft.Control] = (
+        [
+            _buyer_row(
+                scale,
+                b.comparison_rank or rank + 1,
+                b,
+                tap_buyer(b),
+                compact=True,
+            )
+            for rank, b in enumerate(buyers)
+        ]
+        if buyers
+        else [
+            ft.Text(
+                "Trader details are currently unavailable for this comparison.",
+                size=12 * scale,
+                color="#FFFFFF",
+                font_family="Inter",
+            )
+        ]
+    )
 
     return ft.Stack(
         width=FRAME_WIDTH * scale,
@@ -440,7 +457,7 @@ def desktop_screen(
     on_home: Callable[[ft.ControlEvent], None] | None = None,
     on_settings: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Stack:
-    import ai_assistant as assistant
+    from . import ai_assistant as assistant
 
     scale = assistant.clamp(min(width / 1366, height / 900), 0.72, 1.12)
     side_margin = assistant.clamp(width * 0.05, 28, 84)
@@ -466,10 +483,26 @@ def desktop_screen(
             on_view_buyer(b)
         return _handler
 
-    buyer_rows = [
-        _buyer_row(scale, rank + 1, b, tap_buyer(b))
-        for rank, b in enumerate(buyers)
-    ]
+    buyer_rows: list[ft.Control] = (
+        [
+            _buyer_row(
+                scale,
+                b.comparison_rank or rank + 1,
+                b,
+                tap_buyer(b),
+            )
+            for rank, b in enumerate(buyers)
+        ]
+        if buyers
+        else [
+            ft.Text(
+                "Trader details are currently unavailable for this comparison.",
+                size=13 * scale,
+                color="#FFFFFF",
+                font_family="Inter",
+            )
+        ]
+    )
 
     left_col_width = panel_width * 0.42 - 28 * scale
 
@@ -620,9 +653,9 @@ def desktop_screen(
 # ---------------------------------------------------------------------------
 
 def main(page: ft.Page) -> None:
-    import buyer_contact
-    import buyer_screen_common as screen_common
-    import history_buyer_details
+    from . import buyer_contact
+    from . import buyer_screen_common as screen_common
+    from . import history_buyer_details
 
     screen_common.configure_page(page)
 

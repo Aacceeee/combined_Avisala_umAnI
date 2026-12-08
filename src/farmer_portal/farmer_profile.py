@@ -37,8 +37,8 @@ class FarmerProfile:
     location: str
     phone: str
     member_since: str
-    crop_preference: str
-    total_comparisons: int
+    crop_preference: str | None
+    total_comparisons: int | None
     user_id: str | None = None
     full_name_value: str | None = None
     phone_number_value: str | None = None
@@ -73,7 +73,7 @@ def _format_member_since(value: object) -> str:
     return "Not available"
 
 
-def _load_farmer_profile(supabase) -> FarmerProfile:
+def load_farmer_profile(supabase) -> FarmerProfile:
     if supabase is None:
         raise RuntimeError("No authenticated Supabase client is available.")
 
@@ -84,7 +84,18 @@ def _load_farmer_profile(supabase) -> FarmerProfile:
         raise RuntimeError("No authenticated user is available.")
 
     metadata = getattr(user, "user_metadata", None)
-    full_name = metadata.get("full_name") if isinstance(metadata, dict) else None
+    full_name = None
+    if isinstance(metadata, dict):
+        for field_name in ("full_name", "name", "preferred_name", "username"):
+            field_value = metadata.get(field_name)
+            if isinstance(field_value, str) and field_value.strip():
+                full_name = field_value.strip()
+                break
+    if not full_name:
+        email = getattr(user, "email", None)
+        if isinstance(email, str) and "@" in email:
+            full_name = email.split("@", 1)[0].strip()
+
     profile_response = (
         supabase.table("farmer_profiles")
         .select("phone_number,location,created_at")
@@ -114,8 +125,8 @@ def _load_farmer_profile(supabase) -> FarmerProfile:
         if isinstance(phone_number, str) and phone_number.strip()
         else "Not provided",
         member_since=_format_member_since(profile.get("created_at")),
-        crop_preference=PREVIEW_CROP_PREFERENCE,
-        total_comparisons=PREVIEW_TOTAL_COMPARISONS,
+        crop_preference=None,
+        total_comparisons=None,
         user_id=user_id,
         full_name_value=full_name_value,
         phone_number_value=phone_number,
@@ -449,15 +460,23 @@ def mobile_screen(
                                     controls=[
                                         _stat_chip(
                                             scale,
-                                            str(farmer.total_comparisons),
-                                            "Comparisons\nMade (preview)",
+                                            (
+                                                str(farmer.total_comparisons)
+                                                if farmer.total_comparisons is not None
+                                                else "—"
+                                            ),
+                                            "Comparisons\nMade",
                                             ft.Icons.BALANCE,
                                             compact=True,
                                         ),
                                         _stat_chip(
                                             scale,
-                                            farmer.crop_preference.split()[0],
-                                            "Crop\nPreference (preview)",
+                                            (
+                                                farmer.crop_preference.split()[0]
+                                                if farmer.crop_preference
+                                                else "—"
+                                            ),
+                                            "Crop\nPreference",
                                             ft.Icons.GRASS,
                                             compact=True,
                                         ),
@@ -491,8 +510,8 @@ def mobile_screen(
                                             _info_row(
                                                 scale,
                                                 ft.Icons.GRASS,
-                                                "Crop Preference (preview)",
-                                                farmer.crop_preference,
+                                                "Crop Preference",
+                                                farmer.crop_preference or "Not provided",
                                                 compact=True,
                                             ),
                                         ],
@@ -691,14 +710,22 @@ def desktop_screen(
                                     controls=[
                                         _stat_chip(
                                             scale,
-                                            str(farmer.total_comparisons),
-                                            "Comparisons\nMade (preview)",
+                                            (
+                                                str(farmer.total_comparisons)
+                                                if farmer.total_comparisons is not None
+                                                else "—"
+                                            ),
+                                            "Comparisons\nMade",
                                             ft.Icons.BALANCE,
                                         ),
                                         _stat_chip(
                                             scale,
-                                            farmer.crop_preference.split()[0],
-                                            "Crop\nPreference (preview)",
+                                            (
+                                                farmer.crop_preference.split()[0]
+                                                if farmer.crop_preference
+                                                else "—"
+                                            ),
+                                            "Crop\nPreference",
                                             ft.Icons.GRASS,
                                         ),
                                     ],
@@ -751,15 +778,20 @@ def desktop_screen(
                                         _info_row(
                                             scale,
                                             ft.Icons.GRASS,
-                                            "Crop Preference (preview)",
-                                            farmer.crop_preference,
+                                            "Crop Preference",
+                                            farmer.crop_preference or "Not provided",
                                         ),
                                         _divider(scale),
                                         _info_row(
                                             scale,
                                             ft.Icons.BALANCE,
-                                            "Total Comparisons (preview)",
-                                            f"{farmer.total_comparisons} comparison{'s' if farmer.total_comparisons != 1 else ''}",
+                                            "Total Comparisons",
+                                            (
+                                                f"{farmer.total_comparisons} comparison"
+                                                f"{'s' if farmer.total_comparisons != 1 else ''}"
+                                                if farmer.total_comparisons is not None
+                                                else "Not available"
+                                            ),
                                         ),
                                     ],
                                 ),
@@ -827,7 +859,7 @@ def main(
     def load_profile() -> None:
         nonlocal farmer, load_error
         try:
-            farmer = _load_farmer_profile(supabase)
+            farmer = load_farmer_profile(supabase)
         except Exception as error:
             logging.getLogger(__name__).warning(
                 "Farmer profile load failed (%s)",

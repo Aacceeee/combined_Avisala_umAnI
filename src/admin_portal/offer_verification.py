@@ -36,7 +36,7 @@ def _screen_heading(scale: float, *, compact: bool = False) -> ft.Column:
         spacing=2 * scale,
         controls=[
             ft.Text(
-                "Offer Verification",
+                "Offer Details",
                 size=(23 if compact else 28) * scale,
                 color="#FFFFFF",
                 font_family="Inter",
@@ -44,7 +44,7 @@ def _screen_heading(scale: float, *, compact: bool = False) -> ft.Column:
                 style=common.text_shadow(scale),
             ),
             ft.Text(
-                "Review buyer purchasing offers before approval.",
+                "Review offer details and current status.",
                 size=(12 if compact else 15) * scale,
                 color="#FFFFFF",
                 font_family="Inter",
@@ -103,8 +103,16 @@ def _divider(scale: float) -> ft.Container:
 
 
 def _status_badge(scale: float, label: str = "Pending Review") -> ft.Container:
+    if label in {"Verified", "Approved"}:
+        bgcolor, foreground, icon = "#B7E99B", "#173D12", ft.Icons.CHECK_CIRCLE
+    elif label == "Rejected":
+        bgcolor, foreground, icon = "#FFD1D1", "#8B0000", ft.Icons.CANCEL
+    elif label == "Needs Confirmation":
+        bgcolor, foreground, icon = "#F4D58C", "#704900", ft.Icons.ERROR_OUTLINE
+    else:
+        bgcolor, foreground, icon = "#F2D98A", "#593D05", ft.Icons.SCHEDULE
     return ft.Container(
-        bgcolor="#F2D98A",
+        bgcolor=bgcolor,
         border_radius=18 * scale,
         padding=ft.Padding.symmetric(horizontal=10 * scale, vertical=5 * scale),
         content=ft.Row(
@@ -112,11 +120,11 @@ def _status_badge(scale: float, label: str = "Pending Review") -> ft.Container:
             spacing=5 * scale,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
             controls=[
-                ft.Icon(ft.Icons.SCHEDULE, size=14 * scale, color="#593D05"),
+                ft.Icon(icon, size=14 * scale, color=foreground),
                 ft.Text(
                     label,
                     size=11 * scale,
-                    color="#593D05",
+                    color=foreground,
                     font_family="Inter",
                     weight=ft.FontWeight.W_600,
                     no_wrap=True,
@@ -170,6 +178,7 @@ def _offer_card(
     *,
     on_approve: Callable[[ft.ControlEvent], None] | None,
     on_return: Callable[[ft.ControlEvent], None] | None,
+    on_reject: Callable[[ft.ControlEvent], None] | None,
     compact: bool = False,
 ) -> ft.Container:
     side = 12 if compact else 18
@@ -211,7 +220,7 @@ def _offer_card(
                             font_family="Inter",
                             no_wrap=True,
                         ),
-                        _status_badge(scale),
+                        _status_badge(scale, offer.status),
                     ],
                 ),
             ],
@@ -220,35 +229,45 @@ def _offer_card(
         _section_title(scale, ft.Icons.DESCRIPTION, "Offer Details"),
         _detail_row(scale, "Buying Price", offer.buying_price),
         _detail_row(scale, "Accepted Quantity", offer.accepted_quantity),
-        _detail_row(scale, "Payment Conditions", offer.payment_conditions),
-        _detail_row(scale, "Requirements", offer.requirements or "Not specified"),
+        _detail_row(scale, "Payment Method", offer.payment_conditions or "Not specified"),
+        _detail_row(scale, "Requirements / Conditions", offer.requirements or "Not specified"),
         _divider(scale),
         _section_title(scale, ft.Icons.CALENDAR_MONTH, "Submission Information"),
         _detail_row(scale, "Date Submitted", offer.submitted_at),
     ]
     if offer.last_updated:
         children.append(_detail_row(scale, "Last Updated", offer.last_updated))
-    children.append(
-        ft.Row(
-            spacing=8 * scale,
-            controls=[
-                _review_action(
-                    scale,
-                    "Return for Correction",
-                    ft.Icons.REPLAY,
-                    on_return,
-                    primary=False,
-                ),
-                _review_action(
-                    scale,
-                    "Approve Offer",
-                    ft.Icons.CHECK_CIRCLE,
-                    on_approve,
-                    primary=True,
-                ),
-            ],
+    if offer.status_note:
+        children.append(_detail_row(scale, "Review Note", offer.status_note))
+    if offer.status in {"Pending Admin Verification", "Pending Verification"}:
+        children.append(
+            ft.Row(
+                spacing=5 * scale if compact else 8 * scale,
+                controls=[
+                    _review_action(
+                        scale,
+                        "Return" if compact else "Return for Correction",
+                        ft.Icons.REPLAY,
+                        on_return,
+                        primary=False,
+                    ),
+                    _review_action(
+                        scale,
+                        "Reject",
+                        ft.Icons.CANCEL,
+                        on_reject,
+                        primary=False,
+                    ),
+                    _review_action(
+                        scale,
+                        "Approve",
+                        ft.Icons.CHECK_CIRCLE,
+                        on_approve,
+                        primary=True,
+                    ),
+                ],
+            )
         )
-    )
     return ft.Container(
         bgcolor="#F1F1EC",
         border_radius=19 * scale,
@@ -343,17 +362,34 @@ def _other_pending_offers(
     pending_offers: Sequence[PendingOffer],
     current: PendingOffer | None,
 ) -> list[PendingOffer]:
+    pending = [
+        offer
+        for offer in pending_offers
+        if offer.status in {"Pending Admin Verification", "Pending Verification"}
+    ]
     if current is None:
-        return list(pending_offers)
+        return pending
+    if current.offer_id:
+        return [
+            offer
+            for offer in pending
+            if offer.offer_id != current.offer_id
+        ]
     if current.buyer_identifier:
         current_identifier = current.buyer_identifier.strip().casefold()
         return [
             offer
-            for offer in pending_offers
-            if offer.buyer_identifier is None
-            or offer.buyer_identifier.strip().casefold() != current_identifier
+            for offer in pending
+            if (
+                offer.buyer_identifier is None
+                or offer.buyer_identifier.strip().casefold() != current_identifier
+            )
         ]
-    return [offer for offer in pending_offers if offer is not current]
+    return [
+        offer
+        for offer in pending
+        if offer is not current
+    ]
 
 
 def _estimated_details_panel_height(
@@ -382,6 +418,9 @@ def _estimated_details_panel_height(
     ]
     if current.last_updated:
         detail_values.append(current.last_updated)
+        natural_height += 21 * scale
+    if current.status_note:
+        detail_values.append(current.status_note)
         natural_height += 21 * scale
 
     extra_lines = sum(
@@ -530,15 +569,23 @@ def mobile_screen(
     on_back: Callable[[ft.ControlEvent], None] | None = None,
     on_approve: Callable[[ft.ControlEvent], None] | None = None,
     on_return: Callable[[ft.ControlEvent], None] | None = None,
+    on_reject: Callable[[ft.ControlEvent], None] | None = None,
     on_view_all: Callable[[ft.ControlEvent], None] | None = None,
     on_select: Callable[[PendingOffer], Callable[[ft.ControlEvent], None]] | None = None,
     current_offer: PendingOffer | None = None,
+    on_dashboard: Callable[[ft.ControlEvent], None] | None = None,
+    on_buyers: Callable[[ft.ControlEvent], None] | None = None,
+    on_offers: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Stack:
     current = current_offer or (pending_offers[0] if pending_offers else None)
     other_offers = _other_pending_offers(pending_offers, current)
+    pending_count = sum(
+        offer.status in {"Pending Admin Verification", "Pending Verification"}
+        for offer in pending_offers
+    )
     panel_content: list[ft.Control] = [
         _screen_heading(scale, compact=True),
-        _pending_summary(scale, len(pending_offers)),
+        _pending_summary(scale, pending_count),
     ]
     if current:
         panel_content.append(
@@ -547,6 +594,7 @@ def mobile_screen(
                 current,
                 on_approve=on_approve,
                 on_return=on_return,
+                on_reject=on_reject,
                 compact=True,
             )
         )
@@ -563,7 +611,7 @@ def mobile_screen(
 
     panel_top = 160 * scale
     if current:
-        max_panel_height = FRAME_HEIGHT * scale - panel_top - 18 * scale
+        max_panel_height = FRAME_HEIGHT * scale - panel_top - 84 * scale
         panel_height = min(
             max_panel_height,
             _estimated_details_panel_height(
@@ -576,7 +624,7 @@ def mobile_screen(
         )
     else:
         panel_height = min(
-            FRAME_HEIGHT * scale - panel_top - 18 * scale,
+            FRAME_HEIGHT * scale - panel_top - 84 * scale,
             320 * scale,
         )
 
@@ -607,6 +655,17 @@ def mobile_screen(
                     controls=panel_content,
                 ),
             ),
+            ft.Container(
+                left=(FRAME_WIDTH - 297) / 2 * scale,
+                top=782 * scale,
+                content=common.mobile_navigation(
+                    scale,
+                    active="Offers",
+                    on_dashboard=on_dashboard,
+                    on_buyers=on_buyers,
+                    on_offers=on_offers,
+                ),
+            ),
         ],
     )
 
@@ -619,6 +678,7 @@ def desktop_screen(
     on_back: Callable[[ft.ControlEvent], None] | None = None,
     on_approve: Callable[[ft.ControlEvent], None] | None = None,
     on_return: Callable[[ft.ControlEvent], None] | None = None,
+    on_reject: Callable[[ft.ControlEvent], None] | None = None,
     on_view_all: Callable[[ft.ControlEvent], None] | None = None,
     on_select: Callable[[PendingOffer], Callable[[ft.ControlEvent], None]] | None = None,
     current_offer: PendingOffer | None = None,
@@ -641,6 +701,10 @@ def desktop_screen(
     panel_top = 119 * scale
     current = current_offer or (pending_offers[0] if pending_offers else None)
     other_offers = _other_pending_offers(pending_offers, current)
+    pending_count = sum(
+        offer.status in {"Pending Admin Verification", "Pending Verification"}
+        for offer in pending_offers
+    )
     if current:
         max_panel_height = height - panel_top - 40 * scale
         panel_height = min(
@@ -669,7 +733,7 @@ def desktop_screen(
                 ),
             ],
         ),
-        _pending_summary(scale, len(pending_offers)),
+        _pending_summary(scale, pending_count),
     ]
     if current:
         panel_controls.extend(
@@ -679,6 +743,7 @@ def desktop_screen(
                     current,
                     on_approve=on_approve,
                     on_return=on_return,
+                    on_reject=on_reject,
                 ),
                 _pending_list(
                     scale,

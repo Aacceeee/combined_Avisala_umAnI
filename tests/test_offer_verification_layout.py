@@ -94,7 +94,7 @@ def test_populated_panel_fits_available_height_and_preserves_offer_details(
         )
     }
 
-    max_height = 674 if layout == "mobile" else 741
+    max_height = 608 if layout == "mobile" else 741
     expected_short_height = 500 if layout == "mobile" else 540
     short_panel = _panel(
         _screen(layout, _offer("Cash on delivery", "Clean and dry palay")),
@@ -102,12 +102,15 @@ def test_populated_panel_fits_available_height_and_preserves_offer_details(
     )
     assert short_panel.height == pytest.approx(expected_short_height)
     assert short_panel.height <= panel.height <= max_height
-    assert displayed_values["Payment Conditions:"].value == payment_conditions
-    assert displayed_values["Requirements:"].value == requirements
-    assert displayed_values["Payment Conditions:"].max_lines is None
-    assert displayed_values["Requirements:"].max_lines is None
-    assert displayed_values["Payment Conditions:"].overflow != ft.TextOverflow.ELLIPSIS
-    assert displayed_values["Requirements:"].overflow != ft.TextOverflow.ELLIPSIS
+    assert displayed_values["Payment Method:"].value == payment_conditions
+    assert displayed_values["Requirements / Conditions:"].value == requirements
+    assert displayed_values["Payment Method:"].max_lines is None
+    assert displayed_values["Requirements / Conditions:"].max_lines is None
+    assert displayed_values["Payment Method:"].overflow != ft.TextOverflow.ELLIPSIS
+    assert (
+        displayed_values["Requirements / Conditions:"].overflow
+        != ft.TextOverflow.ELLIPSIS
+    )
 
 
 @pytest.mark.parametrize("layout", ["mobile", "desktop"])
@@ -127,8 +130,9 @@ def test_review_actions_remain_in_single_scrollable_panel(layout: str) -> None:
         for control in _walk(panel.content.controls[2])
         if isinstance(control, ft.Text)
     }
-    assert "Return for Correction" in card_text
-    assert "Approve Offer" in card_text
+    assert ("Return" if layout == "mobile" else "Return for Correction") in card_text
+    assert "Reject" in card_text
+    assert "Approve" in card_text
 
 
 @pytest.mark.parametrize("layout", ["mobile", "desktop"])
@@ -141,6 +145,24 @@ def test_panel_grows_with_other_pending_offers_then_caps_to_available_height(
     three_offers = _panel(_screen(layout, current, other_count=2), layout)
     many_offers = _panel(_screen(layout, current, other_count=20), layout)
 
-    max_height = 674 if layout == "mobile" else 741
+    max_height = 608 if layout == "mobile" else 741
     assert one_offer.height < two_offers.height < three_offers.height
     assert many_offers.height == pytest.approx(max_height)
+
+
+def test_mobile_offer_details_keep_bottom_navigation_functional() -> None:
+    calls = []
+    screen = offer_verification.mobile_screen(
+        1,
+        [_offer("Cash upon weighing", "Dry palay")],
+        on_dashboard=lambda _event: calls.append("Dashboard"),
+        on_buyers=lambda _event: calls.append("Buyers"),
+        on_offers=lambda _event: calls.append("Offers"),
+    )
+    navigation = screen.controls[-1].content
+    tabs = navigation.content.controls
+
+    for tab in tabs:
+        tab.on_click(None)
+
+    assert calls == ["Dashboard", "Buyers", "Offers"]
