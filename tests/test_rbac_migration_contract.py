@@ -239,7 +239,11 @@ def test_signup_restrictions_remain_farmer_and_buyer_only() -> None:
     ).read_text(encoding="utf-8")
 
     assert "handle_new_user" not in g5
-    assert 'role === "admin" || role === "auditor" ? "farmer" : role' in edge
+    normalized_edge = " ".join(edge.split())
+    assert (
+        'const signupRole = role === "admin" || role === "auditor" ? "farmer" : role;'
+        in normalized_edge
+    )
     assert "inviteUserByEmail" in edge
 
 
