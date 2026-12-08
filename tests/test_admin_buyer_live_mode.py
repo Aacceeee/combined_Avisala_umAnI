@@ -18,6 +18,7 @@ from admin_portal import (
     common,
     data,
     dashboard,
+    edit_buyer as edit_buyer_screen,
     login,
     offer_management,
     offer_verification,
@@ -104,6 +105,7 @@ def captured_screens(monkeypatch):
     captured = {
         "buyer_lists": [],
         "buyer_details": [],
+        "edit_buyer": [],
         "offer_actions": [],
         "managed_offers": [],
         "pending_offers": [],
@@ -132,6 +134,12 @@ def captured_screens(monkeypatch):
         captured["buyer_details"].append({"buyer": buyer, **kwargs})
         return ft.Container()
 
+    def show_edit_buyer(_width, _height, buyer, state, **kwargs):
+        captured["edit_buyer"].append(
+            {"buyer": buyer, "state": state, **kwargs}
+        )
+        return ft.Container()
+
     def show_offer_actions(*_args, **kwargs):
         captured["offer_actions"].append(
             {"offers": list(_args[2]), **kwargs}
@@ -149,6 +157,7 @@ def captured_screens(monkeypatch):
     monkeypatch.setattr(buyers, "desktop_screen", show_buyers)
     monkeypatch.setattr(dashboard, "desktop_screen", show_dashboard)
     monkeypatch.setattr(buyer_details, "desktop_screen", show_buyer_details)
+    monkeypatch.setattr(edit_buyer_screen, "desktop_screen", show_edit_buyer)
     monkeypatch.setattr(offer_verification, "desktop_screen", show_offer_actions)
     monkeypatch.setattr(offer_management, "desktop_screen", show_managed_offers)
     monkeypatch.setattr(
@@ -492,7 +501,7 @@ def test_preview_buyer_review_still_updates_in_memory(
     assert "in this preview" in _feedback_text(page)
 
 
-def test_live_edit_remains_blocked_without_update_calls(
+def test_live_edit_opens_form_and_saves_buyer_details(
     monkeypatch, captured_screens
 ) -> None:
     database = FakeSupabase(_rpc_record())
@@ -502,7 +511,15 @@ def test_live_edit_remains_blocked_without_update_calls(
 
         def update_buyer(self, previous, updated):
             self.update_calls += 1
-            raise AssertionError("Live update must not be attempted")
+            database.record.update(
+                {
+                    "business_name": updated.business_name,
+                    "business_type": updated.business_type,
+                    "address": updated.address,
+                    "contact_number": updated.contact_number,
+                    "email": updated.email,
+                }
+            )
 
     repository = TrackingRepository(database)
     page = FakePage()
@@ -510,10 +527,52 @@ def test_live_edit_remains_blocked_without_update_calls(
     callbacks = captured_screens["buyer_details"][-1]
 
     callbacks["on_edit"](None)
-    assert "not available yet" in _feedback_text(page)
+    edit_view = captured_screens["edit_buyer"][-1]
+    assert edit_view["include_settings"] is False
+    assert edit_view["buyer"].business_name == "Pili Rice Mill"
 
-    assert repository.update_calls == 0
-    assert database.calls == [("admin_list_buyers", None)]
+    edit_view["state"].business_name = "Updated Rice Mill"
+    edit_view["state"].business_type = "Palay Trader"
+    edit_view["state"].address = "Updated address"
+    edit_view["state"].contact_number = "09987654321"
+    edit_view["state"].email = "updated@example.com"
+    edit_view["on_save"](None)
+
+    assert repository.update_calls == 1
+    assert database.list_calls == 2
+    updated_buyer = captured_screens["buyer_details"][-1]["buyer"]
+    assert updated_buyer.business_name == "Updated Rice Mill"
+    assert updated_buyer.business_type == "Palay Trader"
+    assert updated_buyer.address == "Updated address"
+    assert updated_buyer.contact_number == "09987654321"
+    assert updated_buyer.email == "updated@example.com"
+    assert "details updated" in _feedback_text(page)
+
+
+def test_failed_live_edit_preserves_edit_form_and_reports_failure(
+    monkeypatch, captured_screens
+) -> None:
+    database = FakeSupabase(_rpc_record())
+
+    class FailingRepository(SupabaseBuyerRepository):
+        def update_buyer(self, _previous, _updated):
+            raise RuntimeError("The update function is unavailable.")
+
+    page = FakePage()
+    login.main(
+        page,
+        initial_view="buyer_details",
+        repository=FailingRepository(database),
+    )
+    captured_screens["buyer_details"][-1]["on_edit"](None)
+    edit_view = captured_screens["edit_buyer"][-1]
+    edit_view["state"].business_name = "Unsaved Name"
+    edit_view["on_save"](None)
+
+    assert database.list_calls == 1
+    assert len(captured_screens["buyer_details"]) == 1
+    assert len(captured_screens["edit_buyer"]) == 1
+    assert "could not be updated" in _feedback_text(page)
 
 
 @pytest.mark.parametrize(

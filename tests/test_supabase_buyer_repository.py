@@ -336,11 +336,76 @@ def test_list_buyers_maps_offer_statuses(
     assert buyer.offer_status == expected_status
 
 
-def test_add_and_update_are_explicitly_unsupported() -> None:
+def test_add_buyer_remains_unsupported() -> None:
     repository = SupabaseBuyerRepository(_client_with_records([]))
     buyer = AdminBuyer("Buyer", "Other", True, "No Offer")
 
     with pytest.raises(NotImplementedError, match="Adding buyers"):
         repository.add_buyer(buyer)
-    with pytest.raises(NotImplementedError, match="Updating buyers"):
-        repository.update_buyer(buyer, buyer)
+
+
+def test_update_buyer_invokes_admin_function_with_profile_fields() -> None:
+    client = _client_with_records([])
+    client.functions.invoke.return_value = {"status": "success"}
+    previous = AdminBuyer(
+        "Old Rice Mill",
+        "Rice Mill",
+        True,
+        "No Offer",
+        address="Old address",
+        contact_number="09123456789",
+        email="old@example.com",
+        buyer_profile_id="buyer-profile-id",
+    )
+    updated = AdminBuyer(
+        "New Rice Mill",
+        "Palay Trader",
+        True,
+        "No Offer",
+        address="New address",
+        contact_number="09987654321",
+        email="new@example.com",
+        buyer_profile_id="buyer-profile-id",
+    )
+
+    SupabaseBuyerRepository(client).update_buyer(previous, updated)
+
+    client.functions.invoke.assert_called_once_with(
+        "admin-update-buyer",
+        {
+            "body": {
+                "buyer_profile_id": "buyer-profile-id",
+                "business_name": "New Rice Mill",
+                "business_type": "Palay Trader",
+                "address": "New address",
+                "contact_number": "09987654321",
+                "email": "new@example.com",
+            },
+            "responseType": "json",
+        },
+    )
+
+
+def test_update_buyer_rejects_invalid_input_without_calling_function() -> None:
+    client = _client_with_records([])
+    previous = AdminBuyer(
+        "Buyer",
+        "Other",
+        True,
+        "No Offer",
+        email="buyer@example.com",
+        buyer_profile_id="buyer-profile-id",
+    )
+    updated = AdminBuyer(
+        "Buyer",
+        "Other",
+        True,
+        "No Offer",
+        email="invalid-email",
+        buyer_profile_id="buyer-profile-id",
+    )
+
+    with pytest.raises(ValueError, match="valid email"):
+        SupabaseBuyerRepository(client).update_buyer(previous, updated)
+
+    client.functions.invoke.assert_not_called()

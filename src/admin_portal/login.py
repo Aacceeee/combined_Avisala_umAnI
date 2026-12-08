@@ -772,13 +772,13 @@ def main(
         return lambda _event: show_buyer_details(buyer)
 
     def on_edit_buyer(_event: ft.ControlEvent) -> None:
-        if live_buyer_mode:
+        buyer = current_buyer["value"]
+        if buyer is None:
             common.show_feedback(
                 page,
-                "Editing Supabase buyer records is not available yet.",
+                "Select a buyer before editing details.",
             )
             return
-        buyer = current_buyer["value"]
         edit_buyer_state["value"] = BuyerRegistrationState(
             business_name=buyer.business_name,
             business_type=buyer.business_type,
@@ -806,13 +806,10 @@ def main(
         render()
 
     def on_save_edit_buyer(_event: ft.ControlEvent) -> None:
-        if live_buyer_mode:
-            common.show_feedback(
-                page,
-                "Editing Supabase buyer records is not available yet.",
-            )
-            return
         buyer = current_buyer["value"]
+        if buyer is None:
+            common.show_feedback(page, "No buyer is selected.")
+            return
         form = edit_buyer_state["value"]
         values = (form.business_name.strip(), form.business_type.strip(), form.address.strip(),
                   form.contact_number.strip(), form.email.strip())
@@ -842,16 +839,47 @@ def main(
         except ValueError as error:
             common.show_feedback(page, str(error))
             return
-        refresh_buyers()
-        current_buyer["value"] = updated
-        account_preview.set_buyer_verification(
-            buyer.email,
-            updated.buyer_verification_status,
-            updated.buyer_verification_reason,
-        )
+        except Exception:
+            common.show_feedback(
+                page,
+                "Buyer details could not be updated. Please try again.",
+            )
+            return
+        try:
+            refresh_buyers()
+        except Exception:
+            current_buyer["value"] = updated
+            current_view["name"] = "buyer_details"
+            render()
+            common.show_feedback(
+                page,
+                "Buyer details were saved, but the buyer list could not be refreshed.",
+            )
+            return
+        if live_buyer_mode:
+            current_buyer["value"] = next(
+                (
+                    item
+                    for item in buyers
+                    if item.buyer_profile_id == buyer.buyer_profile_id
+                ),
+                updated,
+            )
+        else:
+            current_buyer["value"] = updated
+            account_preview.set_buyer_verification(
+                buyer.email,
+                updated.buyer_verification_status,
+                updated.buyer_verification_reason,
+            )
         current_view["name"] = "buyer_details"
         render()
-        common.show_feedback(page, f"{updated.business_name} details updated in this preview.")
+        message = (
+            f"{current_buyer['value'].business_name} details updated."
+            if live_buyer_mode
+            else f"{updated.business_name} details updated in this preview."
+        )
+        common.show_feedback(page, message)
 
     def on_deactivate_buyer(_event: ft.ControlEvent) -> None:
         buyer = current_buyer["value"]
@@ -1679,6 +1707,7 @@ def main(
                 on_type_change=on_edit_buyer_type_change,
                 on_setting=on_edit_buyer_setting,
                 on_save=on_save_edit_buyer,
+                include_settings=not live_buyer_mode,
                 on_dashboard=on_dashboard,
                 on_buyers=on_buyers,
                 on_offers=on_offers_navigation,

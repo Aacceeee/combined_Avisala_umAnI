@@ -314,6 +314,37 @@ class SupabaseBuyerRepository:
         )
 
     def update_buyer(self, previous: AdminBuyer, updated: AdminBuyer) -> None:
-        raise NotImplementedError(
-            "Updating buyers through Supabase is not supported by the current RPC."
+        buyer_profile_id = previous.buyer_profile_id
+        if not buyer_profile_id or updated.buyer_profile_id != buyer_profile_id:
+            raise ValueError("A buyer profile ID is required to update buyer details.")
+
+        values = {
+            "business_name": updated.business_name.strip(),
+            "business_type": updated.business_type.strip(),
+            "address": updated.address.strip(),
+            "contact_number": updated.contact_number.strip(),
+            "email": updated.email.strip(),
+        }
+        if not all(values.values()):
+            raise ValueError("Complete all required buyer information.")
+        email_parts = values["email"].rsplit("@", 1)
+        if len(email_parts) != 2 or not email_parts[0] or "." not in email_parts[1]:
+            raise ValueError("Enter a valid email address.")
+
+        result = self._supabase.functions.invoke(
+            "admin-update-buyer",
+            {
+                "body": {
+                    "buyer_profile_id": buyer_profile_id,
+                    **values,
+                },
+                "responseType": "json",
+            },
         )
+        if not isinstance(result, Mapping) or result.get("status") != "success":
+            message = (
+                result.get("message")
+                if isinstance(result, Mapping)
+                else None
+            )
+            raise RuntimeError(message or "Buyer details could not be updated.")
