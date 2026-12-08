@@ -117,7 +117,7 @@ def captured_screens(monkeypatch):
     monkeypatch.setattr(
         reauthentication,
         "require_recent_authentication",
-        lambda _page, _supabase, on_verified, _on_failure: on_verified(),
+        lambda _page, _supabase, on_verified, _on_failure, **_kwargs: on_verified(),
     )
 
     monkeypatch.setattr(
@@ -261,6 +261,11 @@ def _walk_controls(control):
         yield from _walk_controls(content)
     for child in getattr(control, "controls", None) or []:
         yield from _walk_controls(child)
+    for row in getattr(control, "rows", None) or []:
+        for cell in row.cells:
+            cell_content = getattr(cell, "content", None)
+            if cell_content is not None:
+                yield from _walk_controls(cell_content)
 
 
 @pytest.mark.parametrize("layout", ["mobile", "desktop"])
@@ -350,11 +355,379 @@ def test_user_management_screen_displays_authorized_account_records() -> None:
                 "full_name": "Admin User",
                 "is_active": True,
                 "role_keys": ["admin"],
+                "verification_status": None,
             }
         ],
     )
 
     assert isinstance(screen, ft.Container)
+    assert any(isinstance(control, ft.DataTable) for control in _walk_controls(screen))
+    assert any(
+        isinstance(control, ft.Text) and control.value == "Not applicable"
+        for control in _walk_controls(screen)
+    )
+
+
+def test_user_management_mobile_displays_accounts_as_verification_cards() -> None:
+    screen = user_management.screen(
+        390,
+        844,
+        users=[
+            {
+                "user_id": "buyer-1",
+                "email": "buyer@example.com",
+                "username": "buyer",
+                "full_name": "Buyer User",
+                "is_active": False,
+                "role_keys": ["buyer"],
+                "verification_status": "Pending Verification",
+            }
+        ],
+    )
+    controls = list(_walk_controls(screen))
+    texts = [
+        control.value for control in controls if isinstance(control, ft.Text)
+    ]
+
+    assert not any(isinstance(control, ft.DataTable) for control in controls)
+    assert "Role: Buyer" in texts
+    assert "Account: Inactive" in texts
+    assert "Buyer verification: Pending Verification" in texts
+
+
+@pytest.mark.parametrize("layout", ["mobile", "desktop"])
+def test_user_management_invitation_fields_follow_selected_role(layout: str) -> None:
+    invited = []
+    page = FakePage()
+    width = 390 if layout == "mobile" else 1366
+    screen = user_management.screen(
+        width,
+        900,
+        users=[],
+        page=page,
+        on_create=invited.append,
+    )
+
+    controls = list(_walk_controls(screen))
+    role = next(
+        control
+        for control in controls
+        if isinstance(control, ft.Dropdown) and control.label == "Role"
+    )
+
+    def visible_labels() -> set[str]:
+        return {
+            control.label
+            for control in _walk_controls(screen)
+            if isinstance(control, ft.TextField)
+        }
+
+    assert visible_labels() == {
+        "Email",
+        "Username",
+        "Full Name",
+        "Phone Number (optional)",
+        "Location (optional)",
+    }
+
+    role.value = "buyer"
+    role.on_select(None)
+    assert visible_labels() == {
+        "Email",
+        "Username",
+        "Full Name",
+        "Business Name",
+        "Business Address",
+        "Contact Number",
+    }
+    buyer_fields = {
+        control.label: control
+        for control in _walk_controls(screen)
+        if isinstance(control, ft.TextField)
+    }
+    buyer_fields["Business Name"].value = "Temporary value"
+    buyer_type = next(
+        control
+        for control in _walk_controls(screen)
+        if isinstance(control, ft.Dropdown) and control.label == "Business Type"
+    )
+    assert buyer_type in _walk_controls(screen)
+
+    role.value = "auditor"
+    role.on_select(None)
+    assert visible_labels() == {"Email", "Username", "Full Name"}
+    assert buyer_fields["Business Name"].value == ""
+    assert buyer_type not in _walk_controls(screen)
+
+    role.value = "admin"
+    role.on_select(None)
+    assert visible_labels() == {"Email", "Username", "Full Name"}
+    assert buyer_fields["Business Name"].value == ""
+
+    fields = {
+        control.label: control
+        for control in _walk_controls(screen)
+        if isinstance(control, ft.TextField)
+    }
+    fields["Email"].value = "new-admin@example.com"
+    fields["Username"].value = "new_admin"
+    fields["Full Name"].value = "New Admin"
+    next(
+        control
+        for control in _walk_controls(screen)
+        if isinstance(control, ft.Button) and control.content == "Send invitation"
+    ).on_click(None)
+
+    assert invited == []
+    assert len(page.dialogs) == 1
+    confirm = next(
+        action
+        for action in page.dialogs[0].actions
+        if isinstance(action, ft.Button) and action.content == "Confirm"
+    )
+    confirm.on_click(None)
+    assert invited == [
+        {
+            "email": "new-admin@example.com",
+            "username": "new_admin",
+            "full_name": "New Admin",
+            "role": "admin",
+        }
+    ]
+
+
+def test_user_management_submits_only_buyer_profile_fields() -> None:
+    invited = []
+    screen = user_management.screen(
+        1366,
+        900,
+        users=[],
+        on_create=invited.append,
+    )
+    controls = list(_walk_controls(screen))
+    role = next(
+        control
+        for control in controls
+        if isinstance(control, ft.Dropdown) and control.label == "Role"
+    )
+    role.value = "buyer"
+    role.on_select(None)
+
+    fields = {
+        control.label: control
+        for control in _walk_controls(screen)
+        if isinstance(control, ft.TextField)
+    }
+    for label, value in {
+        "Email": "buyer@example.com",
+        "Username": "pili_buyer",
+        "Full Name": "Pat Buyer",
+        "Business Name": "Pili Rice Mill",
+        "Business Address": "123 Main Street, Pili",
+        "Contact Number": "09123456789",
+    }.items():
+        fields[label].value = value
+    next(
+        control
+        for control in _walk_controls(screen)
+        if isinstance(control, ft.Dropdown) and control.label == "Business Type"
+    ).value = "Rice Mill"
+    next(
+        control
+        for control in _walk_controls(screen)
+        if isinstance(control, ft.Button) and control.content == "Send invitation"
+    ).on_click(None)
+
+    assert invited == [
+        {
+            "email": "buyer@example.com",
+            "username": "pili_buyer",
+            "full_name": "Pat Buyer",
+            "role": "buyer",
+            "business_name": "Pili Rice Mill",
+            "business_type": "Rice Mill",
+            "address": "123 Main Street, Pili",
+            "contact_number": "09123456789",
+        }
+    ]
+
+
+def test_user_management_password_reset_action_targets_the_selected_account() -> None:
+    reset_users = []
+    screen = user_management.screen(
+        1366,
+        900,
+        users=[
+            {
+                "user_id": "user-1",
+                "email": "farmer@example.com",
+                "username": "farmer",
+                "full_name": "Farmer User",
+                "is_active": True,
+                "role_keys": ["farmer"],
+            }
+        ],
+        on_reset_password=reset_users.append,
+    )
+
+    reset_button = next(
+        control
+        for control in _walk_controls(screen)
+        if isinstance(control, ft.TextButton)
+        and control.content == "Send password reset"
+    )
+    assert not reset_button.disabled
+
+    reset_button.on_click(None)
+
+    assert reset_users == ["user-1"]
+
+
+def test_user_management_disables_password_reset_without_email_address() -> None:
+    screen = user_management.screen(
+        1366,
+        900,
+        users=[{"user_id": "user-1", "role_keys": ["farmer"], "is_active": True}],
+        on_reset_password=lambda _user_id: None,
+    )
+
+    reset_button = next(
+        control
+        for control in _walk_controls(screen)
+        if isinstance(control, ft.TextButton)
+        and control.content == "Send password reset"
+    )
+
+    assert reset_button.disabled
+
+
+def test_user_management_wires_creation_activation_and_role_callbacks() -> None:
+    created_accounts = []
+    active_changes = []
+    assigned_roles = []
+    revoked_roles = []
+    screen = user_management.screen(
+        1366,
+        900,
+        users=[
+            {
+                "user_id": "admin-2",
+                "email": "second-admin@example.com",
+                "username": "second_admin",
+                "full_name": "Second Admin",
+                "is_active": True,
+                "role_keys": ["admin"],
+            }
+        ],
+        on_create=created_accounts.append,
+        on_set_active=lambda user_id, active: active_changes.append(
+            (user_id, active)
+        ),
+        on_assign_role=lambda user_id, role: assigned_roles.append(
+            (user_id, role)
+        ),
+        on_revoke_role=lambda user_id, role: revoked_roles.append(
+            (user_id, role)
+        ),
+        on_reset_password=lambda _user_id: None,
+    )
+    controls = list(_walk_controls(screen))
+    for control in controls:
+        if isinstance(control, ft.TextField):
+            control.value = {
+                "Email": "new-farmer@example.com",
+                "Username": "new_farmer",
+                "Full Name": "New Farmer",
+            }.get(control.label, "")
+
+    next(
+        control
+        for control in controls
+        if isinstance(control, ft.Button)
+        and control.content == "Send invitation"
+    ).on_click(None)
+    role_selector = next(
+        control
+        for control in controls
+        if isinstance(control, ft.Dropdown)
+        and control.label == "Role to modify"
+    )
+    role_selector.value = "auditor"
+    next(
+        control
+        for control in controls
+        if isinstance(control, ft.TextButton)
+        and control.content == "Assign role"
+    ).on_click(None)
+    next(
+        control
+        for control in controls
+        if isinstance(control, ft.TextButton)
+        and control.content == "Revoke role"
+    ).on_click(None)
+    next(
+        control
+        for control in controls
+        if isinstance(control, ft.TextButton)
+        and control.content == "Deactivate"
+    ).on_click(None)
+
+    assert created_accounts[0]["email"] == "new-farmer@example.com"
+    assert created_accounts[0]["role"] == "farmer"
+    assert assigned_roles == [("admin-2", "auditor")]
+    assert revoked_roles == [("admin-2", "auditor")]
+    assert active_changes == [("admin-2", False)]
+
+
+def test_user_management_does_not_render_empty_list_after_load_failure() -> None:
+    screen = user_management.screen(
+        1366,
+        900,
+        users=[],
+        error="The account-list database function failed.",
+    )
+    texts = [
+        control.value
+        for control in _walk_controls(screen)
+        if isinstance(control, ft.Text)
+    ]
+
+    assert "The account-list database function failed." in texts
+    assert not any("No account records were returned." == text for text in texts)
+    assert any("unavailable until the load error" in text for text in texts)
+
+
+def test_user_management_confirms_sensitive_account_actions() -> None:
+    page = FakePage()
+    changes = []
+    screen = user_management.screen(
+        1366,
+        900,
+        page=page,
+        users=[
+            {
+                "user_id": "user-1",
+                "email": "farmer@example.com",
+                "username": "farmer",
+                "full_name": "Farmer User",
+                "is_active": True,
+                "role_keys": ["farmer"],
+            }
+        ],
+        on_set_active=lambda user_id, active: changes.append((user_id, active)),
+    )
+    deactivate = next(
+        control
+        for control in _walk_controls(screen)
+        if isinstance(control, ft.TextButton) and control.content == "Deactivate"
+    )
+
+    deactivate.on_click(None)
+
+    assert changes == []
+    assert len(page.dialogs) == 1
+    page.dialogs[0].actions[1].on_click(None)
+    assert changes == [("user-1", False)]
 
 
 @pytest.mark.parametrize("layout", ["mobile", "desktop"])

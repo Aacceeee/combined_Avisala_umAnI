@@ -17,9 +17,11 @@ def require_recent_authentication(
     supabase: Any,
     on_verified: Callable[[], None],
     on_failure: Callable[[str], None],
+    *,
+    purpose: str = "this sensitive action",
 ) -> None:
     password_field = ft.TextField(
-        label="Current password",
+        label="Current Admin password",
         password=True,
         can_reveal_password=False,
         autofocus=True,
@@ -58,8 +60,17 @@ def require_recent_authentication(
     page.show_dialog(
         ft.AlertDialog(
             modal=True,
-            title=ft.Text("Verify your identity"),
-            content=password_field,
+            title=ft.Text("Confirm your Admin identity"),
+            content=ft.Column(
+                tight=True,
+                spacing=12,
+                controls=[
+                    ft.Text(
+                        f"Enter your current Admin password to authorize {purpose}."
+                    ),
+                    password_field,
+                ],
+            ),
             actions=[
                 ft.TextButton("Cancel", on_click=close_dialog),
                 ft.TextButton("Continue", on_click=verify_identity),

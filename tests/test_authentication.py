@@ -17,12 +17,13 @@ from farmer_portal import account_preview
 
 
 class FakeAuth:
-    def __init__(self, response=None, error=None) -> None:
+    def __init__(self, response=None, error=None, events=None) -> None:
         self.response = response
         self.error = error
         self.sign_in_payload = None
         self.sign_out_options = []
         self.get_user_response = response
+        self.events = events if events is not None else []
 
     def sign_in_with_password(self, payload):
         self.sign_in_payload = payload
@@ -35,6 +36,7 @@ class FakeAuth:
 
     def sign_out(self, options=None):
         self.sign_out_options.append(options)
+        self.events.append(("sign_out", options))
 
 
 class FakeAuthError(Exception):
@@ -46,19 +48,27 @@ class FakeAuthError(Exception):
 
 class FakeSupabase:
     def __init__(self, *, role="farmer", active=True, auth_error=None) -> None:
+        self.events = []
         self.auth = FakeAuth(
             response=SimpleNamespace(
                 user=SimpleNamespace(id="user-1", email="user-1@example.com")
             ),
             error=auth_error,
+            events=self.events,
         )
         self.role = role
         self.active = active
         self.rpc_calls = []
+        self.revoke_error = None
 
     def rpc(self, name, parameters=None):
         self.rpc_calls.append((name, parameters))
-        if name == "current_user_access_status":
+        self.events.append(("rpc", name, parameters))
+        if name == "revoke_current_auth_session" and self.revoke_error is not None:
+            raise self.revoke_error
+        if name == "revoke_current_auth_session":
+            result = SimpleNamespace(data=True)
+        elif name == "current_user_access_status":
             result = SimpleNamespace(
                 data=[{"role_key": self.role, "is_active": self.active}]
             )
@@ -132,6 +142,22 @@ def test_logout_clears_the_current_device_session() -> None:
     logout_user(supabase)
 
     assert supabase.auth.sign_out_options == [{"scope": "local"}]
+    assert supabase.events == [
+        ("rpc", "revoke_current_auth_session", {}),
+        ("sign_out", {"scope": "local"}),
+    ]
+
+
+def test_logout_clears_local_session_when_server_revocation_fails() -> None:
+    supabase = FakeSupabase()
+    supabase.revoke_error = RuntimeError("sensitive session detail")
+
+    with pytest.raises(RuntimeError) as raised:
+        logout_user(supabase)
+
+    assert str(raised.value) == "The server session revocation could not be confirmed."
+    assert "sensitive session detail" not in str(raised.value)
+    assert supabase.auth.sign_out_options == [{"scope": "local"}]
 
 
 def test_reauthentication_verifies_the_current_user_again() -> None:
@@ -196,5 +222,5 @@ def test_local_supabase_auth_has_password_floor_token_expiry_and_throttling() ->
         '"password_requirements": "lower_upper_letters_digits_symbols"'
         in config_text
     )
-    assert configured_integer("jwt_expiry") > 0
+    assert 0 < configured_integer("jwt_expiry") <= 3600
     assert configured_integer("sign_in_sign_ups") > 0

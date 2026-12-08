@@ -18,6 +18,18 @@ G5_MIGRATION = (
     / "migrations"
     / "20261211000000_implement_rbac_g5_g7.sql"
 )
+G3_MIGRATION = (
+    Path(__file__).resolve().parents[1]
+    / "supabase"
+    / "migrations"
+    / "20261212000000_implement_g3_session_management.sql"
+)
+USER_ACCESS_VERIFICATION_MIGRATION = (
+    Path(__file__).resolve().parents[1]
+    / "supabase"
+    / "migrations"
+    / "20261214000000_add_buyer_verification_to_user_access.sql"
+)
 
 
 def test_migration_seeds_four_roles_and_at_least_twelve_permissions() -> None:
@@ -131,6 +143,7 @@ def test_g5_g8_role_permission_matrix_covers_every_role_and_permission() -> None
             "admin.users.read",
             "admin.users.create",
             "admin.users.set_active",
+            "admin.users.reset_password",
             "admin.roles.assign",
             "admin.roles.revoke",
             "account.profile.read_own",
@@ -157,6 +170,55 @@ def test_g5_database_permission_check_is_active_aware_and_deny_by_default() -> N
     assert "JOIN public.permissions" in function
     assert "p.permission_key = target_permission_key" in function
     assert "EXISTS (" in function
+
+
+def test_g3_logout_revokes_the_signed_current_session_until_jwt_expiry() -> None:
+    sql = G3_MIGRATION.read_text(encoding="utf-8")
+    revoke_function = _function_definition(sql, "revoke_current_auth_session")
+    active_function = _function_definition(sql, "has_active_account")
+
+    assert "auth.uid()" in revoke_function
+    assert "auth.jwt()" in revoke_function
+    assert "session_id" in revoke_function
+    assert "->> 'exp'" in revoke_function
+    assert "INSERT INTO public.revoked_auth_sessions" in revoke_function
+    assert "revoke_current_auth_session() TO authenticated" in sql
+    assert "REVOKE ALL ON TABLE public.revoked_auth_sessions" in sql
+
+    assert "public.current_user_access_status()" in active_function
+    assert "public.revoked_auth_sessions" in active_function
+    assert "revoked.user_id = auth.uid()" in active_function
+    assert "revoked.session_id = auth.jwt() ->> 'session_id'" in active_function
+    assert "revoked.expires_at > statement_timestamp()" in active_function
+
+
+def test_g3_current_account_status_and_permissions_come_from_database() -> None:
+    g1_g4_sql = MIGRATION.read_text(encoding="utf-8")
+    g5_sql = G5_MIGRATION.read_text(encoding="utf-8")
+    access_status = _function_definition(
+        g1_g4_sql,
+        "current_user_access_status",
+    )
+    permission_check = _function_definition(g5_sql, "has_permission")
+    edge_helper = (
+        Path(__file__).resolve().parents[1]
+        / "supabase"
+        / "functions"
+        / "_shared"
+        / "rbac.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "FROM public.user_roles ur" in access_status
+    assert "JOIN public.profiles p" in access_status
+    assert "profile_is_active" in access_status
+    assert "FROM public.buyer_profiles bp" in access_status
+    assert "bp.is_active IS TRUE" in access_status
+    assert "FROM public.user_roles ur" in permission_check
+    assert "JOIN public.role_permissions rp" in permission_check
+    assert "JOIN public.permissions p" in permission_check
+    assert "auth.jwt() ->> 'role'" not in permission_check
+    assert "app_metadata" not in permission_check
+    assert 'ctx.supabase.rpc("has_permission"' in edge_helper
 
 
 def test_sensitive_database_permissions_require_recent_password_authentication() -> None:
@@ -247,6 +309,48 @@ def test_user_management_guards_self_escalation_and_last_active_admin() -> None:
     assert "The last active Admin cannot be demoted." in sql
     assert "The last active Admin role cannot be revoked." in sql
     assert "FOR UPDATE" in sql
+
+
+def test_admin_account_lifecycle_and_role_changes_are_server_guarded() -> None:
+    sql = G5_MIGRATION.read_text(encoding="utf-8")
+    listed_access = _function_definition(sql, "admin_list_user_access")
+    initial_role = _function_definition(sql, "admin_set_initial_user_role")
+    account_status = _function_definition(sql, "admin_set_user_active")
+    assign_role = _function_definition(sql, "admin_assign_user_role")
+    revoke_role = _function_definition(sql, "admin_revoke_user_role")
+
+    assert "public.has_permission('admin.users.read')" in listed_access
+    assert "LEFT JOIN public.user_roles ur ON ur.user_id = p.id" in listed_access
+    assert "array_agg(ur.role_key ORDER BY ur.role_key)" in listed_access
+    assert "target_user_id = auth.uid()" in initial_role
+    assert "target_role_key NOT IN ('farmer', 'buyer', 'admin', 'auditor')" in initial_role
+    assert "DELETE FROM public.user_roles" in initial_role
+    assert "INSERT INTO public.user_roles" in initial_role
+
+    assert "FOR UPDATE" in account_status
+    assert "UPDATE public.buyer_profiles" in account_status
+    assert "UPDATE public.profiles" in account_status
+    assert "The last active Admin cannot be deactivated." in account_status
+
+    for role_function in (assign_role, revoke_role):
+        assert "target_user_id = auth.uid()" in role_function
+        assert "PERFORM 1 FROM public.roles WHERE role_key = 'admin' FOR UPDATE" in role_function
+        assert "The last active Admin" in role_function
+    assert "NOT EXISTS (" in assign_role
+    assert "public.roles r WHERE r.role_key = target_role_key" in assign_role
+    assert "DELETE FROM public.user_roles" in assign_role
+    assert "INSERT INTO public.user_roles" in assign_role
+    assert "DELETE FROM public.user_roles" in revoke_role
+
+
+def test_user_access_verification_status_stays_permission_gated() -> None:
+    sql = USER_ACCESS_VERIFICATION_MIGRATION.read_text(encoding="utf-8")
+
+    assert "public.has_permission('admin.users.read')" in sql
+    assert "buyer.verification_status::text" in sql
+    assert "buyer_role.role_key = 'buyer'" in sql
+    assert "GRANT EXECUTE ON FUNCTION public.admin_list_user_access() TO authenticated" in sql
+    assert "REVOKE ALL ON FUNCTION public.admin_list_user_access() FROM PUBLIC, anon" in sql
 
 
 def test_signup_restrictions_remain_farmer_and_buyer_only() -> None:
@@ -343,3 +447,85 @@ def test_admin_user_management_checks_permissions_before_service_role_invite() -
         "inviteUserByEmail"
     )
     assert "admin_set_initial_user_role" in source
+
+
+def test_password_reset_requires_admin_permission_and_uses_supabase_auth() -> None:
+    source = (
+        Path(__file__).resolve().parents[1]
+        / "supabase"
+        / "functions"
+        / "admin-user-management"
+        / "index.ts"
+    ).read_text(encoding="utf-8")
+
+    assert 'reset_password: "admin.users.reset_password"' in source
+    assert "checkRecentPasswordAuthentication(ctx)" in source
+    assert "ctx.supabaseAdmin.auth.admin.getUserById" in source
+    assert "ctx.supabase.auth.resetPasswordForEmail(" in source
+    assert "redirectTo: PASSWORD_SETUP_REDIRECT" in source
+    assert (
+        'const PASSWORD_SETUP_REDIRECT =\n'
+        '  "http://127.0.0.1:8765/auth/recovery";'
+    ) in source
+    assert source.index("permissionResult.status !== \"allowed\"") < source.index(
+        "resetPasswordForEmail"
+    )
+    assert "password: targetEmail" not in source
+    assert "updateUserById" not in source
+
+
+def test_admin_invitation_uses_auth_invite_and_password_setup_redirect() -> None:
+    source = (
+        Path(__file__).resolve().parents[1]
+        / "supabase"
+        / "functions"
+        / "admin-user-management"
+        / "index.ts"
+    ).read_text(encoding="utf-8")
+    normalized = " ".join(source.split())
+
+    assert "auth.admin.inviteUserByEmail(" in source
+    assert "redirectTo: PASSWORD_SETUP_REDIRECT" in source
+    assert (
+        'const PASSWORD_SETUP_REDIRECT = "http://127.0.0.1:8765/auth/recovery";'
+        in normalized
+    )
+    assert "if (invited.error || !invitedUserId)" in source
+    assert "The account invitation could not be created." in source
+    assert "The invitation request was accepted by Supabase Auth." in source
+    login_source = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "admin_portal"
+        / "login.py"
+    ).read_text(encoding="utf-8")
+    assert "Email delivery is not " in login_source
+    assert "confirmed; the recipient must use the setup link" in login_source
+
+
+def test_user_management_mutations_are_permission_gated_before_execution() -> None:
+    source = (
+        Path(__file__).resolve().parents[1]
+        / "supabase"
+        / "functions"
+        / "admin-user-management"
+        / "index.ts"
+    ).read_text(encoding="utf-8")
+
+    for action, permission in (
+        ("create", "admin.users.create"),
+        ("set_active", "admin.users.set_active"),
+        ("reset_password", "admin.users.reset_password"),
+        ("assign_role", "admin.roles.assign"),
+        ("revoke_role", "admin.roles.revoke"),
+    ):
+        assert f'{action}: "{permission}"' in source
+    permission_denial = source.index('permissionResult.status !== "allowed"')
+    for operation in (
+        "inviteUserByEmail",
+        "resetPasswordForEmail",
+        "admin_set_user_active",
+        "admin_assign_user_role",
+        "admin_revoke_user_role",
+    ):
+        assert permission_denial < source.index(operation)

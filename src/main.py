@@ -7,7 +7,7 @@ import flet as ft
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import sys
-from typing import Literal
+from typing import Any, Callable, Literal
 
 
 def _configure_logging() -> None:
@@ -585,6 +585,7 @@ def main(
     *,
     start_view: str = "welcome",
     notice: str = "",
+    recovery_callback_factory: Callable[[Callable[[], Any]], Any] | None = None,
 ) -> None:
     def _on_page_error(e):
         logging.getLogger(__name__).exception("Page error: %s", getattr(e, "data", e))
@@ -611,6 +612,11 @@ def main(
         authenticate_user,
         logout_user,
     )
+    from password_recovery import (
+        RECOVERY_CALLBACK_URL,
+        start_application_recovery_server,
+    )
+    from supabase_client import get_supabase_client
 
     mobile_welcome_startup = start_view == "welcome"
     if mobile_welcome_startup:
@@ -635,12 +641,30 @@ def main(
         "buyer_processing": False,
         "farmer_supabase": None,
         "auth_client": None,
+        "recovery_callback_available": False,
         "farmer_location": None,
         "harvest_quantity_kg": None,
         "farmer_preference_message": "",
         "criteria_judgments": None,
         "payment_method_judgments": None,
     }
+    callback_factory = recovery_callback_factory
+    if callback_factory is None and isinstance(page, ft.Page):
+        callback_factory = start_application_recovery_server
+
+    def ensure_recovery_callback() -> None:
+        factory = callback_factory or start_application_recovery_server
+        factory(get_supabase_client)
+        state["recovery_callback_available"] = True
+
+    if callback_factory is not None:
+        try:
+            ensure_recovery_callback()
+        except (OSError, RuntimeError) as error:
+            logger.error(
+                "Could not start the local password-recovery callback (%s).",
+                type(error).__name__,
+            )
     root = ft.Stack(expand=True, clip_behavior=ft.ClipBehavior.NONE)
     page.add(root)
 
@@ -653,8 +677,8 @@ def main(
             except Exception:
                 logger.exception("Could not revoke the Supabase session during logout.")
                 notice_text = (
-                    "You are signed out on this device, but server session "
-                    "revocation failed. Reconnect and try signing out again."
+                    "You are signed out on this device, but full server-side "
+                    "session revocation could not be confirmed."
                 )
             state["auth_client"] = None
         page.clean()
@@ -1316,7 +1340,49 @@ def main(
         enter_role(buyer_account, role="buyer", supabase=supabase)
 
     def on_forgot_password(_event: ft.ControlEvent) -> None:
-        state["message"] = "Password recovery requires a connected authentication service."
+        state["password"] = ""
+        state["password_visible"] = False
+        try:
+            ensure_recovery_callback()
+        except (OSError, RuntimeError) as error:
+            state["recovery_callback_available"] = False
+            logger.error(
+                "Could not start the local password-recovery callback (%s).",
+                type(error).__name__,
+            )
+            state["message"] = (
+                "Password recovery is unavailable. Resolve any local callback "
+                "port conflict, then restart umAnI."
+            )
+            render()
+            return
+
+        email = state["identifier"].strip().lower()
+        valid_email, email_error = validation.email(email, "Email address")
+        if not valid_email:
+            state["message"] = email_error or "Enter a valid account email address."
+            render()
+            return
+
+        try:
+            recovery_client = get_supabase_client(flow_type="implicit")
+            recovery_client.auth.reset_password_for_email(
+                email,
+                options={"redirect_to": RECOVERY_CALLBACK_URL},
+            )
+        except Exception as error:
+            logger.warning(
+                "Password-reset email request failed (%s).",
+                type(error).__name__,
+            )
+            state["message"] = (
+                "We couldn't send a reset email right now. Please try again later."
+            )
+        else:
+            state["message"] = (
+                "If an account exists for that email, a reset link has been sent. "
+                "Open it on this Windows device while umAnI is running."
+            )
         render()
 
     def on_google_sign_in(_event: ft.ControlEvent) -> None:

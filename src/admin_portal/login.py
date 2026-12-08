@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -13,7 +14,7 @@ import flet as ft
 from supabase import FunctionsHttpError
 
 from admin_portal import common
-from admin_portal.buyer_repository import BuyerRepository
+from admin_portal.buyer_repository import BuyerRepository, UserAccessLoadError
 
 import validation
 import error_handling
@@ -22,6 +23,7 @@ import error_handling
 FRAME_WIDTH = common.FRAME_WIDTH
 FRAME_HEIGHT = common.FRAME_HEIGHT
 MOBILE_BREAKPOINT = common.MOBILE_BREAKPOINT
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -437,7 +439,11 @@ def main(
         )
     )
 
-    def require_sensitive_admin_auth(on_verified: Callable[[], None]) -> None:
+    def require_sensitive_admin_auth(
+        on_verified: Callable[[], None],
+        *,
+        purpose: str = "this sensitive action",
+    ) -> None:
         if not live_buyer_mode:
             on_verified()
             return
@@ -452,6 +458,7 @@ def main(
             buyer_repository.supabase,
             on_verified,
             lambda message: common.show_feedback(page, message),
+            purpose=purpose,
         )
 
     buyer_viewmodel = BuyerRecordsViewModel(buyer_repository)
@@ -753,26 +760,37 @@ def main(
         current_view["name"] = "user_management"
         try:
             load_user_access()
-        except Exception:
+        except UserAccessLoadError as error:
+            user_access_error["value"] = str(error)
+        except Exception as error:
+            logger.warning("User access load failed (%s).", type(error).__name__)
             user_access_error["value"] = (
-                "User access records could not be loaded. Check your permissions "
-                "and connection, then refresh."
+                "The account list could not be loaded. Check the Admin service and "
+                "connection, then refresh."
             )
         render()
 
     def on_refresh_user_access(_event: ft.ControlEvent | None = None) -> None:
         try:
             load_user_access()
-        except Exception:
+        except UserAccessLoadError as error:
+            user_access_error["value"] = str(error)
+        except Exception as error:
+            logger.warning("User access refresh failed (%s).", type(error).__name__)
             user_access_error["value"] = (
-                "User access records could not be loaded. Check your permissions "
-                "and connection, then refresh."
+                "The account list could not be loaded. Check the Admin service and "
+                "connection, then refresh."
             )
         render()
 
     def run_user_access_action(action: str, **values: object) -> None:
         require_sensitive_admin_auth(
-            lambda: perform_user_access_action(action, **values)
+            lambda: perform_user_access_action(action, **values),
+            purpose=(
+                "this invitation"
+                if action == "create"
+                else "this user-management action"
+            ),
         )
 
     def perform_user_access_action(action: str, **values: object) -> None:
@@ -783,14 +801,66 @@ def main(
             render()
             return
         try:
-            buyer_repository.manage_user_access(action, **values)
-            load_user_access()
-            user_access_error["value"] = ""
-            common.show_feedback(page, "User access was updated.")
+            if action == "reset_password":
+                user_id = values.get("user_id")
+                if not isinstance(user_id, str):
+                    raise ValueError("A user ID is required for password reset.")
+                buyer_repository.reset_user_password(user_id)
+            else:
+                buyer_repository.manage_user_access(action, **values)
         except Exception:
             user_access_error["value"] = (
-                "The user-access change was rejected or could not be saved."
+                "The password reset email could not be sent."
+                if action == "reset_password"
+                else (
+                    "The invitation request failed. Check the recipient address and "
+                    "Supabase Auth email configuration before retrying."
+                )
+                if action == "create"
+                else "The user-access change was rejected or could not be saved."
             )
+            render()
+            return
+
+        if action != "reset_password":
+            try:
+                load_user_access()
+            except UserAccessLoadError as error:
+                user_access_error["value"] = str(error)
+                common.show_feedback(
+                    page,
+                    "The user-access change succeeded, but the account list could not be refreshed.",
+                )
+                render()
+                return
+            except Exception as error:
+                logger.warning(
+                    "User access refresh after a change failed (%s).",
+                    type(error).__name__,
+                )
+                user_access_error["value"] = (
+                    "The account list could not be refreshed. The user-access change "
+                    "was submitted successfully."
+                )
+                common.show_feedback(
+                    page,
+                    "The user-access change succeeded, but the account list could not be refreshed.",
+                )
+                render()
+                return
+
+        user_access_error["value"] = ""
+        message = (
+            "The password reset email was sent."
+            if action == "reset_password"
+            else (
+                "Supabase Auth accepted the invitation request. Email delivery is not "
+                "confirmed; the recipient must use the setup link before signing in."
+            )
+            if action == "create"
+            else "User access was updated."
+        )
+        common.show_feedback(page, message)
         render()
 
     def on_create_user(values: dict[str, str]) -> None:
@@ -808,6 +878,9 @@ def main(
 
     def on_revoke_user_role(user_id: str, role_key: str) -> None:
         run_user_access_action("revoke_role", user_id=user_id, role=role_key)
+
+    def on_reset_user_password(user_id: str) -> None:
+        run_user_access_action("reset_password", user_id=user_id)
 
     def on_retry_admin_data(_event: ft.ControlEvent) -> None:
         try:
@@ -1782,9 +1855,16 @@ def main(
                 on_set_active=on_set_user_active,
                 on_assign_role=on_assign_user_role,
                 on_revoke_role=on_revoke_user_role,
+                on_reset_password=on_reset_user_password,
+                page=page,
             )
             layout = (
-                common.mobile_background(width, height, 1, screen)
+                common.mobile_background(
+                    width,
+                    height,
+                    min(width / FRAME_WIDTH, height / FRAME_HEIGHT, common.MAX_SCALE),
+                    screen,
+                )
                 if width < MOBILE_BREAKPOINT
                 else common.desktop_background(width, height, screen)
             )

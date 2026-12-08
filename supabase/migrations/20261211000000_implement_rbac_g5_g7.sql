@@ -21,6 +21,7 @@ VALUES
     ('admin.users.read', 'Read account access records for administration.'),
     ('admin.users.create', 'Invite an account and assign its initial role.'),
     ('admin.users.set_active', 'Deactivate or reactivate an account.'),
+    ('admin.users.reset_password', 'Send an account password-reset email.'),
     ('admin.roles.assign', 'Assign an account role.'),
     ('admin.roles.revoke', 'Revoke an account role.')
 ON CONFLICT (permission_key) DO UPDATE
@@ -38,6 +39,7 @@ VALUES
     ('admin', 'admin.users.read'),
     ('admin', 'admin.users.create'),
     ('admin', 'admin.users.set_active'),
+    ('admin', 'admin.users.reset_password'),
     ('admin', 'admin.roles.assign'),
     ('admin', 'admin.roles.revoke'),
     ('auditor', 'account.profile.read_own')
@@ -119,6 +121,7 @@ AS $$
                 'admin.buyer_records.update',
                 'admin.users.create',
                 'admin.users.set_active',
+                'admin.users.reset_password',
                 'admin.roles.assign',
                 'admin.roles.revoke'
             )

@@ -35,10 +35,11 @@ def _is_missing_access_status_rpc(error: Exception) -> bool:
 
 def _sign_out_after_rejection(supabase: Any) -> None:
     try:
-        supabase.auth.sign_out({"scope": "local"})
-    except Exception:
-        logger.exception(
-            "Could not clear the local Supabase session after rejecting an account."
+        logout_user(supabase)
+    except Exception as error:
+        logger.error(
+            "Could not revoke the rejected Supabase session (%s).",
+            type(error).__name__,
         )
 
 
@@ -213,4 +214,23 @@ def reauthenticate_current_user(
 
 
 def logout_user(supabase: Any) -> None:
-    supabase.auth.sign_out({"scope": "local"})
+    revocation_failed = False
+    try:
+        response = supabase.rpc("revoke_current_auth_session", {}).execute()
+        if getattr(response, "data", None) is not True:
+            revocation_failed = True
+    except Exception:
+        revocation_failed = True
+
+    sign_out_failed = False
+    try:
+        supabase.auth.sign_out({"scope": "local"})
+    except Exception:
+        sign_out_failed = True
+
+    if revocation_failed:
+        raise RuntimeError(
+            "The server session revocation could not be confirmed."
+        ) from None
+    if sign_out_failed:
+        raise RuntimeError("The local Supabase session could not be cleared.") from None

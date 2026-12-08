@@ -29,6 +29,8 @@ const BUSINESS_TYPES = new Set([
   "Cooperative",
   "Other",
 ]);
+const PASSWORD_SETUP_REDIRECT =
+  "http://127.0.0.1:8765/auth/recovery";
 
 export default {
   fetch: withSupabase({ auth: "user" }, async (req, ctx) => {
@@ -68,6 +70,7 @@ export default {
       list: "admin.users.read",
       create: "admin.users.create",
       set_active: "admin.users.set_active",
+      reset_password: "admin.users.reset_password",
       assign_role: "admin.roles.assign",
       revoke_role: "admin.roles.revoke",
     };
@@ -105,7 +108,11 @@ export default {
     const permissionResult = await checkPermission(
       ctx,
       permission,
-      action === "list" || action === "create" ? "profiles" : "user_roles",
+      action === "list" || action === "create"
+        ? "profiles"
+        : action === "reset_password"
+        ? "auth.users"
+        : "user_roles",
       targetUserId || undefined,
     );
     if (
@@ -195,7 +202,10 @@ export default {
 
       const invited = await ctx.supabaseAdmin.auth.admin.inviteUserByEmail(
         email,
-        { data: metadata },
+        {
+          data: metadata,
+          redirectTo: PASSWORD_SETUP_REDIRECT,
+        },
       );
       const invitedUserId = invited.data.user?.id;
       if (invited.error || !invitedUserId) {
@@ -253,7 +263,7 @@ export default {
       }
       return response({
         status: "success",
-        message: "The account invitation was sent.",
+        message: "The invitation request was accepted by Supabase Auth.",
         user_id: invitedUserId,
       });
     }
@@ -263,6 +273,104 @@ export default {
         { status: "failed", message: "A user ID is required." },
         422,
       );
+    }
+
+    if (action === "reset_password") {
+      const auditResetEvent = (
+        outcome: "success" | "failure",
+        reason?: string,
+      ): Promise<boolean> =>
+        recordAuditEvent(
+          ctx,
+          actorId,
+          "user_management",
+          "reset_password",
+          "auth.users",
+          targetUserId,
+          outcome,
+          reason ? { reason } : {},
+        );
+
+      let target;
+      try {
+        target = await ctx.supabaseAdmin.auth.admin.getUserById(targetUserId);
+      } catch {
+        const audited = await auditResetEvent("failure", "target_lookup_failed");
+        return response(
+          {
+            status: "failed",
+            message: audited
+              ? "The account lookup failed for password reset."
+              : "The account lookup failed and its audit event could not be stored.",
+          },
+          500,
+        );
+      }
+      if (target.error) {
+        const audited = await auditResetEvent("failure", "target_lookup_failed");
+        return response(
+          {
+            status: "failed",
+            message: audited
+              ? "The account could not be loaded for password reset."
+              : "The account lookup failed and its audit event could not be stored.",
+          },
+          500,
+        );
+      }
+
+      const targetEmail = target.data.user?.email;
+      if (!targetEmail) {
+        const audited = await auditResetEvent("failure", "target_email_unavailable");
+        return response(
+          {
+            status: "failed",
+            message: audited
+              ? "This account does not have an email address for password reset."
+              : "The account has no reset email and its audit event could not be stored.",
+          },
+          409,
+        );
+      }
+
+      let resetError = false;
+      try {
+        const reset = await ctx.supabase.auth.resetPasswordForEmail(
+          targetEmail,
+          { redirectTo: PASSWORD_SETUP_REDIRECT },
+        );
+        resetError = Boolean(reset.error);
+      } catch {
+        resetError = true;
+      }
+      if (resetError) {
+        const audited = await auditResetEvent("failure", "auth_reset_request_failed");
+        return response(
+          {
+            status: "failed",
+            message: audited
+              ? "The password reset email could not be sent."
+              : "The password reset request failed and its audit event could not be stored.",
+          },
+          502,
+        );
+      }
+
+      if (!(await auditResetEvent("success"))) {
+        return response(
+          {
+            status: "failed",
+            message:
+              "The password reset email was requested, but its audit event could not be stored.",
+          },
+          500,
+        );
+      }
+
+      return response({
+        status: "success",
+        message: "The password reset email was sent.",
+      });
     }
 
     let result;

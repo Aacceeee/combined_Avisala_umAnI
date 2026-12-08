@@ -73,8 +73,12 @@ class FakePage:
 
 
 def _dialog_password_field(dialog: ft.AlertDialog) -> ft.TextField:
-    assert isinstance(dialog.content, ft.TextField)
-    return dialog.content
+    assert isinstance(dialog.content, ft.Column)
+    return next(
+        control
+        for control in dialog.content.controls
+        if isinstance(control, ft.TextField)
+    )
 
 
 def test_admin_sensitive_action_waits_for_successful_reauthentication() -> None:
@@ -103,6 +107,26 @@ def test_admin_sensitive_action_waits_for_successful_reauthentication() -> None:
         "email": "admin@example.com",
         "password": "valid-password",
     }
+    assert page.dialogs == []
+
+
+def test_invitation_reauthentication_names_the_current_admin_identity() -> None:
+    page = FakePage()
+
+    require_recent_authentication(
+        page,
+        FakeSupabase(),
+        lambda: None,
+        lambda _message: None,
+        purpose="this invitation",
+    )
+
+    dialog = page.dialogs[-1]
+    assert dialog.title.value == "Confirm your Admin identity"
+    assert dialog.content.controls[0].value == (
+        "Enter your current Admin password to authorize this invitation."
+    )
+    assert _dialog_password_field(dialog).label == "Current Admin password"
 
 
 def test_admin_sensitive_action_is_not_run_after_failed_reauthentication() -> None:
