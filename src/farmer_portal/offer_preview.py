@@ -7,6 +7,7 @@ from datetime import datetime
 PENDING_ADMIN_VERIFICATION = "Pending Admin Verification"
 VERIFIED = "Verified"
 NEEDS_CONFIRMATION = "Needs Confirmation"
+REJECTED = "Rejected"
 
 _STATUS_NOTES = {
     PENDING_ADMIN_VERIFICATION: "Visible to farmers once verified.",
@@ -14,6 +15,7 @@ _STATUS_NOTES = {
     NEEDS_CONFIRMATION: (
         "Returned for correction. Update and resubmit for admin verification."
     ),
+    REJECTED: "Offer rejected.",
 }
 
 
@@ -77,7 +79,11 @@ def save_offer(
     return offer
 
 
-def set_offer_status(buyer_identifier: str, status: str) -> PreviewOffer:
+def set_offer_status(
+    buyer_identifier: str,
+    status: str,
+    status_note: str | None = None,
+) -> PreviewOffer:
     if status not in _STATUS_NOTES:
         raise ValueError(f"Unsupported purchasing-offer status: {status}")
     key = _key(buyer_identifier)
@@ -87,7 +93,7 @@ def set_offer_status(buyer_identifier: str, status: str) -> PreviewOffer:
     updated = replace(
         offer,
         status=status,
-        status_note=_STATUS_NOTES[status],
+        status_note=(status_note or "").strip() if status == REJECTED else _STATUS_NOTES[status],
         last_updated=_timestamp(),
     )
     _OFFERS[key] = updated

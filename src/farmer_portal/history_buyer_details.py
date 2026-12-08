@@ -103,7 +103,11 @@ def mobile_screen(
                                                 ),
                                             ],
                                         ),
-                                        buyer_details._sample_badge(scale),
+                                        *(
+                                            [buyer_details._sample_badge(scale)]
+                                            if buyer.is_sample
+                                            else []
+                                        ),
                                     ],
                                 ),
                                 ft.Text(
@@ -227,7 +231,11 @@ def desktop_screen(
                             ),
                         ],
                     ),
-                    buyer_details._sample_badge(scale),
+                    *(
+                        [buyer_details._sample_badge(scale)]
+                        if buyer.is_sample
+                        else []
+                    ),
                 ],
             ),
             buyer_details._buyer_profile_card(scale, buyer, desktop=True),
@@ -308,7 +316,7 @@ def desktop_screen(
 # ---------------------------------------------------------------------------
 
 def main(page: ft.Page) -> None:
-    import buyer_contact
+    from . import buyer_contact
 
     screen_common.configure_page(page)
     buyer = buyer_details.BUYERS[0]

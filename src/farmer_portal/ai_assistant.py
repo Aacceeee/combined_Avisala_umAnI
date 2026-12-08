@@ -774,7 +774,7 @@ def conversation_messages(
     return ft.ListView(
         expand=True,
         spacing=10 * scale,
-        padding=0,
+        padding=ft.Padding.only(top=8 * scale, bottom=8 * scale),
         auto_scroll=True,
         controls=controls,
     )
@@ -3211,6 +3211,7 @@ def desktop_conversation(
                 ft.Container(
                     width=inner_width,
                     expand=True,
+                    padding=ft.Padding.only(top=8 * scale),
                     content=conversation_messages(
                         scale,
                         width=inner_width,
@@ -4143,6 +4144,36 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
         if not state.interview_history or state.interview_history[-1].get("content") != question["question"]:
             state.interview_history.append({"role": "model", "content": question["question"]})
 
+        normalized_message = farmer_message.strip().casefold().strip(" \t\r\n.,!?;:")
+        if normalized_message in {
+            "yes", "yeah", "yep", "yup", "no", "nope", "nah", "oo", "opo", "hindi", "di",
+        }:
+            state.interview_history.extend(
+                [
+                    {"role": "user", "content": farmer_message},
+                    {
+                        "role": "model",
+                        "content": (
+                            f"A yes/no answer doesn't tell me which option you prefer. "
+                            f"Please choose one: do you prefer {question['left_label']} more, "
+                            f"{question['right_label']} more, or equally?"
+                            if question["layer"] == "payment"
+                            else (
+                                f"A yes/no answer doesn't tell me which option you prefer. "
+                                f"Please choose one: is {question['left_label']} more important, "
+                                f"is {question['right_label']} more important, or are they equally important?"
+                            )
+                        ),
+                    },
+                ]
+            )
+            state.conversation_history.append(
+                {"role": "model", "content": state.interview_history[-1]["content"]}
+            )
+            state.sending = False
+            render()
+            return
+
         try:
             interpretation = await interpret_interview_answer(
                 question_id=question["id"],
@@ -4160,7 +4191,6 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
                 state.interview_history.append({"role": "user", "content": farmer_message})
                 state.interview_history.append({"role": "model", "content": interpretation.assistant_reply})
                 state.conversation_history.append({"role": "model", "content": interpretation.assistant_reply})
-                state.conversation_history.append({"role": "model", "content": question["question"]})
                 return
 
             # Gemini's structured result goes to Python validation — Python is authoritative.
@@ -4196,21 +4226,57 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
                     "content": "Thank you! All 6 of your preferences are recorded and validated. Tap 'Review Preferences' below to review and confirm them.",
                 })
             else:
-                # Clear the incompatible final answer so the farmer can re-answer without deadlocking.
-                state.interview_state.clear_answer(question_id)
-                for idx, q in enumerate(INTERVIEW_QUESTIONS):
-                    if q["id"] == question_id:
-                        state.interview_display_index = idx
-                        break
-                error_detail = validation.errors[0] if validation.errors else "Your preferences could not be validated."
+                invalid_layers = {
+                    layer
+                    for layer in ("criteria", "payment")
+                    if any(layer in error.casefold() for error in validation.errors)
+                }
+                if not invalid_layers:
+                    invalid_layers = {question["layer"]}
+
+                for interview_question in INTERVIEW_QUESTIONS:
+                    if interview_question["layer"] in invalid_layers:
+                        state.interview_state.clear_answer(interview_question["id"])
+
+                retry_question = next(
+                    (
+                        interview_question
+                        for interview_question in INTERVIEW_QUESTIONS
+                        if interview_question["id"] not in state.interview_state.answers
+                    ),
+                    question,
+                )
+                state.interview_display_index = next(
+                    (
+                        idx
+                        for idx, interview_question in enumerate(INTERVIEW_QUESTIONS)
+                        if interview_question["id"] == retry_question["id"]
+                    ),
+                    state.interview_display_index,
+                )
+
+                layer_labels = {
+                    "criteria": "price, distance, and payment-condition",
+                    "payment": "payment-method",
+                }
+                invalid_labels = [layer_labels[layer] for layer in ("criteria", "payment") if layer in invalid_layers]
+                preserved_labels = [layer_labels[layer] for layer in ("criteria", "payment") if layer not in invalid_layers]
+                error_detail = (
+                    f"Your {' and '.join(invalid_labels)} preferences do not match "
+                    "an approved comparison pattern. I'll revisit those questions."
+                )
+                if preserved_labels:
+                    error_detail += f" Your {' and '.join(preserved_labels)} preferences are saved."
                 state.conversation_history.append({
                     "role": "model",
-                    "content": f"{error_detail} Please clarify your answer to the question below.",
+                    "content": error_detail,
                 })
                 state.conversation_history.append({
                     "role": "model",
-                    "content": question["question"],
+                    "content": retry_question["question"],
                 })
+                state.interview_history.append({"role": "model", "content": error_detail})
+                state.interview_history.append({"role": "model", "content": retry_question["question"]})
         except InterviewInterpretationError as error:
             # Gemini failed — preserve all existing answers, offer retry
             error_msg = f"AI interpretation unavailable: {error}. Your previous answers are saved — please try answering again."

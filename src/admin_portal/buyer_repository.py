@@ -96,11 +96,15 @@ _OFFER_STATUS_MAP = {
     "Pending Admin Verification": "Pending",
     "Verified": "Verified",
     "Needs Confirmation": "Needs Confirmation",
+    "Rejected": "Rejected",
+    "Inactive": "Inactive",
 }
 _ADMIN_OFFER_STATUSES = {
     "Pending Admin Verification",
     "Verified",
     "Needs Confirmation",
+    "Rejected",
+    "Inactive",
 }
 
 
@@ -214,6 +218,7 @@ def _map_admin_offer(record: Mapping[str, object]) -> PendingOffer:
             str(buyer_profile_id) if buyer_profile_id is not None else None
         ),
         status=str(status),
+        status_note=str(record.get("status_note") or ""),
     )
 
 
@@ -289,15 +294,17 @@ class SupabaseBuyerRepository:
     ) -> None:
         if not offer_id:
             raise ValueError("An offer ID is required for offer review.")
-        if new_status not in {"Verified", "Needs Confirmation"}:
+        if new_status not in {"Verified", "Needs Confirmation", "Rejected"}:
             raise ValueError(f"Unsupported offer review status: {new_status}.")
+        if new_status == "Rejected" and not (note or "").strip():
+            raise ValueError("A rejection reason is required.")
 
         self._supabase.rpc(
             "admin_review_offer",
             {
                 "target_offer_id": offer_id,
                 "new_status": new_status,
-                "note": note,
+                "note": (note or "").strip() if new_status == "Rejected" else note,
             },
         ).execute()
 

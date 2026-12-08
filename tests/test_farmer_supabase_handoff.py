@@ -211,6 +211,47 @@ def test_harvest_screen_passes_validated_decimal_quantity() -> None:
     assert received_quantities == [Decimal("1250.50")]
 
 
+def test_harvest_back_and_mobile_navigation_callbacks_are_connected() -> None:
+    callbacks = {
+        label: lambda _event: None
+        for label in ("Back", "Home", "History", "Profile", "Settings")
+    }
+    screen = harvest_details.build_mobile_harvest(
+        1,
+        harvest_details.HarvestFormState(),
+        lambda _event: None,
+        lambda _event: None,
+        on_back=callbacks["Back"],
+        on_home=callbacks["Home"],
+        on_history=callbacks["History"],
+        on_profile=callbacks["Profile"],
+        on_settings=callbacks["Settings"],
+    )
+
+    assert screen.controls[0].content.on_click is callbacks["Back"]
+    mobile_items = screen.controls[-1].content.content.controls
+    assert [item.on_click for item in mobile_items] == [
+        callbacks[label]
+        for label in ("Home", "History", "Profile", "Settings")
+    ]
+
+    header = harvest_details.desktop_header(
+        1366,
+        1,
+        on_back=callbacks["Back"],
+        on_home=callbacks["Home"],
+        on_history=callbacks["History"],
+        on_profile=callbacks["Profile"],
+        on_settings=callbacks["Settings"],
+    )
+    assert header.controls[0].on_click is callbacks["Back"]
+    desktop_items = header.controls[3].content.controls
+    assert [item.on_click for item in desktop_items] == [
+        callbacks[label]
+        for label in ("Home", "History", "Profile", "Settings")
+    ]
+
+
 @pytest.mark.parametrize("expected_location", [None, "Saved farm location"])
 def test_farmer_geocoding_payload_preserves_expected_location(
     expected_location: str | None,

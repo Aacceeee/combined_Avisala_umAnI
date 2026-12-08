@@ -32,8 +32,19 @@ def _offer(
 
 def _screen(layout: str, offers: list[ManagedOffer]) -> ft.Stack:
     if layout == "mobile":
-        return offer_management.mobile_screen(1, offers, status="All")
-    return offer_management.desktop_screen(1366, 900, offers, status="All")
+        return offer_management.mobile_screen(
+            1,
+            offers,
+            status="All",
+            on_select=lambda offer: lambda _event: None,
+        )
+    return offer_management.desktop_screen(
+        1366,
+        900,
+        offers,
+        status="All",
+        on_select=lambda offer: lambda _event: None,
+    )
 
 
 def _panel(screen: ft.Stack, layout: str) -> ft.Container:
@@ -96,3 +107,63 @@ def test_large_offer_list_keeps_panel_cap_and_single_scrollable_list(
     assert panel.height == pytest.approx(expected_max_height)
     assert offer_list.scroll == ft.ScrollMode.AUTO
     assert offer_list.expand is True
+
+
+@pytest.mark.parametrize("layout", ["mobile", "desktop"])
+def test_offer_cards_open_the_selected_offer_details(layout: str) -> None:
+    selected: list[ManagedOffer] = []
+    offer = _offer()
+    if layout == "mobile":
+        screen = offer_management.mobile_screen(
+            1,
+            [offer],
+            status="All",
+            on_select=lambda item: lambda _event: selected.append(item),
+        )
+    else:
+        screen = offer_management.desktop_screen(
+            1366,
+            900,
+            [offer],
+            status="All",
+            on_select=lambda item: lambda _event: selected.append(item),
+        )
+
+    panel = _panel(screen, layout)
+    card = panel.content.controls[4].controls[0]
+    assert card.on_click is not None
+    card.on_click(None)
+    assert selected == [offer]
+
+
+@pytest.mark.parametrize("layout", ["mobile", "desktop"])
+def test_offer_view_all_button_calls_filter_reset(layout: str) -> None:
+    called = []
+
+    def callback(_event) -> None:
+        called.append(True)
+
+    if layout == "mobile":
+        screen = offer_management.mobile_screen(
+            1,
+            [_offer()],
+            status="Rejected",
+            query="filtered",
+            on_view_all=callback,
+        )
+        panel = _panel(screen, layout)
+    else:
+        screen = offer_management.desktop_screen(
+            1366,
+            900,
+            [_offer()],
+            status="Rejected",
+            query="filtered",
+            on_view_all=callback,
+        )
+        panel = _panel(screen, layout)
+
+    view_all = panel.content.controls[0].controls[1]
+    assert view_all.on_click is callback
+    view_all.on_click(None)
+    assert called == [True]

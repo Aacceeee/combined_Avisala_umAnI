@@ -518,6 +518,35 @@ def test_stage1_chat_input_invokes_gemini_passes_history_and_advances(mock_inter
 
 
 @patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
+def test_stage1_yes_no_answer_requests_a_specific_choice_without_advancing(mock_interpret):
+    mock_interpret.return_value = InterviewInterpretationResult(
+        direction="EQUAL",
+        intensity="EQUAL",
+        confidence=0.95,
+        assistant_reply="Understood, both are equally important.",
+        reasoning="Farmer explicitly selected equal preference.",
+    )
+    page = FakePage()
+    ai_assistant.main(page)
+
+    _send_chat_message(page, "yes")
+
+    texts = _extract_texts(page)
+    assert mock_interpret.await_count == 0
+    assert texts.count(INTERVIEW_QUESTIONS[0]["question"]) == 1
+    assert any("Please choose one" in text for text in texts)
+    assert INTERVIEW_QUESTIONS[1]["question"] not in texts
+
+    _send_chat_message(page, "They are equally important.")
+
+    texts = _extract_texts(page)
+    assert mock_interpret.await_count == 1
+    assert "They are equally important." in texts
+    assert "Understood, both are equally important." in texts
+    assert INTERVIEW_QUESTIONS[1]["question"] in texts
+
+
+@patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
 def test_stage1_unclear_answer_repeats_same_question_without_advancing(mock_interpret):
     """Low-confidence interpretation shows clarification, repeats Q1, and does not advance to Q2."""
     mock_interpret.return_value = InterviewInterpretationResult(
@@ -536,7 +565,7 @@ def test_stage1_unclear_answer_repeats_same_question_without_advancing(mock_inte
     assert "I am not sure, maybe?" in texts
     assert "Could you tell me whether price or distance matters more to you?" in texts
     assert INTERVIEW_QUESTIONS[1]["question"] not in texts
-    assert texts.count(INTERVIEW_QUESTIONS[0]["question"]) == 2
+    assert texts.count(INTERVIEW_QUESTIONS[0]["question"]) == 1
 
 
 @patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
@@ -689,7 +718,7 @@ def test_stage2_review_button_hidden_until_all_six_valid_and_final_cod_vs_bank_t
 
 @patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
 def test_stage2_invalid_final_answer_hides_review_blocks_ranking_and_allows_retry(mock_interpret):
-    """Intransitive Q6 (Q4=EQUAL, Q5=EQUAL, Q6=CoD>Bank) fails validation, hides Review, and allows retry."""
+    """An invalid payment template restarts payment questions and preserves criteria answers."""
     mock_interpret.side_effect = [
         InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Equal.", "clear"),
         InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Equal.", "clear"),
@@ -698,7 +727,9 @@ def test_stage2_invalid_final_answer_hides_review_blocks_ranking_and_allows_retr
         InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Equal.", "clear"),
         # Incompatible with Q4=EQUAL and Q5=EQUAL -> fails template validation
         InterviewInterpretationResult("RIGHT", "STRONG", 0.95, "Cash on Delivery over Bank Transfer.", "clear"),
-        # Retry Q6 with consistent answer -> P16 (all equal)
+        # Re-answer all payment comparisons -> P16 (all equal)
+        InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Both equal.", "clear"),
+        InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Both equal.", "clear"),
         InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Both equal.", "clear"),
     ]
     captured = {}
@@ -708,16 +739,58 @@ def test_stage2_invalid_final_answer_hides_review_blocks_ranking_and_allows_retr
     for msg in ["Equal", "Equal", "Equal", "Equal", "Equal", "I prefer Cash on Delivery compared to Bank Transfer"]:
         _send_chat_message(page, msg)
 
-    # Validation failed: Review Preferences stays hidden, error shown in chat, Q6 repeated, no ranking
+    # Validation failed: restart the invalid payment layer, preserving criteria answers.
     assert _find_action_button(page, "Review Preferences") is None
     texts = _extract_texts(page)
-    assert any("do not match any approved template" in t for t in texts)
+    assert any("payment-method preferences do not match" in t for t in texts)
+    assert texts.count(INTERVIEW_QUESTIONS[3]["question"]) == 2
+    assert texts.count(INTERVIEW_QUESTIONS[5]["question"]) == 1
     assert not captured.get("confirmed")
 
-    # Farmer can immediately retry Q6 without deadlock
-    _send_chat_message(page, "Actually both are equally important.")
-    assert mock_interpret.await_count == 7
-    assert mock_interpret.await_args_list[6].kwargs["question_id"] == INTERVIEW_QUESTIONS[5]["id"]
+    # Farmer can re-answer the payment layer without losing the criteria answers.
+    for _ in range(3):
+        _send_chat_message(page, "Actually both are equally important.")
+    assert mock_interpret.await_count == 9
+    assert [
+        call.kwargs["question_id"]
+        for call in mock_interpret.await_args_list[6:]
+    ] == [question["id"] for question in INTERVIEW_QUESTIONS[3:]]
+    assert _find_action_button(page, "Review Preferences") is not None
+
+
+@patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
+def test_criteria_mismatch_on_final_payment_answer_restarts_criteria_layer(mock_interpret):
+    mock_interpret.side_effect = [
+        InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Equal.", "clear"),
+        InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Equal.", "clear"),
+        InterviewInterpretationResult("RIGHT", "STRONG", 0.95, "Distance over payment.", "clear"),
+        InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Equal.", "clear"),
+        InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Equal.", "clear"),
+        InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Equal.", "clear"),
+        InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Equal.", "clear"),
+        InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Equal.", "clear"),
+        InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Equal.", "clear"),
+    ]
+    page = FakePage()
+    ai_assistant.main(page)
+
+    for _ in range(6):
+        _send_chat_message(page, "Both are equally important.")
+
+    texts = _extract_texts(page)
+    assert _find_action_button(page, "Review Preferences") is None
+    assert any("price, distance, and payment-condition preferences do not match" in text for text in texts)
+    assert any("payment-method preferences are saved" in text for text in texts)
+    assert texts.count(INTERVIEW_QUESTIONS[0]["question"]) == 2
+    assert texts.count(INTERVIEW_QUESTIONS[5]["question"]) == 1
+
+    for _ in range(3):
+        _send_chat_message(page, "Both are equally important.")
+
+    assert [
+        call.kwargs["question_id"]
+        for call in mock_interpret.await_args_list[6:]
+    ] == [question["id"] for question in INTERVIEW_QUESTIONS[:3]]
     assert _find_action_button(page, "Review Preferences") is not None
 
 

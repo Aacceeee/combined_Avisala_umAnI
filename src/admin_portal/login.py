@@ -451,6 +451,7 @@ def main(
     selected_pending_offer = {"value": None}
     pending_return_view = {"name": "offers"}
     offer_management_state = {"status": "All", "query": "", "business_type": "All Types"}
+    offer_detail_return_view = {"name": "pending_submissions"}
     live_offers: list[PendingOffer] = []
     live_offers_loaded = False
     current_buyer = {"value": buyers[0] if buyers else None}
@@ -551,6 +552,7 @@ def main(
                     last_updated=record.last_updated,
                     buyer_identifier=record.buyer_identifier,
                     requirements=record.requirements,
+                    status_note=record.status_note,
                 )
             )
         return [*sample_pending_offers, *shared]
@@ -572,6 +574,7 @@ def main(
                     offer_id=offer.offer_id,
                     buyer_profile_id=offer.buyer_profile_id,
                     submitted_at=offer.submitted_at,
+                    status_note=offer.status_note,
                 )
                 for offer in live_offers
             ]
@@ -593,9 +596,60 @@ def main(
                     last_updated=record.last_updated,
                     payment_conditions=record.payment_method,
                     requirements=record.requirements,
+                    status_note=record.status_note,
+                    buyer_identifier=record.buyer_identifier,
                 )
             )
         return [*SAMPLE_MANAGED_OFFERS, *shared]
+
+    def all_offer_details() -> list[PendingOffer]:
+        offers = [
+            PendingOffer(
+                buyer_name=offer.buyer_name,
+                business_type=offer.business_type,
+                buying_price=offer.buying_price,
+                accepted_quantity=offer.accepted_quantity,
+                payment_conditions=offer.payment_conditions,
+                submitted_at=offer.submitted_at or offer.last_updated,
+                last_updated=offer.last_updated,
+                requirements=offer.requirements,
+                offer_id=offer.offer_id,
+                buyer_profile_id=offer.buyer_profile_id,
+                status=offer.status,
+                status_note=offer.status_note,
+                buyer_identifier=offer.buyer_identifier,
+            )
+            for offer in managed_offers()
+        ]
+        known_offer_ids = {
+            offer.offer_id for offer in offers if offer.offer_id is not None
+        }
+        known_preview_records = {
+            (
+                offer.buyer_name,
+                offer.status,
+                offer.buying_price,
+                offer.accepted_quantity,
+            )
+            for offer in offers
+        }
+        for offer in pending_offers():
+            if (
+                (offer.offer_id is not None and offer.offer_id in known_offer_ids)
+                or (
+                    offer.offer_id is None
+                    and (
+                        offer.buyer_name,
+                        offer.status,
+                        offer.buying_price,
+                        offer.accepted_quantity,
+                    )
+                    in known_preview_records
+                )
+            ):
+                continue
+            offers.append(offer)
+        return offers
 
     def sync_buyer_offer_view(record) -> None:
         key = record.buyer_identifier.strip().casefold()
@@ -611,6 +665,8 @@ def main(
                 if record.status == offer_preview.VERIFIED
                 else "Needs Confirmation"
                 if record.status == offer_preview.NEEDS_CONFIRMATION
+                else "Rejected"
+                if record.status == offer_preview.REJECTED
                 else "Pending"
             )
             updated = replace(
@@ -695,6 +751,11 @@ def main(
         render()
 
     def on_buyers(_event: ft.ControlEvent | None = None) -> None:
+        current_view["name"] = "buyers"
+        render()
+
+    def on_view_all_buyers(_event: ft.ControlEvent | None = None) -> None:
+        buyer_query["text"] = ""
         current_view["name"] = "buyers"
         render()
 
@@ -1098,6 +1159,11 @@ def main(
 
     def on_offers_navigation(_event: ft.ControlEvent | None = None) -> None:
         selected_pending_offer["value"] = None
+        offer_management_state.update(
+            status="All",
+            query="",
+            business_type="All Types",
+        )
         current_view["name"] = "offer_management"
         render()
 
@@ -1122,14 +1188,48 @@ def main(
         offer_management_state["business_type"] = event.control.value or "All Types"
         render()
 
+    def on_refresh_offers(_event: ft.ControlEvent | None = None) -> None:
+        if live_buyer_mode and not refresh_live_offers():
+            common.show_feedback(
+                page,
+                "Offer records could not be refreshed. Please try again.",
+            )
+            return
+        render()
+        if not live_buyer_mode:
+            common.show_feedback(page, "Preview offers reloaded.")
+
+    def on_open_managed_offer(offer: ManagedOffer):
+        selected_pending_offer["value"] = PendingOffer(
+            buyer_name=offer.buyer_name,
+            business_type=offer.business_type,
+            buying_price=offer.buying_price,
+            accepted_quantity=offer.accepted_quantity,
+            payment_conditions=offer.payment_conditions,
+            submitted_at=offer.submitted_at or offer.last_updated,
+            last_updated=offer.last_updated,
+            buyer_identifier=offer.buyer_identifier,
+            requirements=offer.requirements,
+            offer_id=offer.offer_id,
+            buyer_profile_id=offer.buyer_profile_id,
+            status=offer.status,
+            status_note=offer.status_note,
+        )
+        offer_detail_return_view["name"] = "offer_management"
+        current_view["name"] = "offers"
+        render()
+
     def on_open_pending_offer(offer):
         selected_pending_offer["value"] = offer
+        offer_detail_return_view["name"] = "pending_submissions"
         current_view["name"] = "offers"
         render()
 
     def pending_detail_back(_event: ft.ControlEvent | None = None) -> None:
         if selected_pending_offer["value"] is not None:
-            on_pending_submissions()
+            current_view["name"] = offer_detail_return_view["name"]
+            selected_pending_offer["value"] = None
+            render()
         else:
             on_dashboard(_event)
 
@@ -1159,7 +1259,11 @@ def main(
                 return selected
         return available[0] if available else None
 
-    def review_live_offer(offer: PendingOffer, status: str) -> bool:
+    def review_live_offer(
+        offer: PendingOffer,
+        status: str,
+        note: str | None = None,
+    ) -> bool:
         if not isinstance(buyer_repository, SupabaseBuyerRepository):
             common.show_feedback(
                 page,
@@ -1173,7 +1277,7 @@ def main(
             )
             return False
         try:
-            buyer_repository.review_offer(offer.offer_id, status)
+            buyer_repository.review_offer(offer.offer_id, status, note)
         except Exception:
             common.show_feedback(
                 page,
@@ -1195,10 +1299,14 @@ def main(
             reviewed = active_pending_offer()
             if reviewed is None or not review_live_offer(reviewed, "Verified"):
                 return
-            return_to_pending_list = selected_pending_offer["value"] is not None
+            return_view = (
+                offer_detail_return_view["name"]
+                if selected_pending_offer["value"] is not None
+                else None
+            )
             selected_pending_offer["value"] = None
-            if return_to_pending_list:
-                current_view["name"] = "pending_submissions"
+            if return_view is not None:
+                current_view["name"] = return_view
             render()
             common.show_feedback(page, "Offer approved.")
             return
@@ -1207,7 +1315,11 @@ def main(
         reviewed = active_pending_offer()
         if reviewed is None:
             return
-        return_to_pending_list = selected_pending_offer["value"] is not None
+        return_view = (
+            offer_detail_return_view["name"]
+            if selected_pending_offer["value"] is not None
+            else None
+        )
         if reviewed.buyer_identifier:
             record = offer_preview.set_offer_status(
                 reviewed.buyer_identifier, offer_preview.VERIFIED
@@ -1216,8 +1328,8 @@ def main(
         else:
             sample_pending_offers.remove(reviewed)
         selected_pending_offer["value"] = None
-        if return_to_pending_list:
-            current_view["name"] = "pending_submissions"
+        if return_view is not None:
+            current_view["name"] = return_view
         counts["active_offers"] += 1
         activities.insert(
             0,
@@ -1239,10 +1351,14 @@ def main(
                 returned, "Needs Confirmation"
             ):
                 return
-            return_to_pending_list = selected_pending_offer["value"] is not None
+            return_view = (
+                offer_detail_return_view["name"]
+                if selected_pending_offer["value"] is not None
+                else None
+            )
             selected_pending_offer["value"] = None
-            if return_to_pending_list:
-                current_view["name"] = "pending_submissions"
+            if return_view is not None:
+                current_view["name"] = return_view
             render()
             common.show_feedback(page, "Offer returned for correction.")
             return
@@ -1251,7 +1367,11 @@ def main(
         returned = active_pending_offer()
         if returned is None:
             return
-        return_to_pending_list = selected_pending_offer["value"] is not None
+        return_view = (
+            offer_detail_return_view["name"]
+            if selected_pending_offer["value"] is not None
+            else None
+        )
         if returned.buyer_identifier:
             record = offer_preview.set_offer_status(
                 returned.buyer_identifier, offer_preview.NEEDS_CONFIRMATION
@@ -1260,8 +1380,8 @@ def main(
         else:
             sample_pending_offers.remove(returned)
         selected_pending_offer["value"] = None
-        if return_to_pending_list:
-            current_view["name"] = "pending_submissions"
+        if return_view is not None:
+            current_view["name"] = return_view
         activities.insert(
             0,
             AdminActivity(
@@ -1272,6 +1392,75 @@ def main(
         )
         render()
         common.show_feedback(page, "Offer returned in this frontend preview.")
+
+    def on_reject(_event: ft.ControlEvent) -> None:
+        rejected_offer = active_pending_offer()
+        if rejected_offer is None:
+            common.show_feedback(page, "No pending offer is selected.")
+            return
+
+        reason_field = ft.TextField(
+            label="Reason for rejection",
+            multiline=True,
+            min_lines=2,
+            max_lines=4,
+            autofocus=True,
+        )
+
+        def close_dialog(_dialog_event: ft.ControlEvent) -> None:
+            page.pop_dialog()
+
+        def confirm_rejection(_dialog_event: ft.ControlEvent) -> None:
+            reason = (reason_field.value or "").strip()
+            if not reason:
+                common.show_feedback(page, "Enter a reason before rejecting this offer.")
+                return
+            close_dialog(_dialog_event)
+
+            if live_buyer_mode:
+                if not review_live_offer(rejected_offer, "Rejected", reason):
+                    return
+            elif rejected_offer.buyer_identifier:
+                record = offer_preview.set_offer_status(
+                    rejected_offer.buyer_identifier,
+                    offer_preview.REJECTED,
+                    reason,
+                )
+                sync_buyer_offer_view(record)
+            else:
+                sample_pending_offers.remove(rejected_offer)
+
+            return_view = (
+                offer_detail_return_view["name"]
+                if selected_pending_offer["value"] is not None
+                else None
+            )
+            selected_pending_offer["value"] = None
+            if return_view is not None:
+                current_view["name"] = return_view
+            activities.insert(
+                0,
+                AdminActivity(
+                    "Offer rejected",
+                    f"{rejected_offer.buyer_name}'s offer was rejected.",
+                    "Just now",
+                ),
+            )
+            render()
+            common.show_feedback(page, "Offer rejected.")
+
+        page.show_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Text("Reject offer"),
+                content=reason_field,
+                actions=[
+                    ft.TextButton("Cancel", on_click=close_dialog),
+                    ft.TextButton("Reject", on_click=confirm_rejection),
+                ],
+                actions_alignment=ft.MainAxisAlignment.END,
+            )
+        )
 
     def render(_event: ft.ControlEvent | None = None) -> None:
         width = page.width or FRAME_WIDTH
@@ -1301,24 +1490,24 @@ def main(
                 )
                 layout = common.desktop_background(width, height, screen)
         elif view == "offer_management":
-            management_args = dict(
-                status=offer_management_state["status"],
-                query=offer_management_state["query"],
-                business_type=offer_management_state["business_type"],
-                on_back=on_dashboard,
-                on_status_change=on_offer_status_change,
-                on_search=on_offer_search,
-                on_business_type=on_offer_business_type,
-                on_dashboard=on_dashboard,
-                on_buyers=on_buyers,
-                on_offers=on_offers_navigation,
-            )
             if width < MOBILE_BREAKPOINT:
                 scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, common.MAX_SCALE)
                 screen = offer_management.mobile_screen(
                     scale,
                     managed_offers(),
-                    **management_args,
+                    status=offer_management_state["status"],
+                    query=offer_management_state["query"],
+                    business_type=offer_management_state["business_type"],
+                    on_back=on_dashboard,
+                    on_status_change=on_offer_status_change,
+                    on_search=on_offer_search,
+                    on_business_type=on_offer_business_type,
+                    on_select=lambda offer: lambda _event: on_open_managed_offer(offer),
+                    on_refresh=on_refresh_offers,
+                    on_view_all=on_offers_navigation,
+                    on_dashboard=on_dashboard,
+                    on_buyers=on_buyers,
+                    on_offers=on_offers_navigation,
                 )
                 layout = common.mobile_background(
                     width, height, scale, screen
@@ -1328,7 +1517,19 @@ def main(
                     width,
                     height,
                     managed_offers(),
-                    **management_args,
+                    status=offer_management_state["status"],
+                    query=offer_management_state["query"],
+                    business_type=offer_management_state["business_type"],
+                    on_back=on_dashboard,
+                    on_status_change=on_offer_status_change,
+                    on_search=on_offer_search,
+                    on_business_type=on_offer_business_type,
+                    on_select=lambda offer: lambda _event: on_open_managed_offer(offer),
+                    on_refresh=on_refresh_offers,
+                    on_view_all=on_offers_navigation,
+                    on_dashboard=on_dashboard,
+                    on_buyers=on_buyers,
+                    on_offers=on_offers_navigation,
                 )
                 layout = common.desktop_background(width, height, screen)
         elif view == "pending_submissions":
@@ -1357,27 +1558,37 @@ def main(
                 )
                 layout = common.desktop_background(width, height, screen)
         elif view == "offers":
+            detail_offers = (
+                all_offer_details()
+                if selected_pending_offer["value"] is not None
+                else pending_offers()
+            )
             if width < MOBILE_BREAKPOINT:
                 scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, common.MAX_SCALE)
                 screen = offer_verification.mobile_screen(
                     scale,
-                    pending_offers(),
+                    detail_offers,
                     on_back=pending_detail_back,
                     on_approve=on_approve,
                     on_return=on_return,
+                    on_reject=on_reject,
                     on_view_all=on_pending_submissions,
                     on_select=lambda offer: lambda _event: on_open_pending_offer(offer),
                     current_offer=selected_pending_offer["value"],
+                    on_dashboard=on_dashboard,
+                    on_buyers=on_buyers,
+                    on_offers=on_offers_navigation,
                 )
                 layout = common.mobile_background(width, height, scale, screen)
             else:
                 screen = offer_verification.desktop_screen(
                     width,
                     height,
-                    pending_offers(),
+                    detail_offers,
                     on_back=pending_detail_back,
                     on_approve=on_approve,
                     on_return=on_return,
+                    on_reject=on_reject,
                     on_view_all=on_pending_submissions,
                     on_select=lambda offer: lambda _event: on_open_pending_offer(offer),
                     current_offer=selected_pending_offer["value"],
@@ -1403,9 +1614,10 @@ def main(
                     scale,
                     visible_buyers,
                     total_count=buyer_total["value"],
-                    query="",
+                    query=buyer_query["text"],
                     on_search=on_search_buyers,
                     on_details=on_buyer_details,
+                    on_view_all=on_view_all_buyers,
                     on_dashboard=on_dashboard,
                     on_buyers=on_buyers,
                     on_offers=on_offers_navigation,
@@ -1417,9 +1629,10 @@ def main(
                     height,
                     visible_buyers,
                     total_count=buyer_total["value"],
-                    query="",
+                    query=buyer_query["text"],
                     on_search=on_search_buyers,
                     on_details=on_buyer_details,
+                    on_view_all=on_view_all_buyers,
                     on_dashboard=on_dashboard,
                     on_buyers=on_buyers,
                     on_offers=on_offers_navigation,
@@ -1541,6 +1754,8 @@ def main(
                     on_dashboard=on_dashboard,
                     on_buyers=on_buyers,
                     on_offers=on_offers_navigation,
+                    on_view_all_buyers=on_view_all_buyers,
+                    on_view_all_offers=on_offers_navigation,
                 )
                 layout = common.mobile_background(width, height, scale, screen)
             else:
@@ -1559,6 +1774,8 @@ def main(
                     on_dashboard=on_dashboard,
                     on_buyers=on_buyers,
                     on_offers=on_offers_navigation,
+                    on_view_all_buyers=on_view_all_buyers,
+                    on_view_all_offers=on_offers_navigation,
                 )
                 layout = common.desktop_background(width, height, screen)
         root.content = layout

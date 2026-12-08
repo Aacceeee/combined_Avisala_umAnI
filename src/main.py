@@ -716,11 +716,16 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
             from farmer_portal import farmer_dashboard
             farmer_dashboard.main(
                 page,
+                supabase=supabase,
                 on_start=lambda _e=None: launch_farmer_screen("harvest_details"),
+                on_home=lambda _e=None: return_to_farmer_dashboard(),
                 on_history=lambda _e=None: launch_farmer_screen("comparison_history"),
                 on_profile=lambda _e: launch_farmer_screen("farmer_profile"),
                 on_settings=lambda _e: launch_farmer_screen("app_settings"),
-                on_view_result=lambda record: launch_farmer_screen("comparison_history", record),
+                on_view_result=lambda record: launch_farmer_screen(
+                    "comparison_history",
+                    record.id,
+                ),
                 on_shared_logout=return_to_shared_login,
             )
 
@@ -743,7 +748,17 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
                 state["payment_method_judgments"] = None
                 launch_farmer_screen("location")
 
-            harvest_details.main(page, on_continue=continue_with_harvest)
+            harvest_details.main(
+                page,
+                on_continue=continue_with_harvest,
+                on_back=lambda _event: return_to_farmer_dashboard(),
+                on_home=lambda _event: return_to_farmer_dashboard(),
+                on_history=lambda _event: launch_farmer_screen(
+                    "comparison_history"
+                ),
+                on_profile=lambda _event: launch_farmer_screen("farmer_profile"),
+                on_settings=lambda _event: launch_farmer_screen("app_settings"),
+            )
         elif screen_name == "location":
             from farmer_portal import location
 
@@ -894,7 +909,17 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
                         outcome="failure",
                     )
 
-            location.main(page, on_continue=continue_with_location)
+            location.main(
+                page,
+                on_continue=continue_with_location,
+                on_back=lambda _event: return_to_farmer_dashboard(),
+                on_home=lambda _event: return_to_farmer_dashboard(),
+                on_history=lambda _event: launch_farmer_screen(
+                    "comparison_history"
+                ),
+                on_profile=lambda _event: launch_farmer_screen("farmer_profile"),
+                on_settings=lambda _event: launch_farmer_screen("app_settings"),
+            )
         elif screen_name == "ai_assistant":
             from farmer_portal import ai_assistant
 
@@ -935,12 +960,17 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
                 criteria_judgments=state["criteria_judgments"],
                 payment_method_judgments=state["payment_method_judgments"],
                 on_back_callback=lambda _event: return_to_farmer_dashboard(),
+                on_start_new_comparison=lambda _event: launch_farmer_screen(
+                    "harvest_details"
+                ),
             )
         elif screen_name == "comparison_history":
             from farmer_portal import comparison_history
             comparison_history.main(
                 page,
-                initial_record=record,
+                initial_record_id=record,
+                records=None,
+                supabase=state["farmer_supabase"],
                 on_home=lambda _event: return_to_farmer_dashboard(),
                 on_start=lambda _event: launch_farmer_screen("harvest_details"),
             )
@@ -970,12 +1000,12 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
                 on_settings=lambda: launch_farmer_screen("app_settings"),
             )
         elif screen_name == "app_settings":
-            import app_settings
+            from farmer_portal import app_settings
             app_settings.main(page, on_home=lambda: return_to_farmer_dashboard(),
                               on_logout=return_to_shared_login,
                               on_about=lambda _event: launch_farmer_screen("about_umani"))
         elif screen_name == "about_umani":
-            import about_umani
+            from farmer_portal import about_umani
             about_umani.main(
                 page,
                 on_back=lambda _event: launch_farmer_screen("app_settings"),
@@ -987,11 +1017,16 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
         page.clean()
         farmer_dashboard.main(
             page,
+            supabase=state["farmer_supabase"],
             on_start=lambda _e=None: launch_farmer_screen("harvest_details"),
+            on_home=lambda _e=None: return_to_farmer_dashboard(),
             on_history=lambda _e=None: launch_farmer_screen("comparison_history"),
             on_profile=lambda _e: launch_farmer_screen("farmer_profile"),
             on_settings=lambda _e: launch_farmer_screen("app_settings"),
-            on_view_result=lambda record: launch_farmer_screen("comparison_history", record),
+            on_view_result=lambda record: launch_farmer_screen(
+                "comparison_history",
+                record.id,
+            ),
             on_shared_logout=return_to_shared_login,
         )
 
@@ -1182,14 +1217,16 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
                     e,
                 )
 
-        offer = None
+        offer_data = None
+        offer_load_failed = False
         if supabase is not None:
             try:
                 offer_response = (
                     supabase.table("buyer_offers")
                     .select(
                         "id,buying_price_per_kg,max_accepted_quantity_kg,"
-                        "payment_method,requirements,verification_status,updated_at"
+                        "payment_method,requirements,verification_status,updated_at,"
+                        "status_note"
                     )
                     .eq("buyer_id", buyer_profile_id)
                     .eq("is_current", True)
@@ -1202,9 +1239,27 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
                     else None
                 )
             except Exception:
+                logger.exception(
+                    "Unable to load current offer for buyer_profile_id=%s",
+                    buyer_profile_id,
+                )
                 offer_data = None
+                offer_load_failed = True
 
-        if offer_data is not None:
+        if offer_load_failed:
+            offer = PurchasingOffer(
+                buying_price="Unavailable",
+                accepted_quantity="Unavailable",
+                payment_method="Unavailable",
+                requirements="Unavailable",
+                status="Status unavailable",
+                status_note=(
+                    "The current offer status could not be loaded. "
+                    "Your offer was not changed; please try again later."
+                ),
+                last_updated="",
+            )
+        elif offer_data is not None:
             price_val = offer_data.get("buying_price_per_kg")
             qty_val = offer_data.get("max_accepted_quantity_kg")
             payment = offer_data.get("payment_method") or ""
@@ -1214,13 +1269,21 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
             price_display = f"₱{float(price_val):,.2f} / kg" if price_val is not None else "Not submitted"
             qty_display = f"Up to {int(qty_val):,} kg" if qty_val is not None else "Not submitted"
             status_display = offer_status if offer_status else "Not Submitted"
-            status_note = ""
+            status_note = str(offer_data.get("status_note") or "")
             if offer_status == "Verified":
-                status_note = "Approved and visible to farmers."
+                status_note = status_note or "Approved and visible to farmers."
             elif offer_status == "Pending Admin Verification":
-                status_note = "Awaiting admin verification. Farmers can view the offer once approved."
+                status_note = status_note or (
+                    "Awaiting admin verification. Farmers can view the offer once approved."
+                )
             elif offer_status == "Needs Confirmation":
-                status_note = "Offer needs confirmation. Please review and resubmit."
+                status_note = status_note or (
+                    "Offer needs confirmation. Please review and resubmit."
+                )
+            elif offer_status == "Rejected":
+                status_note = status_note or (
+                    "Offer rejected. Review the reason and update your offer."
+                )
             offer = PurchasingOffer(
                 buying_price=price_display,
                 accepted_quantity=qty_display,

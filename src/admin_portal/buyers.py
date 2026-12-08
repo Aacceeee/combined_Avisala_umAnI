@@ -246,6 +246,40 @@ def _buyer_card(
     )
 
 
+def _view_all_button(
+    scale: float,
+    on_view_all: Callable[[ft.ControlEvent], None] | None,
+    *,
+    compact: bool,
+) -> ft.Container:
+    return ft.Container(
+        visible=on_view_all is not None,
+        on_click=on_view_all,
+        border_radius=14 * scale,
+        padding=ft.Padding.symmetric(horizontal=6 * scale, vertical=4 * scale),
+        content=ft.Row(
+            tight=True,
+            spacing=2 * scale,
+            controls=[
+                ft.Text(
+                    "View All",
+                    size=(10 if compact else 12) * scale,
+                    color="#FFFFFF",
+                    font_family="Inter",
+                    weight=ft.FontWeight.W_700,
+                    no_wrap=True,
+                    style=common.text_shadow(scale),
+                ),
+                ft.Icon(
+                    ft.Icons.CHEVRON_RIGHT,
+                    size=(15 if compact else 18) * scale,
+                    color="#FFFFFF",
+                ),
+            ],
+        ),
+    )
+
+
 def mobile_screen(
     scale: float,
     buyers: Sequence[AdminBuyer],
@@ -254,6 +288,7 @@ def mobile_screen(
     query: str = "",
     on_search: Callable[[ft.ControlEvent], None] | None = None,
     on_details: Callable[[AdminBuyer], Callable[[ft.ControlEvent], None]] | None = None,
+    on_view_all: Callable[[ft.ControlEvent], None] | None = None,
     on_dashboard: Callable[[ft.ControlEvent], None] | None = None,
     on_buyers: Callable[[ft.ControlEvent], None] | None = None,
     on_offers: Callable[[ft.ControlEvent], None] | None = None,
@@ -350,6 +385,11 @@ def mobile_screen(
                                         weight=ft.FontWeight.W_800,
                                         style=common.text_shadow(scale),
                                     ),
+                                    _view_all_button(
+                                        scale,
+                                        on_view_all,
+                                        compact=True,
+                                    ),
                                     ft.Container(
                                         width=62 * scale,
                                         height=18 * scale,
@@ -407,6 +447,7 @@ def desktop_screen(
     query: str = "",
     on_search: Callable[[ft.ControlEvent], None] | None = None,
     on_details: Callable[[AdminBuyer], Callable[[ft.ControlEvent], None]] | None = None,
+    on_view_all: Callable[[ft.ControlEvent], None] | None = None,
     on_dashboard: Callable[[ft.ControlEvent], None] | None = None,
     on_buyers: Callable[[ft.ControlEvent], None] | None = None,
     on_offers: Callable[[ft.ControlEvent], None] | None = None,
@@ -453,6 +494,11 @@ def desktop_screen(
                     font_family="Inter",
                     weight=ft.FontWeight.W_800,
                     style=common.text_shadow(scale),
+                ),
+                _view_all_button(
+                    scale,
+                    on_view_all,
+                    compact=False,
                 ),
                 ft.Container(
                     bgcolor="#D9D9D9",

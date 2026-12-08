@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from decimal import Decimal
 from dataclasses import replace
+import logging
+from math import isfinite
 from pathlib import Path
 
 import flet as ft
@@ -13,6 +15,7 @@ from . import buyer_contact
 from . import buyer_details
 from . import buyer_screen_common as screen_common
 from . import buyer_repository
+from . import comparison_records
 from .distance import haversine_km, validate_coordinates
 
 
@@ -113,6 +116,66 @@ def _evaluate_ahp_comparison(
         payment_method_judgments,
     )
     return result, buyers_by_id
+
+
+def _comparison_location_text(farmer_location) -> str | None:
+    location_text = getattr(farmer_location, "location_text", None)
+    if isinstance(location_text, str) and location_text.strip():
+        return location_text.strip()
+
+    latitude = getattr(farmer_location, "latitude", None)
+    longitude = getattr(farmer_location, "longitude", None)
+    try:
+        latitude_value = float(latitude)
+        longitude_value = float(longitude)
+    except (TypeError, ValueError):
+        return None
+    if not isfinite(latitude_value) or not isfinite(longitude_value):
+        return None
+    return f"{latitude_value:.6f}, {longitude_value:.6f}"
+
+
+def _comparison_buyer_records(
+    comparison_result: ahp.ComparisonResult,
+    buyers_by_id: dict[str, buyer_details.Buyer],
+) -> tuple[comparison_records.ComparisonBuyerRecord, ...]:
+    records = []
+    for evaluation in comparison_result.buyers:
+        buyer = buyers_by_id[evaluation.buyer_id]
+        if (
+            buyer.is_sample
+            or not buyer.buyer_profile_id
+            or not buyer.offer_id
+        ):
+            raise ValueError("A ranked buyer is missing its saved profile or offer.")
+        price_per_kg = buyer.price_per_kg
+        records.append(
+            comparison_records.ComparisonBuyerRecord(
+                buyer_id=buyer.buyer_profile_id,
+                offer_id=buyer.offer_id,
+                name=buyer.name,
+                location=buyer.location,
+                distance_km=buyer.distance_km,
+                price_per_kg=(
+                    str(price_per_kg)
+                    if price_per_kg is not None
+                    else None
+                ),
+                price=buyer.price,
+                payment=buyer.payment,
+                accepted_quantity=buyer.accepted_quantity,
+                payment_description=buyer.payment_description,
+                description=buyer.description,
+                status=buyer.status,
+                last_confirmed=buyer.last_confirmed,
+                phone_number=buyer.phone_number,
+                business_type=buyer.business_type,
+                requirements=buyer.requirements,
+                rank=evaluation.rank,
+                score=evaluation.overall_score,
+            )
+        )
+    return tuple(records)
 
 
 def _tied_ranks(result: ahp.ComparisonResult | None) -> set[int]:
@@ -546,33 +609,36 @@ def _empty_results(scale: float, message: str) -> ft.Container:
     )
 
 
-def _new_comparison_button(
+def _comparison_action_button(
     scale: float,
-    on_click: Callable[[ft.ControlEvent], None],
+    label: str,
+    icon: ft.IconData,
+    on_click: Callable[[ft.ControlEvent], None] | None,
     *,
     width: float,
+    enabled: bool = True,
 ) -> ft.Container:
     return ft.Container(
         width=width,
         height=50 * scale,
-        bgcolor="#265304",
+        bgcolor="#265304" if enabled else "#62765B",
         border=ft.Border.all(scale, "#FFFFFF"),
         border_radius=28 * scale,
         alignment=ft.Alignment.CENTER,
         shadow=assistant.shadow(scale, blur=8, offset_y=4),
-        on_click=on_click,
+        on_click=on_click if enabled else None,
         content=ft.Row(
             alignment=ft.MainAxisAlignment.CENTER,
-            spacing=10 * scale,
+            spacing=6 * scale,
             controls=[
                 ft.Icon(
-                    ft.Icons.AUTORENEW,
-                    size=25 * scale,
+                    icon,
+                    size=19 * scale,
                     color="#FFFFFF",
                 ),
                 ft.Text(
-                    "New Comparison",
-                    size=17 * scale,
+                    label,
+                    size=12 * scale,
                     color="#FFFFFF",
                     font_family="Inter",
                     weight=ft.FontWeight.W_700,
@@ -596,6 +662,9 @@ def mobile_screen(
     empty_message: str = "No eligible buyers are available.",
     comparison_result: ahp.ComparisonResult | None = None,
     buyers_by_id: dict[str, buyer_details.Buyer] | None = None,
+    save_label: str = "Sign in to Save",
+    save_enabled: bool = False,
+    on_save_comparison: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Stack:
     ahp_status = comparison_result.status if comparison_result is not None else None
     tied = _tied_ranks(comparison_result)
@@ -686,15 +755,29 @@ def mobile_screen(
                     ],
                 ),
             ),
-            # New Comparison button placed outside the scrollable panel, always visible
             ft.Container(
                 left=15 * scale,
                 top=194 * scale + panel_height + 8 * scale,
                 width=363 * scale,
-                content=_new_comparison_button(
-                    scale,
-                    on_new_comparison,
-                    width=363 * scale,
+                content=ft.Row(
+                    spacing=8 * scale,
+                    controls=[
+                        _comparison_action_button(
+                            scale,
+                            save_label,
+                            ft.Icons.CHECK if save_label == "Saved to History" else ft.Icons.SAVE,
+                            on_save_comparison,
+                            width=177.5 * scale,
+                            enabled=save_enabled,
+                        ),
+                        _comparison_action_button(
+                            scale,
+                            "New Comparison",
+                            ft.Icons.AUTORENEW,
+                            on_new_comparison,
+                            width=177.5 * scale,
+                        ),
+                    ],
                 ),
             ),
             ft.Container(
@@ -725,6 +808,9 @@ def desktop_screen(
     empty_message: str = "No eligible buyers are available.",
     comparison_result: ahp.ComparisonResult | None = None,
     buyers_by_id: dict[str, buyer_details.Buyer] | None = None,
+    save_label: str = "Sign in to Save",
+    save_enabled: bool = False,
+    on_save_comparison: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Stack:
     ahp_status = comparison_result.status if comparison_result is not None else None
     tied = _tied_ranks(comparison_result)
@@ -871,16 +957,30 @@ def desktop_screen(
                     ],
                 ),
             ),
-            # New Comparison button placed outside the scrollable panel, always visible
             ft.Container(
                 left=(width - panel_width) / 2,
                 top=panel_top + panel_height + 12 * scale,
                 width=panel_width,
                 padding=ft.Padding.symmetric(horizontal=28 * scale),
-                content=_new_comparison_button(
-                    scale,
-                    on_new_comparison,
-                    width=panel_width - 56 * scale,
+                content=ft.Row(
+                    spacing=12 * scale,
+                    controls=[
+                        _comparison_action_button(
+                            scale,
+                            save_label,
+                            ft.Icons.CHECK if save_label == "Saved to History" else ft.Icons.SAVE,
+                            on_save_comparison,
+                            width=(panel_width - 68 * scale) / 2,
+                            enabled=save_enabled,
+                        ),
+                        _comparison_action_button(
+                            scale,
+                            "New Comparison",
+                            ft.Icons.AUTORENEW,
+                            on_new_comparison,
+                            width=(panel_width - 68 * scale) / 2,
+                        ),
+                    ],
                 ),
             ),
         ],
@@ -898,6 +998,7 @@ def main(
     preference_message: str | None = None,
     criteria_judgments: ahp.Judgments | None = None,
     payment_method_judgments: ahp.Judgments | None = None,
+    on_start_new_comparison=None,
 ) -> None:
     del preference_message
     screen_common.configure_page(page)
@@ -938,6 +1039,11 @@ def main(
             criteria_judgments,
             payment_method_judgments,
         )
+    save_eligible = (
+        comparison_result is not None
+        and comparison_result.status in ("ranked", "single_buyer")
+        and bool(comparison_result.buyers)
+    )
     empty_message = load_error or (
         "No verified offers from active buyers are available right now."
     )
@@ -948,7 +1054,75 @@ def main(
         and comparison_result.buyers[0].buyer_id in buyers_by_id
         else (available_buyers[0] if available_buyers else None)
     )
-    state = {"view": "results", "buyer": initial_buyer}
+    state = {
+        "view": "results",
+        "buyer": initial_buyer,
+        "save_status": (
+            "ready"
+            if supabase is not None and save_eligible
+            else "unavailable"
+        ),
+    }
+
+    def save_button_label() -> str:
+        if state["save_status"] == "saved":
+            return "Saved to History"
+        if state["save_status"] == "failed":
+            return "Retry Save"
+        if supabase is None:
+            return "Sign in to Save"
+        if not save_eligible:
+            return "Complete to Save"
+        return "Save to History"
+
+    def on_save_comparison(_event: ft.ControlEvent) -> None:
+        if persist_comparison():
+            render()
+            screen_common.show_feedback(page, "Comparison saved to history.")
+            return
+        render()
+        screen_common.show_feedback(
+            page,
+            "Comparison could not be saved. Check your connection and retry.",
+        )
+
+    def persist_comparison() -> bool:
+        if state["save_status"] == "saved":
+            return True
+        if supabase is None or not save_eligible:
+            state["save_status"] = "failed"
+            return False
+        try:
+            buyer_results = _comparison_buyer_records(
+                comparison_result,
+                buyers_by_id,
+            )
+            try:
+                latitude, longitude = validate_coordinates(
+                    getattr(farmer_location, "latitude", None),
+                    getattr(farmer_location, "longitude", None),
+                )
+            except ValueError:
+                latitude, longitude = None, None
+            comparison_records.save_comparison_record(
+                supabase,
+                quantity_kg=harvest_quantity_kg,
+                location=_comparison_location_text(farmer_location),
+                origin_latitude=latitude,
+                origin_longitude=longitude,
+                buyer_results=buyer_results,
+            )
+        except Exception as error:
+            cause = error.__cause__ or error
+            logging.getLogger(__name__).warning(
+                "Farmer comparison save failed (%s): %s",
+                type(cause).__name__,
+                cause,
+            )
+            state["save_status"] = "failed"
+            return False
+        state["save_status"] = "saved"
+        return True
 
     def show_results(_event: ft.ControlEvent | None = None) -> None:
         state["view"] = "results"
@@ -1000,6 +1174,9 @@ def main(
         return show_preview
 
     def on_new_comparison(_event: ft.ControlEvent) -> None:
+        if on_start_new_comparison is not None:
+            on_start_new_comparison(_event)
+            return
         screen_common.show_feedback(
             page,
             "New comparison setup isn't connected in this preview yet.",
@@ -1062,6 +1239,9 @@ def main(
                     empty_message=empty_message,
                     comparison_result=comparison_result,
                     buyers_by_id=buyers_by_id,
+                    save_label=save_button_label(),
+                    save_enabled=state["save_status"] in ("ready", "failed"),
+                    on_save_comparison=on_save_comparison,
                 )
             layout = screen_common.mobile_background(
                 width,
@@ -1111,13 +1291,40 @@ def main(
                     empty_message=empty_message,
                     comparison_result=comparison_result,
                     buyers_by_id=buyers_by_id,
+                    save_label=save_button_label(),
+                    save_enabled=state["save_status"] in ("ready", "failed"),
+                    on_save_comparison=on_save_comparison,
                 )
             layout = screen_common.desktop_background(width, height, screen)
         root.content = layout
         page.update()
 
     page.on_resize = render
+    if supabase is not None and save_eligible:
+        persist_comparison()
     render()
+    if state["save_status"] == "saved":
+        screen_common.show_feedback(page, "Comparison saved to history.")
+    elif state["save_status"] == "failed":
+        screen_common.show_feedback(
+            page,
+            "Comparison could not be saved. Check your connection and retry.",
+        )
+    if (
+        supabase is not None
+        and load_error is None
+        and comparison_result is not None
+        and comparison_result.status == "incomplete"
+    ):
+        screen_common.show_feedback(
+            page,
+            "This comparison is incomplete and was not saved to history.",
+        )
+    elif supabase is not None and load_error is None and comparison_result is None:
+        screen_common.show_feedback(
+            page,
+            "Comparison preferences are incomplete; this comparison was not saved.",
+        )
 
 
 if __name__ == "__main__":

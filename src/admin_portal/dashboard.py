@@ -18,38 +18,65 @@ def _stat_card(
     value: int,
     *,
     compact: bool = False,
+    on_view_all: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Container:
+    controls: list[ft.Control] = [
+        ft.Text(
+            label,
+            size=(13 if compact else 14) * scale,
+            color="#043108",
+            font_family="Inter",
+            weight=ft.FontWeight.W_500,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+            style=common.text_shadow(scale),
+        ),
+        ft.Text(
+            str(value),
+            size=25 * scale,
+            color="#043108",
+            font_family="Inter",
+            weight=ft.FontWeight.W_800,
+            style=common.text_shadow(scale),
+        ),
+    ]
+    if on_view_all:
+        controls.append(
+            ft.Container(
+                on_click=on_view_all,
+                content=ft.Row(
+                    tight=True,
+                    spacing=2 * scale,
+                    controls=[
+                        ft.Text(
+                            "View All",
+                            size=(9 if compact else 11) * scale,
+                            color="#245B15",
+                            font_family="Inter",
+                            weight=ft.FontWeight.W_700,
+                            no_wrap=True,
+                        ),
+                        ft.Icon(
+                            ft.Icons.CHEVRON_RIGHT,
+                            size=14 * scale,
+                            color="#245B15",
+                        ),
+                    ],
+                ),
+            )
+        )
     return ft.Container(
         bgcolor="#D9D9D9",
         border_radius=13 * scale,
         shadow=common.shadow(scale, blur=5, offset_y=4),
         padding=ft.Padding.symmetric(
             horizontal=(8 if compact else 12) * scale,
-            vertical=10 * scale,
+            vertical=(6 if compact and on_view_all else 10) * scale,
         ),
         content=ft.Column(
-            spacing=6 * scale,
+            spacing=(2 if compact and on_view_all else 6) * scale,
             alignment=ft.MainAxisAlignment.CENTER,
-            controls=[
-                ft.Text(
-                    label,
-                    size=(13 if compact else 14) * scale,
-                    color="#043108",
-                    font_family="Inter",
-                    weight=ft.FontWeight.W_500,
-                    max_lines=1,
-                    overflow=ft.TextOverflow.ELLIPSIS,
-                    style=common.text_shadow(scale),
-                ),
-                ft.Text(
-                    str(value),
-                    size=25 * scale,
-                    color="#043108",
-                    font_family="Inter",
-                    weight=ft.FontWeight.W_800,
-                    style=common.text_shadow(scale),
-                ),
-            ],
+            controls=controls,
         ),
     )
 
@@ -178,6 +205,8 @@ def _mobile_panel(
     activities: Sequence[AdminActivity],
     on_settings: Callable[[ft.ControlEvent], None] | None,
     on_review_offers: Callable[[ft.ControlEvent], None] | None,
+    on_view_all_buyers: Callable[[ft.ControlEvent], None] | None,
+    on_view_all_offers: Callable[[ft.ControlEvent], None] | None,
 ) -> ft.Container:
     stat_width = 159 * scale
     stat_height = 80 * scale
@@ -213,7 +242,13 @@ def _mobile_panel(
                 top=64 * scale,
                 width=stat_width,
                 height=stat_height,
-                content=_stat_card(scale, "Registered Buyers", 28, compact=True),
+                content=_stat_card(
+                    scale,
+                    "Registered Buyers",
+                    28,
+                    compact=True,
+                    on_view_all=on_view_all_buyers,
+                ),
             ),
             ft.Container(
                 left=192 * scale,
@@ -237,6 +272,7 @@ def _mobile_panel(
                     "Active Verified Offers",
                     active_offer_count,
                     compact=True,
+                    on_view_all=on_view_all_offers,
                 ),
             ),
             ft.Container(
@@ -336,6 +372,8 @@ def mobile_screen(
     on_dashboard: Callable[[ft.ControlEvent], None] | None = None,
     on_buyers: Callable[[ft.ControlEvent], None] | None = None,
     on_offers: Callable[[ft.ControlEvent], None] | None = None,
+    on_view_all_buyers: Callable[[ft.ControlEvent], None] | None = None,
+    on_view_all_offers: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Stack:
     return ft.Stack(
         width=FRAME_WIDTH * scale,
@@ -350,6 +388,8 @@ def mobile_screen(
                 activities=activities,
                 on_settings=on_settings,
                 on_review_offers=on_review_offers,
+                on_view_all_buyers=on_view_all_buyers,
+                on_view_all_offers=on_view_all_offers,
             ),
             _recent_activity_mobile(scale, activities),
             ft.Container(
@@ -371,11 +411,13 @@ def _desktop_stat(
     scale: float,
     label: str,
     value: int,
+    *,
+    on_view_all: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Container:
     return ft.Container(
         expand=True,
         height=118 * scale,
-        content=_stat_card(scale, label, value),
+        content=_stat_card(scale, label, value, on_view_all=on_view_all),
     )
 
 
@@ -391,6 +433,8 @@ def desktop_screen(
     on_dashboard: Callable[[ft.ControlEvent], None] | None = None,
     on_buyers: Callable[[ft.ControlEvent], None] | None = None,
     on_offers: Callable[[ft.ControlEvent], None] | None = None,
+    on_view_all_buyers: Callable[[ft.ControlEvent], None] | None = None,
+    on_view_all_offers: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Stack:
     scale = common.clamp(min(width / 1366, height / 900), 0.78, 1.15)
     side = common.clamp(width * 0.05, 30, 84)
@@ -410,9 +454,19 @@ def desktop_screen(
     stat_row = ft.Row(
         spacing=14 * scale,
         controls=[
-            _desktop_stat(scale, "Registered Buyers", 28),
+            _desktop_stat(
+                scale,
+                "Registered Buyers",
+                28,
+                on_view_all=on_view_all_buyers,
+            ),
             _desktop_stat(scale, "Pending Verification", pending_count),
-            _desktop_stat(scale, "Active Verified Offers", active_offer_count),
+            _desktop_stat(
+                scale,
+                "Active Verified Offers",
+                active_offer_count,
+                on_view_all=on_view_all_offers,
+            ),
             _desktop_stat(scale, "Inactive Buyers", 1),
         ],
     )

@@ -18,6 +18,7 @@ class PendingOffer:
     offer_id: str | None = None
     buyer_profile_id: str | None = None
     status: str = "Pending Admin Verification"
+    status_note: str = ""
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,8 @@ class ManagedOffer:
     offer_id: str | None = None
     buyer_profile_id: str | None = None
     submitted_at: str | None = None
+    status_note: str = ""
+    buyer_identifier: str | None = None
 
 
 SAMPLE_MANAGED_OFFERS = [

@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from decimal import Decimal, InvalidOperation
+import logging
 
 from httpx import HTTPError
 from postgrest.exceptions import APIError
 from supabase import Client
 
 from .buyer_details import Buyer
-from .distance import validate_coordinates
+from .distance import haversine_km, validate_coordinates
 
 
 class FarmerBuyerRepositoryError(RuntimeError):
@@ -196,3 +197,197 @@ class SupabaseFarmerBuyerRepository:
             )
 
         return tuple(buyers)
+
+    def load_comparison_result_buyers(
+        self,
+        result_rows: Sequence[Mapping[str, object]],
+        *,
+        origin_coordinates: Mapping[
+            str, tuple[float | None, float | None]
+        ] | None = None,
+    ) -> dict[str, tuple[Buyer, ...]]:
+        entries = []
+        for row in result_rows:
+            comparison_id = row.get("comparison_id")
+            buyer_id = row.get("buyer_id")
+            offer_id = row.get("offer_id")
+            rank = row.get("rank")
+            score = row.get("score")
+            if not all(
+                isinstance(value, str) and value
+                for value in (comparison_id, buyer_id, offer_id)
+            ):
+                raise FarmerBuyerRepositoryError(
+                    "A saved comparison result is missing its comparison, "
+                    "buyer, or offer ID."
+                )
+            if rank is not None and (
+                isinstance(rank, bool) or not isinstance(rank, int) or rank < 1
+            ):
+                raise FarmerBuyerRepositoryError(
+                    "A saved comparison result has an invalid rank."
+                )
+            if score is not None:
+                try:
+                    score = float(score)
+                except (TypeError, ValueError, OverflowError) as error:
+                    raise FarmerBuyerRepositoryError(
+                        "A saved comparison result has an invalid score."
+                    ) from error
+                if not Decimal(str(score)).is_finite():
+                    raise FarmerBuyerRepositoryError(
+                        "A saved comparison result has an invalid score."
+                    )
+            entries.append(
+                {
+                    "comparison_id": comparison_id,
+                    "buyer_id": buyer_id,
+                    "offer_id": offer_id,
+                    "rank": rank,
+                    "score": score,
+                }
+            )
+
+        if not entries:
+            return {}
+
+        buyer_ids = sorted({entry["buyer_id"] for entry in entries})
+        offer_ids = sorted({entry["offer_id"] for entry in entries})
+        profiles = self._execute(
+            "buyer profiles",
+            self._supabase.table("buyer_profiles")
+            .select(
+                "id,business_name,business_type,address,contact_number,"
+                "verification_status,is_active,latitude,longitude,"
+                "geocoding_status"
+            )
+            .in_("id", buyer_ids),
+        )
+        offers = self._execute(
+            "buyer offers",
+            self._supabase.table("buyer_offers")
+            .select(
+                "id,buyer_id,buying_price_per_kg,max_accepted_quantity_kg,"
+                "payment_method,requirements,verification_status,is_current"
+            )
+            .in_("id", offer_ids),
+        )
+        profiles_by_id = {
+            str(profile["id"]): profile
+            for profile in profiles
+            if profile.get("id") is not None
+        }
+        offers_by_id = {
+            str(offer["id"]): offer
+            for offer in offers
+            if offer.get("id") is not None
+        }
+
+        buyers_by_comparison: dict[str, list[Buyer]] = {}
+        for entry in entries:
+            comparison_id = entry["comparison_id"]
+            buyer_id = entry["buyer_id"]
+            offer_id = entry["offer_id"]
+            profile = profiles_by_id.get(buyer_id)
+            offer = offers_by_id.get(offer_id)
+            if (
+                profile is None
+                or offer is None
+                or str(offer.get("buyer_id")) != buyer_id
+            ):
+                logging.getLogger(__name__).warning(
+                    "Could not resolve buyer or offer for saved comparison %s.",
+                    comparison_id,
+                )
+                continue
+
+            price = self._decimal(
+                offer.get("buying_price_per_kg"),
+                "buying price",
+            )
+            quantity = self._decimal(
+                offer.get("max_accepted_quantity_kg"),
+                "maximum accepted quantity",
+            )
+            if price <= 0 or quantity <= 0:
+                raise FarmerBuyerRepositoryError(
+                    "A saved buyer offer has invalid price or quantity."
+                )
+            quantity_label = format(quantity, ",f")
+            if "." in quantity_label:
+                quantity_label = quantity_label.rstrip("0").rstrip(".")
+
+            geocoding_status = profile.get("geocoding_status")
+            latitude = longitude = None
+            if geocoding_status == "success":
+                try:
+                    latitude, longitude = validate_coordinates(
+                        profile.get("latitude"),
+                        profile.get("longitude"),
+                    )
+                except ValueError:
+                    pass
+            distance_km = None
+            origin = (origin_coordinates or {}).get(comparison_id)
+            if origin is not None and latitude is not None and longitude is not None:
+                try:
+                    distance_km = haversine_km(origin, (latitude, longitude))
+                except ValueError:
+                    pass
+
+            buyer = Buyer(
+                name=str(profile.get("business_name") or ""),
+                location=str(profile.get("address") or ""),
+                distance=(
+                    f"{distance_km:.1f} km"
+                    if distance_km is not None
+                    else "Distance unavailable"
+                ),
+                payment=str(offer.get("payment_method") or ""),
+                price=f"₱{price:,.2f} / kg",
+                accepted_quantity=f"Up to {quantity_label} kg",
+                payment_description="",
+                description="",
+                status=str(offer.get("verification_status") or ""),
+                last_confirmed="",
+                phone_number=str(profile.get("contact_number") or ""),
+                verified=True,
+                buyer_profile_id=buyer_id,
+                offer_id=offer_id,
+                business_type=str(profile.get("business_type") or ""),
+                requirements=str(offer.get("requirements") or ""),
+                buyer_verification_status=str(
+                    profile.get("verification_status") or ""
+                ),
+                is_active=profile.get("is_active") is True,
+                offer_verification_status=str(
+                    offer.get("verification_status") or ""
+                ),
+                is_current=offer.get("is_current") is True,
+                is_sample=False,
+                latitude=latitude,
+                longitude=longitude,
+                geocoding_status=(
+                    geocoding_status
+                    if isinstance(geocoding_status, str)
+                    else None
+                ),
+                distance_km=distance_km,
+                price_per_kg=price,
+                comparison_rank=entry["rank"],
+                comparison_score=entry["score"],
+            )
+            buyers_by_comparison.setdefault(comparison_id, []).append(buyer)
+
+        return {
+            comparison_id: tuple(
+                sorted(
+                    buyers,
+                    key=lambda buyer: (
+                        buyer.comparison_rank is None,
+                        buyer.comparison_rank or 0,
+                    ),
+                )
+            )
+            for comparison_id, buyers in buyers_by_comparison.items()
+        }

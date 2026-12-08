@@ -142,6 +142,22 @@ def test_list_offers_preserves_fractional_numeric_quantity() -> None:
     assert offer.accepted_quantity == "2,500.5 kg"
 
 
+def test_list_offers_preserves_review_note_and_rejected_status() -> None:
+    client = _client_with_records(
+        [
+            _buyer_record(
+                offer_status="Rejected",
+                status_note="Missing delivery details.",
+            )
+        ]
+    )
+
+    [offer] = SupabaseBuyerRepository(client).list_offers()
+
+    assert offer.status == "Rejected"
+    assert offer.status_note == "Missing delivery details."
+
+
 @pytest.mark.parametrize("active", [False, True])
 def test_set_buyer_active_calls_rpc_with_profile_id_and_boolean(
     active: bool,
@@ -206,6 +222,38 @@ def test_review_offer_propagates_rpc_errors() -> None:
             "offer-id",
             "Verified",
         )
+
+
+def test_review_offer_requires_reason_for_rejection() -> None:
+    client = _client_with_records([])
+
+    with pytest.raises(ValueError, match="rejection reason"):
+        SupabaseBuyerRepository(client).review_offer(
+            "offer-id",
+            "Rejected",
+            "  ",
+        )
+
+    client.rpc.assert_not_called()
+
+
+def test_review_offer_sends_rejection_reason_to_rpc() -> None:
+    client = _client_with_records([])
+
+    SupabaseBuyerRepository(client).review_offer(
+        "offer-id",
+        "Rejected",
+        "Missing delivery details.",
+    )
+
+    client.rpc.assert_called_once_with(
+        "admin_review_offer",
+        {
+            "target_offer_id": "offer-id",
+            "new_status": "Rejected",
+            "note": "Missing delivery details.",
+        },
+    )
 
 
 def test_review_offer_rejects_missing_offer_id() -> None:

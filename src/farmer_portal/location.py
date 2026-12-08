@@ -211,13 +211,19 @@ def build_mobile_brand(scale: float) -> list[ft.Control]:
     ]
 
 
-def build_mobile_back(scale: float) -> ft.Container:
+def build_mobile_back(
+    scale: float,
+    on_back: Callable[[ft.ControlEvent], None] | None = None,
+) -> ft.Container:
     return positioned(
-        ft.Image(
-            src=BACK_ASSET,
-            width=42 * scale,
-            height=36 * scale,
-            fit=ft.BoxFit.CONTAIN,
+        ft.Container(
+            on_click=on_back,
+            content=ft.Image(
+                src=BACK_ASSET,
+                width=42 * scale,
+                height=36 * scale,
+                fit=ft.BoxFit.CONTAIN,
+            ),
         ),
         10,
         61,
@@ -298,10 +304,12 @@ def build_mobile_location(
     on_next: Callable[[ft.ControlEvent], None],
     on_location_change: Callable[[ft.ControlEvent], None],
     on_confirm_gps: Callable[[ft.ControlEvent], None] | None = None,
+    *,
+    on_back: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Stack:
     panel_height = 520 if state.gps_detected else 456
     layers: list[ft.Control] = [
-        build_mobile_back(scale),
+        build_mobile_back(scale, on_back),
         *build_mobile_brand(scale),
         positioned(
             glass_panel(
@@ -563,8 +571,10 @@ def desktop_nav_item(
     scale: float,
     *,
     selected: bool = False,
+    on_click: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Container:
     return ft.Container(
+        on_click=on_click,
         border_radius=16 * scale,
         bgcolor=NAV_ACTIVE if selected else None,
         padding=ft.Padding.symmetric(
@@ -596,7 +606,14 @@ def desktop_nav_item(
     )
 
 
-def desktop_navigation(scale: float) -> ft.Container:
+def desktop_navigation(
+    scale: float,
+    *,
+    on_home: Callable[[ft.ControlEvent], None] | None = None,
+    on_history: Callable[[ft.ControlEvent], None] | None = None,
+    on_profile: Callable[[ft.ControlEvent], None] | None = None,
+    on_settings: Callable[[ft.ControlEvent], None] | None = None,
+) -> ft.Container:
     return ft.Container(
         bgcolor=NAV_SURFACE,
         border=ft.Border.all(scale, NAV_BORDER),
@@ -611,19 +628,45 @@ def desktop_navigation(scale: float) -> ft.Container:
                     HOME_ICON_ASSET,
                     scale,
                     selected=True,
+                    on_click=on_home,
                 ),
-                desktop_nav_item("History", HISTORY_ICON_ASSET, scale),
-                desktop_nav_item("Profile", PROFILE_ICON_ASSET, scale),
-                desktop_nav_item("Settings", SETTINGS_ICON_ASSET, scale),
+                desktop_nav_item(
+                    "History",
+                    HISTORY_ICON_ASSET,
+                    scale,
+                    on_click=on_history,
+                ),
+                desktop_nav_item(
+                    "Profile",
+                    PROFILE_ICON_ASSET,
+                    scale,
+                    on_click=on_profile,
+                ),
+                desktop_nav_item(
+                    "Settings",
+                    SETTINGS_ICON_ASSET,
+                    scale,
+                    on_click=on_settings,
+                ),
             ],
         ),
     )
 
 
-def desktop_header(width: float, scale: float) -> ft.Control:
+def desktop_header(
+    width: float,
+    scale: float,
+    *,
+    on_back: Callable[[ft.ControlEvent], None] | None = None,
+    on_home: Callable[[ft.ControlEvent], None] | None = None,
+    on_history: Callable[[ft.ControlEvent], None] | None = None,
+    on_profile: Callable[[ft.ControlEvent], None] | None = None,
+    on_settings: Callable[[ft.ControlEvent], None] | None = None,
+) -> ft.Control:
     back = ft.Container(
         width=42 * scale,
         height=36 * scale,
+        on_click=on_back,
         content=ft.Image(
             src=BACK_ASSET,
             width=42 * scale,
@@ -640,7 +683,13 @@ def desktop_header(width: float, scale: float) -> ft.Control:
                 back,
                 brand,
                 ft.Container(expand=True),
-                desktop_navigation(scale),
+                desktop_navigation(
+                    scale,
+                    on_home=on_home,
+                    on_history=on_history,
+                    on_profile=on_profile,
+                    on_settings=on_settings,
+                ),
             ],
         )
     return ft.Column(
@@ -653,7 +702,13 @@ def desktop_header(width: float, scale: float) -> ft.Control:
             ),
             ft.Container(
                 alignment=ft.Alignment.CENTER,
-                content=desktop_navigation(scale),
+                content=desktop_navigation(
+                    scale,
+                    on_home=on_home,
+                    on_history=on_history,
+                    on_profile=on_profile,
+                    on_settings=on_settings,
+                ),
             ),
         ],
     )
@@ -992,11 +1047,25 @@ def build_desktop_screen(
     on_next: Callable[[ft.ControlEvent], None],
     on_location_change: Callable[[ft.ControlEvent], None],
     on_confirm_gps: Callable[[ft.ControlEvent], None] | None = None,
+    *,
+    on_back: Callable[[ft.ControlEvent], None] | None = None,
+    on_home: Callable[[ft.ControlEvent], None] | None = None,
+    on_history: Callable[[ft.ControlEvent], None] | None = None,
+    on_profile: Callable[[ft.ControlEvent], None] | None = None,
+    on_settings: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Control:
     side_margin = clamp(width * 0.045, 28, 84)
     scale = clamp(min(width / 1360, height / 900), 0.78, 1.12)
     content_width = width - 2 * side_margin
-    header = desktop_header(width, scale)
+    header = desktop_header(
+        width,
+        scale,
+        on_back=on_back,
+        on_home=on_home,
+        on_history=on_history,
+        on_profile=on_profile,
+        on_settings=on_settings,
+    )
     header_height = (78 if width >= 1060 else 142) * scale
     panel_top_min = 20 * scale + header_height + 20 * scale
     panel_width = min(content_width, 520 * scale)
@@ -1061,6 +1130,11 @@ def main(
     page: ft.Page,
     *,
     on_continue: Callable[[LocationResult], None] | None = None,
+    on_back: Callable[[ft.ControlEvent], None] | None = None,
+    on_home: Callable[[ft.ControlEvent], None] | None = None,
+    on_history: Callable[[ft.ControlEvent], None] | None = None,
+    on_profile: Callable[[ft.ControlEvent], None] | None = None,
+    on_settings: Callable[[ft.ControlEvent], None] | None = None,
 ) -> None:
     page.padding = 0
     page.spacing = 0
@@ -1231,6 +1305,7 @@ def main(
                         on_next,
                         on_location_change,
                         on_confirm_gps,
+                        on_back=on_back,
                     ),
                 ),
             ]
@@ -1264,6 +1339,11 @@ def main(
                     on_next,
                     on_location_change,
                     on_confirm_gps,
+                    on_back=on_back,
+                    on_home=on_home,
+                    on_history=on_history,
+                    on_profile=on_profile,
+                    on_settings=on_settings,
                 ),
             ]
         root.controls = layers

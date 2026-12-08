@@ -17,6 +17,7 @@ from admin_portal import (
     buyers,
     common,
     data,
+    dashboard,
     login,
     offer_management,
     offer_verification,
@@ -106,6 +107,8 @@ def captured_screens(monkeypatch):
         "offer_actions": [],
         "managed_offers": [],
         "pending_offers": [],
+        "buyer_list_args": [],
+        "dashboard_args": [],
     }
 
     monkeypatch.setattr(
@@ -115,9 +118,14 @@ def captured_screens(monkeypatch):
     )
 
     def show_buyers(_width, _height, visible_buyers, **kwargs):
+        captured["buyer_list_args"].append(kwargs)
         captured["buyer_lists"].append(
             (list(visible_buyers), kwargs["total_count"])
         )
+        return ft.Container()
+
+    def show_dashboard(*_args, **kwargs):
+        captured["dashboard_args"].append(kwargs)
         return ft.Container()
 
     def show_buyer_details(_width, _height, buyer, **kwargs):
@@ -139,6 +147,7 @@ def captured_screens(monkeypatch):
         return ft.Container()
 
     monkeypatch.setattr(buyers, "desktop_screen", show_buyers)
+    monkeypatch.setattr(dashboard, "desktop_screen", show_dashboard)
     monkeypatch.setattr(buyer_details, "desktop_screen", show_buyer_details)
     monkeypatch.setattr(offer_verification, "desktop_screen", show_offer_actions)
     monkeypatch.setattr(offer_management, "desktop_screen", show_managed_offers)
@@ -148,6 +157,56 @@ def captured_screens(monkeypatch):
         show_pending_offers,
     )
     return captured
+
+
+def test_dashboard_view_all_opens_complete_buyer_and_offer_lists(
+    monkeypatch, captured_screens
+) -> None:
+    database = FakeSupabase(
+        _rpc_record(
+            offer_id="current-offer-id",
+            offer_status="Pending Admin Verification",
+            buying_price_per_kg=23.5,
+            max_accepted_quantity_kg=2500,
+            payment_method="Cash upon weighing",
+            requirements="Clean and dry palay",
+            submitted_at="2026-12-03T10:00:00Z",
+        )
+    )
+    login.main(
+        FakePage(),
+        initial_view="dashboard",
+        repository=SupabaseBuyerRepository(database),
+    )
+    dashboard_actions = captured_screens["dashboard_args"][-1]
+
+    dashboard_actions["on_view_all_buyers"](None)
+    buyer_actions = captured_screens["buyer_list_args"][-1]
+    buyer_actions["on_search"](
+        SimpleNamespace(control=SimpleNamespace(value="no matching buyer"))
+    )
+    assert captured_screens["buyer_lists"][-1][0] == []
+    captured_screens["buyer_list_args"][-1]["on_view_all"](None)
+
+    assert captured_screens["buyer_lists"][-1][0][0].business_name == (
+        "Pili Rice Mill"
+    )
+    assert captured_screens["buyer_list_args"][-1]["query"] == ""
+
+    dashboard_actions["on_view_all_offers"](None)
+    [offer] = captured_screens["managed_offers"][-1][0]
+    assert offer.offer_id == "current-offer-id"
+    offer_actions = captured_screens["managed_offers"][-1][1]
+    offer_actions["on_status_change"]("Rejected")
+    assert captured_screens["managed_offers"][-1][1]["status"] == "Rejected"
+    captured_screens["managed_offers"][-1][1]["on_view_all"](None)
+
+    filters = captured_screens["managed_offers"][-1][1]
+    assert filters["status"] == "All"
+    assert filters["query"] == ""
+    assert filters["business_type"] == "All Types"
+    [offer] = captured_screens["managed_offers"][-1][0]
+    assert offer.offer_id == "current-offer-id"
 
 
 def _rpc_record(**overrides) -> dict:
@@ -177,6 +236,93 @@ def _rpc_record(**overrides) -> dict:
 
 def _feedback_text(page: FakePage) -> str:
     return page.dialogs[-1].content.value
+
+
+def _walk_controls(control):
+    yield control
+    content = getattr(control, "content", None)
+    if content is not None:
+        yield from _walk_controls(content)
+    for child in getattr(control, "controls", None) or []:
+        yield from _walk_controls(child)
+
+
+@pytest.mark.parametrize("layout", ["mobile", "desktop"])
+def test_dashboard_view_all_controls_are_clickable(layout: str) -> None:
+    called = []
+
+    def on_view_all_buyers(_event) -> None:
+        called.append("buyers")
+
+    def on_view_all_offers(_event) -> None:
+        called.append("offers")
+
+    if layout == "mobile":
+        screen = dashboard.mobile_screen(
+            1,
+            pending_count=0,
+            active_offer_count=0,
+            activities=[],
+            on_view_all_buyers=on_view_all_buyers,
+            on_view_all_offers=on_view_all_offers,
+        )
+    else:
+        screen = dashboard.desktop_screen(
+            1366,
+            900,
+            pending_count=0,
+            active_offer_count=0,
+            activities=[],
+            on_view_all_buyers=on_view_all_buyers,
+            on_view_all_offers=on_view_all_offers,
+        )
+
+    links = [
+        control
+        for control in _walk_controls(screen)
+        if isinstance(control, ft.Container)
+        and control.on_click in {on_view_all_buyers, on_view_all_offers}
+    ]
+    assert len(links) == 2
+    for link in links:
+        link.on_click(None)
+
+    assert sorted(called) == ["buyers", "offers"]
+
+
+@pytest.mark.parametrize("layout", ["mobile", "desktop"])
+def test_buyer_view_all_button_is_clickable(layout: str) -> None:
+    called = []
+
+    def on_view_all(_event) -> None:
+        called.append(True)
+
+    buyer = AdminBuyer("Pili Rice Mill", "Rice Mill", True, "Pending")
+    if layout == "mobile":
+        screen = buyers.mobile_screen(
+            1,
+            [buyer],
+            total_count=1,
+            on_view_all=on_view_all,
+        )
+    else:
+        screen = buyers.desktop_screen(
+            1366,
+            900,
+            [buyer],
+            total_count=1,
+            on_view_all=on_view_all,
+        )
+
+    view_all = next(
+        control
+        for control in _walk_controls(screen)
+        if isinstance(control, ft.Container)
+        and control.on_click is on_view_all
+    )
+    view_all.on_click(None)
+
+    assert called == [True]
 
 
 def test_supplied_repository_is_used_without_sample_buyers(
@@ -652,6 +798,15 @@ def test_live_offer_review_uses_offer_id_and_refreshes_records(
     assert captured_screens["offer_actions"][-1]["offers"] == []
     assert _feedback_text(page) == success_message
 
+    login.main(
+        FakePage(),
+        initial_view="offer_management",
+        repository=SupabaseBuyerRepository(database),
+    )
+    [reloaded_offer] = captured_screens["managed_offers"][-1][0]
+    assert reloaded_offer.offer_id == "current-offer-id"
+    assert reloaded_offer.status == new_status
+
 
 def test_failed_live_offer_review_keeps_pending_status_and_does_not_refresh(
     monkeypatch, captured_screens
@@ -690,6 +845,67 @@ def test_failed_live_offer_review_keeps_pending_status_and_does_not_refresh(
     assert database.list_calls == 2
     assert captured_screens["offer_actions"] == [original_screen]
     assert "could not be completed" in _feedback_text(page)
+
+
+def test_managed_offer_opens_details_and_rejection_records_reason(
+    monkeypatch, captured_screens
+) -> None:
+    database = FakeSupabase(
+        _rpc_record(
+            offer_id="current-offer-id",
+            offer_status="Pending Admin Verification",
+            buying_price_per_kg=23.5,
+            max_accepted_quantity_kg=2500,
+            payment_method="Cash upon weighing",
+            requirements="Arrange pickup at the buyer's warehouse.",
+            submitted_at="2026-12-03T10:00:00Z",
+        )
+    )
+    page = FakePage()
+    login.main(
+        page,
+        initial_view="offer_management",
+        repository=SupabaseBuyerRepository(database),
+    )
+    [managed_offer] = captured_screens["managed_offers"][-1][0]
+    open_details = captured_screens["managed_offers"][-1][1]["on_select"]
+    open_details(managed_offer)(None)
+
+    details = captured_screens["offer_actions"][-1]
+    assert details["current_offer"].offer_id == "current-offer-id"
+    assert details["current_offer"].requirements == (
+        "Arrange pickup at the buyer's warehouse."
+    )
+    details["on_reject"](None)
+    rejection_dialog = page.dialogs[-1]
+    rejection_dialog.content.value = "Delivery terms are incomplete."
+    rejection_dialog.actions[1].on_click(None)
+
+    assert database.calls[-2:] == [
+        (
+            "admin_review_offer",
+            {
+                "target_offer_id": "current-offer-id",
+                "new_status": "Rejected",
+                "note": "Delivery terms are incomplete.",
+            },
+        ),
+        ("admin_list_buyers", None),
+    ]
+    assert database.record["offer_status"] == "Rejected"
+    assert database.record["status_note"] == "Delivery terms are incomplete."
+    [updated_offer] = captured_screens["managed_offers"][-1][0]
+    assert updated_offer.status == "Rejected"
+    assert updated_offer.status_note == "Delivery terms are incomplete."
+
+    login.main(
+        FakePage(),
+        initial_view="offer_management",
+        repository=SupabaseBuyerRepository(database),
+    )
+    [reloaded_offer] = captured_screens["managed_offers"][-1][0]
+    assert reloaded_offer.status == "Rejected"
+    assert reloaded_offer.status_note == "Delivery terms are incomplete."
 
 
 def test_preview_offer_review_still_uses_preview_store(
