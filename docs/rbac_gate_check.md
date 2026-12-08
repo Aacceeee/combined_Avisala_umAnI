@@ -15,7 +15,7 @@ marked PASS based only on application code or a proposed migration.
 
 | Gate | Status | Evidence and remaining limitations |
 |---|---|---|
-| G1 — Password storage | **PARTIAL** | `src/main.py` now uses the shared Supabase Auth sign-in and signup APIs; `src/farmer_portal/account_preview.py` no longer stores hashes or provides local password verification. The local Auth config requires at least 8 characters, matching `src/validation.py`. Supabase Auth is the credential verifier, but the live provider implementation and hosted password policy were not independently inspected. |
+| G1 — Password storage | **PARTIAL** | `src/main.py` uses shared Supabase Auth sign-in and signup APIs; preview identities do not store passwords or implement local verification. Local config and `src/validation.py` require at least 12 characters, lowercase/uppercase letters, digits, a supported symbol, and no more than 72 UTF-8 bytes. Supabase documents bcrypt password hashing and HaveIBeenPwned leaked-password protection; leaked-password protection is a hosted Auth setting (Pro plan or above), not a supported property in this local config. The hosted setting and live project policy are not verified or changed. |
 | G2 — Login handling | **PARTIAL** | `src/authentication.py` maps unknown-user and invalid-password errors to the same message, rejects inactive status, and clears the local Auth session when a recognized account is inactive. `supabase/config.jsonc` configures Auth throttling at 30 sign-in/sign-up requests per IP per 5-minute interval. The local settings and tests are evidence for the repository configuration only; hosted throttling and active-account state for existing accounts remain unverified until the migration is applied. |
 | G3 — Session or token | **PARTIAL** | `supabase/config.jsonc` sets a 3,600-second JWT expiry and refresh-token rotation. Logout calls Supabase Auth with local-session removal and reports a remote revocation failure to the user. The proposed migration adds active-account checks to the current account-status RPC, RLS policies, and mutation triggers. It is not deployed; the definitions and active-account handling of existing hosted security-definer RPCs were not available for review. |
 | G4 — Roles and permissions as data | **PARTIAL** | `supabase/migrations/20261210000000_add_rbac_g1_g4.sql` defines `roles`, `permissions`, `user_roles`, `role_permissions`, permission helpers, an Auditor read endpoint, audit logging, and RLS/trigger enforcement. `auth.users` remains the identity source; there is no duplicate authentication or public `users` table. Static migration-contract tests verify four role records, at least 12 permissions, and Auditor read-only assignments. The database objects and behavior are not verified in a running database because the migration was not applied. |
@@ -34,6 +34,11 @@ marked PASS based only on application code or a proposed migration.
   or local verifier.
 - Supabase Auth receives registration passwords directly. The application does
   not save those passwords in its preview models or source configuration.
+- Shared local password validation matches the configured 12-character and
+  lower/upper/digit/symbol requirements, and enforces bcrypt's 72-byte input
+  limit by measuring UTF-8 encoded length. Supabase's documented
+  HaveIBeenPwned protection must be enabled in the hosted Auth settings; this
+  change does not alter hosted settings or reject leaked passwords locally.
 - Invalid credentials use the same user-facing message. Supabase Auth's
   configured rate limit is the repository's throttling control; the app does
   not implement a bypassable per-process attempt counter.

@@ -136,6 +136,10 @@ def test_local_supabase_auth_has_password_floor_token_expiry_and_throttling() ->
         assert match is not None, f"{setting} is not configured"
         return int(match.group(1))
 
-    assert configured_integer("minimum_password_length") >= 8
+    assert configured_integer("minimum_password_length") >= 12
+    assert (
+        '"password_requirements": "lower_upper_letters_digits_symbols"'
+        in config_text
+    )
     assert configured_integer("jwt_expiry") > 0
     assert configured_integer("sign_in_sign_ups") > 0
