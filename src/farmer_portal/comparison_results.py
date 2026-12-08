@@ -829,7 +829,12 @@ def desktop_screen(
         )
         ordered_pairs = [(buyer, None) for buyer in eligible_buyers]
 
-    scale = assistant.clamp(min(width / 1366, height / 900), 0.72, 1.12)
+    landscape = width > height
+    scale = assistant.clamp(
+        min(width / 1366, height / 900),
+        0.45 if landscape else 0.72,
+        1.12,
+    )
     side_margin = assistant.clamp(width * 0.05, 28, 84)
     content_width = width - 2 * side_margin
     header = assistant.desktop_header(
@@ -841,21 +846,41 @@ def desktop_screen(
     )
     header_height = (138 if width < 1000 else 78) * scale
     panel_top_min = 20 * scale + header_height + 20 * scale
-    available_height = max(280 * scale, height - panel_top_min - 16 * scale)
-    panel_width = min(content_width, 1200 * scale)
+    panel_width = min(
+        content_width,
+        max(1200 * scale, width * 0.9) if landscape else 1200 * scale,
+    )
+    heading_height = 110 + (
+        28 if sample_data and ahp_status is None else 0
+    )
     if width >= DESKTOP_GRID_BREAKPOINT:
-        # Calculate rows needed for 3-column grid
         num_buyers = len(ordered_pairs)
-        num_rows = max(1, (num_buyers + 2) // 3)  # Ceiling division
-        # Each row ~200*scale, plus heading ~120*scale, plus spacing
-        content_height = (120 + 200 * num_rows) * scale
+        num_rows = max(1, (num_buyers + 2) // 3)
+        results_height = 344 * num_rows + 14 * (num_rows - 1)
     else:
-        content_height = (190 + 115 * len(ordered_pairs)) * scale
-    panel_height = min(680 * scale, content_height, available_height)
-    panel_top = max((height - panel_height) / 2, panel_top_min)
+        results_height = 102 * len(ordered_pairs) + 9 * max(
+            len(ordered_pairs) - 1,
+            0,
+        )
+    if not ordered_pairs:
+        results_height = 72
+    content_height = (
+        56 + heading_height + 12 + results_height
+    ) * scale
+    action_group_height = 62 * scale
+    available_panel_height = max(
+        120 * scale,
+        height - panel_top_min - 16 * scale - action_group_height,
+    )
+    panel_height = min(680 * scale, content_height, available_panel_height)
+    results_group_height = panel_height + action_group_height
+    panel_top = max((height - results_group_height) / 2, panel_top_min)
     panel_top = min(
         panel_top,
-        max(panel_top_min, height - panel_height - 16 * scale),
+        max(
+            panel_top_min,
+            height - results_group_height - 16 * scale,
+        ),
     )
     inner_width = panel_width - 56 * scale
     if not ordered_pairs:
@@ -1196,7 +1221,7 @@ def main(
     def render(_event: ft.ControlEvent | None = None) -> None:
         width = page.width or screen_common.FRAME_WIDTH
         height = page.height or screen_common.FRAME_HEIGHT
-        if width < MOBILE_BREAKPOINT:
+        if width < MOBILE_BREAKPOINT and height >= width:
             scale = min(
                 width / screen_common.FRAME_WIDTH,
                 height / screen_common.FRAME_HEIGHT,

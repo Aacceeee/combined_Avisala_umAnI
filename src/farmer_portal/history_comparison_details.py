@@ -4,6 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import flet as ft
+from . import buyer_screen_common as screen_common
 from . import comparison_history as history
 from . import comparison_records
 from . import buyer_details
@@ -67,6 +68,7 @@ def _buyer_row(
     on_tap: Callable[[ft.ControlEvent], None],
     *,
     compact: bool = False,
+    wrap_details: bool = False,
 ) -> ft.Container:
     """Single ranked buyer card row."""
     return ft.Container(
@@ -94,8 +96,12 @@ def _buyer_row(
                             color="#043108",
                             font_family="Inter",
                             weight=ft.FontWeight.W_800,
-                            no_wrap=True,
-                            overflow=ft.TextOverflow.ELLIPSIS,
+                            no_wrap=not wrap_details,
+                            overflow=(
+                                None
+                                if wrap_details
+                                else ft.TextOverflow.ELLIPSIS
+                            ),
                         ),
                         ft.Row(
                             spacing=4 * scale,
@@ -111,8 +117,12 @@ def _buyer_row(
                                     size=(11 if compact else 12) * scale,
                                     color="#31562C",
                                     font_family="Inter",
-                                    no_wrap=True,
-                                    overflow=ft.TextOverflow.ELLIPSIS,
+                                    no_wrap=not wrap_details,
+                                    overflow=(
+                                        None
+                                        if wrap_details
+                                        else ft.TextOverflow.ELLIPSIS
+                                    ),
                                     expand=True,
                                 ),
                             ],
@@ -131,8 +141,12 @@ def _buyer_row(
                                     size=(11 if compact else 12) * scale,
                                     color="#31562C",
                                     font_family="Inter",
-                                    no_wrap=True,
-                                    overflow=ft.TextOverflow.ELLIPSIS,
+                                    no_wrap=not wrap_details,
+                                    overflow=(
+                                        None
+                                        if wrap_details
+                                        else ft.TextOverflow.ELLIPSIS
+                                    ),
                                     expand=True,
                                 ),
                             ],
@@ -154,6 +168,7 @@ def _harvest_summary_card(
     record: comparison_records.ComparisonRecord,
     *,
     compact: bool = False,
+    allow_wrapping: bool = False,
 ) -> ft.Container:
     """Card showing the crop, quantity, location, and date of the comparison."""
     image_size = (72 if compact else 82) * scale
@@ -183,8 +198,12 @@ def _harvest_summary_card(
                             color="#043108",
                             font_family="Inter",
                             weight=ft.FontWeight.W_800,
-                            no_wrap=True,
-                            overflow=ft.TextOverflow.ELLIPSIS,
+                            no_wrap=not allow_wrapping,
+                            overflow=(
+                                None
+                                if allow_wrapping
+                                else ft.TextOverflow.ELLIPSIS
+                            ),
                         ),
                         ft.Row(
                             spacing=4 * scale,
@@ -200,8 +219,12 @@ def _harvest_summary_card(
                                     size=(12 if compact else 13) * scale,
                                     color="#31562C",
                                     font_family="Inter",
-                                    no_wrap=True,
-                                    overflow=ft.TextOverflow.ELLIPSIS,
+                                    no_wrap=not allow_wrapping,
+                                    overflow=(
+                                        None
+                                        if allow_wrapping
+                                        else ft.TextOverflow.ELLIPSIS
+                                    ),
                                     expand=True,
                                 ),
                             ],
@@ -220,7 +243,7 @@ def _harvest_summary_card(
                                     size=(12 if compact else 13) * scale,
                                     color="#31562C",
                                     font_family="Inter",
-                                    no_wrap=True,
+                                    no_wrap=not allow_wrapping,
                                 ),
                             ],
                         ),
@@ -459,7 +482,13 @@ def desktop_screen(
 ) -> ft.Stack:
     from . import ai_assistant as assistant
 
-    scale = assistant.clamp(min(width / 1366, height / 900), 0.72, 1.12)
+    landscape = width > height
+    compact_landscape = width > height and width < 1000
+    scale = assistant.clamp(
+        min(width / 1366, height / 900),
+        0.45 if width > height else 0.72,
+        1.12,
+    )
     side_margin = assistant.clamp(width * 0.05, 28, 84)
     content_width = width - 2 * side_margin
     header = assistant.desktop_header(
@@ -468,13 +497,25 @@ def desktop_screen(
         active="History",
         on_home=on_home,
         on_settings=on_settings,
-        width=width,
+        width=1000 if compact_landscape else width,
     )
-    header_height = (138 if width < 1000 else 78) * scale
+    header_height = (
+        138 if width < 1000 and not compact_landscape else 78
+    ) * scale
     panel_top_min = 20 * scale + header_height + 20 * scale
     available_height = max(260 * scale, height - panel_top_min - 16 * scale)
-    panel_width = min(content_width, 1160 * scale)
-    panel_height = min(640 * scale, available_height)
+    panel_width = screen_common.desktop_panel_width(
+        width,
+        height,
+        content_width,
+        scale,
+    )
+    panel_height_scale = (
+        720
+        if width >= 1000 and landscape and height < 800
+        else 640
+    )
+    panel_height = min(panel_height_scale * scale, available_height)
     panel_top = max((height - panel_height) / 2, panel_top_min)
     panel_top = min(panel_top, max(panel_top_min, height - panel_height - 16 * scale))
 
@@ -490,6 +531,8 @@ def desktop_screen(
                 b.comparison_rank or rank + 1,
                 b,
                 tap_buyer(b),
+                compact=compact_landscape,
+                wrap_details=landscape,
             )
             for rank, b in enumerate(buyers)
         ]
@@ -565,7 +608,11 @@ def desktop_screen(
                                         ),
                                     ],
                                 ),
-                                _harvest_summary_card(scale, record),
+                                _harvest_summary_card(
+                                    scale,
+                                    record,
+                                    allow_wrapping=landscape,
+                                ),
                                 _new_comparison_button(
                                     scale,
                                     on_new,
@@ -716,7 +763,7 @@ def main(page: ft.Page) -> None:
         height = page.height or FRAME_HEIGHT
         current_buyer = state.get("buyer") or buyers[0]
 
-        if width < MOBILE_BREAKPOINT:
+        if width < MOBILE_BREAKPOINT and height >= width:
             scale = min(
                 width / FRAME_WIDTH,
                 height / FRAME_HEIGHT,

@@ -170,7 +170,13 @@ def desktop_screen(
     on_home: Callable[[ft.ControlEvent], None] | None = None,
     on_settings: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Stack:
-    scale = assistant.clamp(min(width / 1366, height / 900), 0.72, 1.12)
+    compact_landscape = width > height and width < 1000
+    landscape = width > height
+    scale = assistant.clamp(
+        min(width / 1366, height / 900),
+        0.45 if width > height else 0.72,
+        1.12,
+    )
     side_margin = assistant.clamp(width * 0.05, 28, 84)
     content_width = width - 2 * side_margin
     header = assistant.desktop_header(
@@ -179,13 +185,25 @@ def desktop_screen(
         active="History",
         on_home=on_home,
         on_settings=on_settings,
-        width=width,
+        width=1000 if compact_landscape else width,
     )
-    header_height = (138 if width < 1000 else 78) * scale
+    header_height = (
+        138 if width < 1000 and not compact_landscape else 78
+    ) * scale
     panel_top_min = 20 * scale + header_height + 20 * scale
     available_height = max(260 * scale, height - panel_top_min - 16 * scale)
-    panel_width = min(content_width, 1160 * scale)
-    panel_height = min(620 * scale, available_height)
+    panel_width = screen_common.desktop_panel_width(
+        width,
+        height,
+        content_width,
+        scale,
+    )
+    panel_height_scale = (
+        700
+        if width >= 1000 and width > height and height < 800
+        else 620
+    )
+    panel_height = min(panel_height_scale * scale, available_height)
     panel_top = max((height - panel_height) / 2, panel_top_min)
     panel_top = min(
         panel_top,
@@ -238,19 +256,29 @@ def desktop_screen(
                     ),
                 ],
             ),
-            buyer_details._buyer_profile_card(scale, buyer, desktop=True),
+            buyer_details._buyer_profile_card(
+                scale,
+                buyer,
+                desktop=True,
+                allow_wrapping=landscape,
+            ),
             ft.Row(
                 spacing=12 * scale,
                 controls=[
                     ft.Container(
                         width=inner_width * 0.43,
-                        content=buyer_details._offer_card(scale, buyer),
+                        content=buyer_details._offer_card(
+                            scale,
+                            buyer,
+                            allow_wrapping=landscape,
+                        ),
                     ),
                     ft.Container(
                         expand=True,
                         content=buyer_details._payment_requirements_card(
                             scale,
                             buyer,
+                            allow_wrapping=landscape,
                         ),
                     ),
                 ],
@@ -264,7 +292,11 @@ def desktop_screen(
                     ),
                     ft.Container(
                         expand=True,
-                        content=buyer_details._status_card(scale, buyer),
+                        content=buyer_details._status_card(
+                            scale,
+                            buyer,
+                            allow_wrapping=landscape,
+                        ),
                     ),
                 ],
             ),
@@ -358,7 +390,7 @@ def main(page: ft.Page) -> None:
         width = page.width or FRAME_WIDTH
         height = page.height or FRAME_HEIGHT
 
-        if width < MOBILE_BREAKPOINT:
+        if width < MOBILE_BREAKPOINT and height >= width:
             scale = min(
                 width / FRAME_WIDTH,
                 height / FRAME_HEIGHT,

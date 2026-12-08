@@ -842,14 +842,15 @@ def _find_action_button(page: FakePage, label: str):
     """Find a Review Preferences / Confirm Preferences / Edit Message container by its text label."""
     for root in page.controls:
         for ctrl in _iter_controls(root):
-            if isinstance(ctrl, ft.Container) and ctrl.on_click is not None:
-                texts = [
-                    c.value
-                    for c in _iter_controls(ctrl)
-                    if isinstance(c, ft.Text) and c.value
-                ]
-                if label in texts:
-                    return ctrl
+            if (
+                isinstance(ctrl, ft.Container)
+                and isinstance(ctrl.content, ft.Row)
+                and any(
+                    isinstance(child, ft.Text) and child.value == label
+                    for child in ctrl.content.controls
+                )
+            ):
+                return ctrl
     return None
 
 
@@ -896,9 +897,10 @@ def test_stage2_review_button_hidden_until_all_six_valid_and_final_cod_vs_bank_t
 
 
 
+@patch("farmer_portal.ai_assistant.RANKING_PREVIEW_SECONDS", 0)
 @patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
-def test_stage2_unmatched_inconsistent_answers_open_review_but_block_ranking(mock_interpret):
-    """Unmatched answers reach review, while inconsistent AHP judgments still cannot rank."""
+def test_stage2_inconsistent_answers_open_incomplete_buyer_results(mock_interpret):
+    """Unmatched, inconsistent answers still open results without definitive ranks."""
     mock_interpret.side_effect = [
         InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Equal.", "clear"),
         InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Equal.", "clear"),
@@ -920,15 +922,53 @@ def test_stage2_unmatched_inconsistent_answers_open_review_but_block_ranking(moc
     assert any("No exact approved template found for payment preferences." in t for t in texts)
     assert not captured.get("confirmed")
 
-    # Confirmation still enforces the consistency threshold and does not rank.
-    _find_action_button(page, "Confirm Preferences").on_click(_make_fake_event(page))
+    # Inconsistent judgments can continue to the buyer list, but won't produce ranks.
+    confirm_button = _find_action_button(page, "Confirm Preferences")
+    assert confirm_button is not None
+    assert confirm_button.on_click is not None
     assert not captured.get("confirmed")
-    assert page.snack_bar is not None
-    assert "Inconsistent" in page.snack_bar.content.value
+    assert any("definitive ranking requires both" in text for text in texts)
 
-    # The farmer can return to the stored answers and edit them.
-    _find_action_button(page, "Edit Answers").on_click(_make_fake_event(page))
-    assert "Guided Interview" in _extract_texts(page)
+    confirm_button.on_click(_make_fake_event(page))
+    coro, args, kwargs = page.tasks.pop(0)
+    asyncio.run(coro(*args, **kwargs))
+
+    confirmed = captured["confirmed"]
+    assert confirmed.criteria_consistency.passes_consistency
+    assert not confirmed.payment_method_consistency.passes_consistency
+
+
+@patch("farmer_portal.ai_assistant.RANKING_PREVIEW_SECONDS", 0)
+@patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
+def test_consistent_confirmation_transitions_to_buyer_results(mock_interpret):
+    mock_interpret.side_effect = [
+        InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Equal.", "clear")
+        for _ in range(6)
+    ]
+    captured = {}
+    page = FakePage()
+    ai_assistant.main(
+        page,
+        on_complete=lambda event, confirmed: captured.update(
+            {"event": event, "confirmed": confirmed}
+        ),
+    )
+
+    for _ in range(6):
+        _send_chat_message(page, "Both are equally important.")
+
+    confirm_button = _find_action_button(page, "Confirm Preferences")
+    assert confirm_button is not None
+    assert confirm_button.on_click is not None
+    confirm_button.on_click(_make_fake_event(page))
+
+    assert not captured
+    assert page.tasks
+    coro, args, kwargs = page.tasks.pop(0)
+    asyncio.run(coro(*args, **kwargs))
+
+    assert captured["confirmed"].criteria_consistency.passes_consistency
+    assert captured["confirmed"].payment_method_consistency.passes_consistency
 
 
 @patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
