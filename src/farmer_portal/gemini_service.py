@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import asyncio
+import email.utils
 import json
 import os
+import hashlib
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Literal
 
 from supabase import Client
@@ -10,9 +14,98 @@ from supabase import Client
 from dotenv import load_dotenv
 load_dotenv()
 
+from .gemini_cache import GeminiCache
+
+_gemini_cache = GeminiCache()
+
+
+def _conversation_cache_key(
+    message: str,
+    conversation_id: str | None,
+    conversation_history: list[dict] | None = None,
+) -> str:
+    """Generate a cache key that includes conversation context.
+
+    Combines the farmer's message with conversation_id and a stable hash
+    of the conversation history so identical messages in different contexts
+    produce different keys. Does not store raw conversation history in
+    filenames.
+    """
+    parts = [message]
+    if conversation_id:
+        parts.append(f"conv:{conversation_id}")
+    if conversation_history:
+        history_str = json.dumps(
+            [
+                {"role": m.get("role"), "content": m.get("content", "")[:100]}
+                for m in conversation_history
+                if m.get("content")
+            ],
+            sort_keys=True,
+        )
+        parts.append(f"hist:{hashlib.sha256(history_str.encode('utf-8')).hexdigest()[:16]}")
+    return "|".join(parts)
+
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 GEMINI_MODEL = "gemini-3.5-flash-lite"
+
+
+def _interview_cache_key(
+    question_id: str,
+    farmer_message: str,
+    conversation_history: list[dict] | None = None,
+) -> str:
+    """Generate a cache key for interview interpretations.
+
+    Combines the question_id, farmer_message, and a stable hash of the
+    conversation history so identical answers in different contexts
+    produce different keys. Does not store raw conversation history in
+    filenames.
+    """
+    parts = [question_id, farmer_message]
+    if conversation_history:
+        history_str = json.dumps(
+            [
+                {"role": m.get("role"), "content": m.get("content", "")[:100]}
+                for m in conversation_history
+                if m.get("content")
+            ],
+            sort_keys=True,
+        )
+        parts.append(f"hist:{hashlib.sha256(history_str.encode('utf-8')).hexdigest()[:16]}")
+    return "|".join(parts)
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 GEMINI_ENDPOINT = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
+
+# Rate-limit retry configuration (API6: respect API rate limits with bounded retry/backoff)
+GEMINI_MAX_RETRIES = 3
+GEMINI_MAX_RETRY_DELAY_SECONDS = 30.0
+GEMINI_BASE_RETRY_DELAY_SECONDS = 1.0
+
+
+def _retry_after_seconds(response) -> float | None:
+    """Extract Retry-After header value in seconds, if present.
+
+    Supports both numeric seconds (e.g., "5") and HTTP-date values
+    (e.g., "Wed, 21 Oct 2015 07:28:00 GMT") per RFC 7231.
+    """
+    retry_after = response.headers.get("Retry-After")
+    if retry_after is None:
+        return None
+    try:
+        return float(retry_after)
+    except (ValueError, TypeError):
+        pass
+    # Try HTTP-date format
+    try:
+        retry_date = email.utils.parsedate_to_datetime(retry_after)
+        if retry_date.tzinfo is None:
+            retry_date = retry_date.replace(tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
+        delay = (retry_date - now).total_seconds()
+        return max(delay, 0.0)
+    except (ValueError, TypeError):
+        return None
 
 VALID_INTENTS = [
     "EXPLICIT_PREFERENCE", "RELATIVE_PREFERENCE", "EQUALITY",
@@ -352,6 +445,8 @@ class GeminiExtractionResult:
     gaps: tuple[Gap, ...]
     ambiguities: tuple[Ambiguity, ...]
     extracted: ExtractedPreferences
+    is_cached: bool = False
+    cached_at: str | None = None
 
 
 class PreferenceExtractionError(Exception):
@@ -360,9 +455,45 @@ class PreferenceExtractionError(Exception):
         self.status = status
 
 
-async def _call_gemini_direct(message: str, conversation_history: list[dict] | None = None) -> GeminiExtractionResult:
-    """Call Gemini API directly from Python."""
+async def _call_gemini_direct(
+    message: str,
+    conversation_id: str | None = None,
+    conversation_history: list[dict] | None = None,
+) -> GeminiExtractionResult:
+    """Call Gemini API directly from Python.
+
+    On API failure, attempts to return a previously cached response
+    (API5). Never overwrites a valid cache with an unsuccessful,
+    empty, malformed, or invalid response.
+
+    Cache keys include conversation_id and a hash of conversation_history
+    so identical messages in different contexts never collide.
+    """
+    cache_key = _conversation_cache_key(message, conversation_id, conversation_history)
+
+    def _return_cached() -> GeminiExtractionResult | None:
+        cached = _gemini_cache.load(cache_key)
+        if cached is None:
+            return None
+        result = _parse_extraction_response(cached.response_data)
+        return GeminiExtractionResult(
+            recognized_statement=result.recognized_statement,
+            intent=result.intent,
+            layer=result.layer,
+            clarification_needed=result.clarification_needed,
+            suggested_question=result.suggested_question,
+            assistant_reply=result.assistant_reply,
+            gaps=result.gaps,
+            ambiguities=result.ambiguities,
+            extracted=result.extracted,
+            is_cached=True,
+            cached_at=cached.timestamp,
+        )
+
     if not GEMINI_API_KEY or GEMINI_API_KEY == "your_gemini_api_key_here":
+        cached_result = _return_cached()
+        if cached_result is not None:
+            return cached_result
         raise PreferenceExtractionError("GEMINI_API_KEY not configured. Please set it in .env file.", 503)
 
     import httpx
@@ -401,41 +532,97 @@ async def _call_gemini_direct(message: str, conversation_history: list[dict] | N
     }
 
     timeout = httpx.Timeout(45.0, connect=10.0)
+    request_headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": GEMINI_API_KEY,
+    }
+
     async with httpx.AsyncClient(timeout=timeout) as client:
-        try:
-            response = await client.post(
-                f"{GEMINI_ENDPOINT}?key={GEMINI_API_KEY}",
-                json=request_body,
-                headers={"Content-Type": "application/json"}
-            )
-        except httpx.TimeoutException:
-            raise PreferenceExtractionError("AI service timed out. Please try again.", 504)
-        except httpx.RequestError as e:
-            raise PreferenceExtractionError(f"Failed to connect to AI service: {e}", 503)
+        for attempt in range(GEMINI_MAX_RETRIES + 1):
+            try:
+                response = await client.post(
+                    GEMINI_ENDPOINT,
+                    json=request_body,
+                    headers=request_headers,
+                )
+            except httpx.TimeoutException:
+                cached_result = _return_cached()
+                if cached_result is not None:
+                    return cached_result
+                raise PreferenceExtractionError("AI service timed out. Please try again.", 504)
+            except httpx.RequestError as e:
+                cached_result = _return_cached()
+                if cached_result is not None:
+                    return cached_result
+                raise PreferenceExtractionError(f"Failed to connect to AI service: {e}", 503)
 
-    if response.status_code == 429:
-        raise PreferenceExtractionError("AI service is rate limited. Please try again.", 429)
-    if response.status_code >= 500:
-        raise PreferenceExtractionError("AI service is temporarily unavailable. Please try again later.", response.status_code)
-    if response.status_code != 200:
-        raise PreferenceExtractionError(f"AI service error: {response.status_code} {response.text}", response.status_code)
+            if response.status_code == 429 and attempt < GEMINI_MAX_RETRIES:
+                # Check cache first: return cached response immediately if available
+                cached_result = _return_cached()
+                if cached_result is not None:
+                    return cached_result
+                retry_after = _retry_after_seconds(response)
+                if retry_after is not None:
+                    delay = min(retry_after, GEMINI_MAX_RETRY_DELAY_SECONDS)
+                else:
+                    delay = min(
+                        GEMINI_BASE_RETRY_DELAY_SECONDS * (2 ** attempt),
+                        GEMINI_MAX_RETRY_DELAY_SECONDS,
+                    )
+                await asyncio.sleep(delay)
+                continue
 
-    data = response.json()
+            # Non-retryable or exhausted retries: try cache, then raise
+            cached_result = _return_cached()
+            if cached_result is not None:
+                return cached_result
+
+            if response.status_code == 429:
+                raise PreferenceExtractionError("AI service is rate limited. Please try again.", 429)
+            if response.status_code >= 500:
+                raise PreferenceExtractionError(
+                    "AI service is temporarily unavailable. Please try again later.",
+                    response.status_code,
+                )
+            if response.status_code != 200:
+                raise PreferenceExtractionError(f"AI service error: {response.status_code} {response.text}", response.status_code)
+            break  # HTTP 200: exit retry loop and proceed to JSON parsing
+
+    try:
+        data = response.json()
+    except json.JSONDecodeError:
+        cached_result = _return_cached()
+        if cached_result is not None:
+            return cached_result
+        raise PreferenceExtractionError("Failed to parse HTTP response from AI service", 502)
 
     if not data.get("candidates") or not data["candidates"][0].get("content") or not data["candidates"][0]["content"].get("parts"):
+        cached_result = _return_cached()
+        if cached_result is not None:
+            return cached_result
         raise PreferenceExtractionError("Invalid Gemini response structure")
 
     text = data["candidates"][0]["content"]["parts"][0].get("text")
     if not text:
+        cached_result = _return_cached()
+        if cached_result is not None:
+            return cached_result
         raise PreferenceExtractionError("Empty Gemini response")
 
     try:
         parsed = json.loads(text)
     except json.JSONDecodeError:
+        cached_result = _return_cached()
+        if cached_result is not None:
+            return cached_result
         raise PreferenceExtractionError("Failed to parse Gemini JSON response")
 
-    return _parse_extraction_response(parsed)
+    # Validate the parsed response before caching (API5: never cache invalid responses)
+    result = _parse_extraction_response(parsed)
+    # Only save validated responses to cache
+    _gemini_cache.save(cache_key, parsed)
 
+    return result
 
 async def extract_preferences(
     supabase: Client,
@@ -446,7 +633,7 @@ async def extract_preferences(
     # Primary: Direct Python-to-Gemini API for local demonstration
     # Supabase Edge Function is kept as a secondary option for future use
     try:
-        return await _call_gemini_direct(message, conversation_history)
+        return await _call_gemini_direct(message, conversation_id, conversation_history)
     except PreferenceExtractionError:
         raise
     except Exception as error:
@@ -765,6 +952,8 @@ class InterviewInterpretationResult:
     confidence: float
     assistant_reply: str
     reasoning: str
+    is_cached: bool = False
+    cached_at: str | None = None
 
 
 class InterviewInterpretationError(Exception):
@@ -791,8 +980,34 @@ async def interpret_interview_answer(
     - Completion determination
     
     Gemini only interprets the current answer to structured format.
+
+    On API failure, attempts to return a previously cached response
+    (API5). Never overwrites a valid cache with an unsuccessful,
+    empty, malformed, or invalid response.
     """
+    # Cache key includes question_id, farmer_message, and conversation
+    # history so interpretations from different contexts never collide.
+    cache_key = _interview_cache_key(question_id, farmer_message, conversation_history)
+
+    def _return_cached() -> InterviewInterpretationResult | None:
+        cached = _gemini_cache.load(cache_key)
+        if cached is None:
+            return None
+        result = _parse_interview_interpretation(cached.response_data)
+        return InterviewInterpretationResult(
+            direction=result.direction,
+            intensity=result.intensity,
+            confidence=result.confidence,
+            assistant_reply=result.assistant_reply,
+            reasoning=result.reasoning,
+            is_cached=True,
+            cached_at=cached.timestamp,
+        )
+
     if not GEMINI_API_KEY or GEMINI_API_KEY == "your_gemini_api_key_here":
+        cached_result = _return_cached()
+        if cached_result is not None:
+            return cached_result
         raise InterviewInterpretationError("GEMINI_API_KEY not configured. Please set it in .env file.", 503)
 
     import httpx
@@ -840,40 +1055,97 @@ async def interpret_interview_answer(
     }
 
     timeout = httpx.Timeout(30.0, connect=10.0)
+    request_headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": GEMINI_API_KEY,
+    }
+
     async with httpx.AsyncClient(timeout=timeout) as client:
-        try:
-            response = await client.post(
-                f"{GEMINI_ENDPOINT}?key={GEMINI_API_KEY}",
-                json=request_body,
-                headers={"Content-Type": "application/json"}
-            )
-        except httpx.TimeoutException:
-            raise InterviewInterpretationError("AI service timed out. Please try again.", 504)
-        except httpx.RequestError as e:
-            raise InterviewInterpretationError(f"Failed to connect to AI service: {e}", 503)
+        for attempt in range(GEMINI_MAX_RETRIES + 1):
+            try:
+                response = await client.post(
+                    GEMINI_ENDPOINT,
+                    json=request_body,
+                    headers=request_headers,
+                )
+            except httpx.TimeoutException:
+                cached_result = _return_cached()
+                if cached_result is not None:
+                    return cached_result
+                raise InterviewInterpretationError("AI service timed out. Please try again.", 504)
+            except httpx.RequestError as e:
+                cached_result = _return_cached()
+                if cached_result is not None:
+                    return cached_result
+                raise InterviewInterpretationError(f"Failed to connect to AI service: {e}", 503)
 
-    if response.status_code == 429:
-        raise InterviewInterpretationError("AI service is rate limited. Please try again.", 429)
-    if response.status_code >= 500:
-        raise InterviewInterpretationError("AI service is temporarily unavailable. Please try again later.", response.status_code)
-    if response.status_code != 200:
-        raise InterviewInterpretationError(f"AI service error: {response.status_code} {response.text}", response.status_code)
+            if response.status_code == 429 and attempt < GEMINI_MAX_RETRIES:
+                # Check cache first: return cached response immediately if available
+                cached_result = _return_cached()
+                if cached_result is not None:
+                    return cached_result
+                retry_after = _retry_after_seconds(response)
+                if retry_after is not None:
+                    delay = min(retry_after, GEMINI_MAX_RETRY_DELAY_SECONDS)
+                else:
+                    delay = min(
+                        GEMINI_BASE_RETRY_DELAY_SECONDS * (2 ** attempt),
+                        GEMINI_MAX_RETRY_DELAY_SECONDS,
+                    )
+                await asyncio.sleep(delay)
+                continue
 
-    data = response.json()
+            # Non-retryable or exhausted retries: try cache, then raise
+            cached_result = _return_cached()
+            if cached_result is not None:
+                return cached_result
+
+            if response.status_code == 429:
+                raise InterviewInterpretationError("AI service is rate limited. Please try again.", 429)
+            if response.status_code >= 500:
+                raise InterviewInterpretationError(
+                    "AI service is temporarily unavailable. Please try again later.",
+                    response.status_code,
+                )
+            if response.status_code != 200:
+                raise InterviewInterpretationError(f"AI service error: {response.status_code} {response.text}", response.status_code)
+            break  # HTTP 200: exit retry loop and proceed to JSON parsing
+
+    try:
+        data = response.json()
+    except json.JSONDecodeError:
+        cached_result = _return_cached()
+        if cached_result is not None:
+            return cached_result
+        raise InterviewInterpretationError("Failed to parse HTTP response from AI service", 502)
 
     if not data.get("candidates") or not data["candidates"][0].get("content") or not data["candidates"][0]["content"].get("parts"):
+        cached_result = _return_cached()
+        if cached_result is not None:
+            return cached_result
         raise InterviewInterpretationError("Invalid Gemini response structure")
 
     text = data["candidates"][0]["content"]["parts"][0].get("text")
     if not text:
+        cached_result = _return_cached()
+        if cached_result is not None:
+            return cached_result
         raise InterviewInterpretationError("Empty Gemini response")
 
     try:
         parsed = json.loads(text)
     except json.JSONDecodeError:
+        cached_result = _return_cached()
+        if cached_result is not None:
+            return cached_result
         raise InterviewInterpretationError("Failed to parse Gemini JSON response")
 
-    return _parse_interview_interpretation(parsed)
+    # Validate the parsed response before caching (API5: never cache invalid responses)
+    result = _parse_interview_interpretation(parsed)
+    # Only save validated responses to cache
+    _gemini_cache.save(cache_key, parsed)
+
+    return result
 
 
 def _parse_interview_interpretation(response: object) -> InterviewInterpretationResult:

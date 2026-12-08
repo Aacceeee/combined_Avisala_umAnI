@@ -544,7 +544,7 @@ def test_live_edit_opens_form_and_saves_buyer_details(
     assert updated_buyer.business_name == "Updated Rice Mill"
     assert updated_buyer.business_type == "Palay Trader"
     assert updated_buyer.address == "Updated address"
-    assert updated_buyer.contact_number == "09987654321"
+    assert updated_buyer.contact_number == "+639987654321"
     assert updated_buyer.email == "updated@example.com"
     assert "details updated" in _feedback_text(page)
 

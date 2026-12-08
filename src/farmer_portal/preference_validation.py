@@ -228,7 +228,7 @@ def validate_interview(state: InterviewState) -> ValidationResult:
     Rules:
     - Must have all 6 answers
     - Each answer must have valid direction and intensity
-    - Derived judgments must match an approved template exactly
+    - Exact template matches are reported, but are not required
     - Clears stale confirmation on any failure
     - Re-validates on every answer change
     """
@@ -266,13 +266,13 @@ def validate_interview(state: InterviewState) -> ValidationResult:
     payment_match = _find_template_match(payment_judgments, "payment")
 
     if not criteria_match:
-        errors.append("Criteria preferences do not match any approved template.")
+        warnings.append(
+            "No exact approved template found for criteria."
+        )
     if not payment_match:
-        errors.append("Payment preferences do not match any approved template.")
-
-    if errors:
-        state.completed = False
-        return ValidationResult(valid=False, errors=tuple(errors), warnings=tuple(warnings))
+        warnings.append(
+            "No exact approved template found for payment preferences."
+        )
 
     # All valid - mark as completed
     state.completed = True
@@ -687,7 +687,11 @@ def _find_template_match(judgments: dict, layer: str) -> str | None:
 
 
 def _judgments_match(template_judgments: dict, extracted_judgments: dict) -> bool:
-    """Exact match required — no closest match (D4)."""
-    # Convert template judgments to Decimal for comparison
+    """Match within tolerance — no closest match (D4)."""
     template_decimal = {k: Decimal(str(v)) for k, v in template_judgments.items()}
-    return template_decimal == extracted_judgments
+    if set(template_decimal.keys()) != set(extracted_judgments.keys()):
+        return False
+    for key in template_decimal:
+        if abs(template_decimal[key] - extracted_judgments[key]) > Decimal("1e-12"):
+            return False
+    return True

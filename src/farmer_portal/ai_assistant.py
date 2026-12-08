@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import flet as ft
+import validation
 from . import ahp
 from . import farmer_dashboard as dashboard
 from .navigation_palette import (
@@ -161,6 +163,7 @@ class AssistantFormState:
     gemini_result: GeminiExtractionResult | None = None
     conversation_id: str | None = None
     conversation_history: list[dict] = field(default_factory=list)
+    conversation_list_view: ft.ListView | None = None
     sending: bool = False
     # Accumulated extracted preferences across conversation turns
     accumulated_extracted: ExtractedPreferences | None = None
@@ -178,6 +181,8 @@ class AssistantFormState:
     interview_history: list[dict] = field(default_factory=list)
     # Index of the interview question currently displayed (0-based)
     interview_display_index: int = 0
+    interview_warning: str | None = None
+    editing_interview: bool = False
 
 
 def evaluate_judgment_set(
@@ -597,6 +602,7 @@ def conversation_messages(
     response_stale: bool = False,
     desktop: bool = False,
     sending: bool = False,
+    list_view: ft.ListView | None = None,
 ) -> ft.ListView:
     """Render the full conversation history as a chat interface."""
     controls = []
@@ -771,13 +777,20 @@ def conversation_messages(
                 )
         i += 1
 
-    return ft.ListView(
-        expand=True,
-        spacing=10 * scale,
-        padding=ft.Padding.only(top=8 * scale, bottom=8 * scale),
-        auto_scroll=True,
-        controls=controls,
-    )
+    if list_view is None:
+        return ft.ListView(
+            expand=True,
+            spacing=10 * scale,
+            padding=ft.Padding.only(top=8 * scale, bottom=8 * scale),
+            auto_scroll=True,
+            controls=controls,
+        )
+
+    list_view.controls = controls
+    list_view.spacing = 10 * scale
+    list_view.padding = ft.Padding.only(top=8 * scale, bottom=8 * scale)
+    list_view.auto_scroll = True
+    return list_view
 
 
 def _build_assistant_bubble_content(
@@ -801,11 +814,26 @@ def _build_assistant_bubble_content(
                 ft.Container(expand=True),
                 demo_badge(
                     scale,
-                    label="PENDING" if response_stale else ("AI REPLY" if gemini_result else "INTERPRETED"),
+                    label=(
+                        "PREVIOUS RESPONSE (OFFLINE)"
+                        if gemini_result is not None and gemini_result.is_cached
+                        else ("PENDING" if response_stale else ("AI REPLY" if gemini_result else "INTERPRETED"))
+                    ),
                 ),
             ],
         ),
     ]
+
+    if gemini_result is not None and gemini_result.is_cached and gemini_result.cached_at:
+        controls.append(
+            ft.Text(
+                f"Last updated: {gemini_result.cached_at}",
+                size=10 * scale,
+                color="#355333",
+                font_family="Inter",
+                italic=True,
+            ),
+        )
 
     if gemini_result is not None:
         controls.append(
@@ -1608,6 +1636,25 @@ def preference_confirmation_card(
 
     # AI preferences banner - farmer-friendly
     ai_banner = []
+    interview_warning_controls: list[ft.Control] = []
+    if interview_ready and form_state.interview_warning:
+        interview_warning_controls = [
+            ft.Container(
+                bgcolor="#FFF3E0",
+                border_radius=12 * scale,
+                padding=ft.Padding.symmetric(
+                    horizontal=10 * scale,
+                    vertical=7 * scale,
+                ),
+                content=ft.Text(
+                    f"{form_state.interview_warning} "
+                    "Your answers can still be used if the AHP consistency check passes.",
+                    size=10 * scale,
+                    color="#8A3B00",
+                    font_family="Inter",
+                ),
+            )
+        ]
     if ai_preferences_ready:
         ai_banner = [
             ft.Container(
@@ -1722,6 +1769,7 @@ def preference_confirmation_card(
                     ],
                 ),
                 *ai_banner,
+                *interview_warning_controls,
                 *message_preview,
                 *extracted_controls,
             ],
@@ -1984,6 +2032,7 @@ def interview_card(
         filled=False,
         dense=True,
         on_submit=lambda e: handle_text_answer(e.control.value),
+        on_change=lambda e: None,
     )
 
     return ft.Container(
@@ -2750,6 +2799,14 @@ def mobile_conversation(
     on_review: Callable[[ft.ControlEvent], None],
     on_back: Callable[[ft.ControlEvent], None],
 ) -> ft.Stack:
+    state.conversation_list_view = conversation_messages(
+        scale,
+        width=335 * scale,
+        conversation_history=state.conversation_history,
+        response_stale=state.response_stale,
+        sending=state.sending,
+        list_view=state.conversation_list_view,
+    )
     return ft.Stack(
         width=FRAME_WIDTH * scale,
         height=FRAME_HEIGHT * scale,
@@ -2789,13 +2846,7 @@ def mobile_conversation(
                 top=319 * scale,
                 width=335 * scale,
                 height=(205 if state.response_stale else 235) * scale,
-                content=conversation_messages(
-                    scale,
-                    width=335 * scale,
-                    conversation_history=state.conversation_history,
-                    response_stale=state.response_stale,
-                    sending=state.sending,
-                ),
+                content=state.conversation_list_view,
             ),
             *(
                 [
@@ -2921,7 +2972,11 @@ def mobile_review(
                 content=preferences_action(
                     scale,
                     width=245 * scale,
-                    label="Edit Message",
+                    label=(
+                        "Edit Answers"
+                        if form_state.interview_state.answers
+                        else "Edit Message"
+                    ),
                     primary=False,
                     on_click=on_edit,
                 ),
@@ -3184,6 +3239,15 @@ def desktop_conversation(
         max(panel_top_min, height - panel_height - 16 * scale),
     )
     inner_width = panel_width - 64 * scale
+    state.conversation_list_view = conversation_messages(
+        scale,
+        width=inner_width,
+        conversation_history=state.conversation_history,
+        response_stale=state.response_stale,
+        desktop=True,
+        sending=state.sending,
+        list_view=state.conversation_list_view,
+    )
     panel = ft.Container(
         width=panel_width,
         height=panel_height,
@@ -3212,14 +3276,7 @@ def desktop_conversation(
                     width=inner_width,
                     expand=True,
                     padding=ft.Padding.only(top=8 * scale),
-                    content=conversation_messages(
-                        scale,
-                        width=inner_width,
-                        conversation_history=state.conversation_history,
-                        response_stale=state.response_stale,
-                        desktop=True,
-                        sending=state.sending,
-                    ),
+                    content=state.conversation_list_view,
                 ),
                 *(
                     [
@@ -3366,7 +3423,11 @@ def desktop_review(
                         preferences_action(
                             scale,
                             width=action_width,
-                            label="Edit Message",
+                            label=(
+                                "Edit Answers"
+                                if form_state.interview_state.answers
+                                else "Edit Message"
+                            ),
                             primary=False,
                             on_click=on_edit,
                         ),
@@ -3990,20 +4051,30 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
             if error.status == 401:
                 show_feedback(page, "Your session expired. Please sign in again.")
             else:
-                show_feedback(page, str(error))
-        except Exception as error:
-            show_feedback(page, f"Unexpected error: {error}")
+                logging.getLogger(__name__).warning(
+                    "Gemini preference extraction failed (%s)",
+                    getattr(error, "status", "unknown"),
+                )
+                show_feedback(page, "The AI assistant could not process that message. Please try again.")
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "Unexpected error while extracting farmer preferences"
+            )
+            show_feedback(page, "The AI assistant encountered an unexpected problem. Your previous answers are still saved.")
         finally:
             state.sending = False
             render()
 
     def on_send(_event: ft.ControlEvent) -> None:
         message = state.message.strip()
-        if not message:
-            show_feedback(page, "Type your preferences before sending.")
-            return
-        if len(message) > 500:
-            show_feedback(page, "Keep your message under 500 characters.")
+        ok, error = validation.text_length(
+            message,
+            "Preference message",
+            min_length=2,
+            max_length=500,
+        )
+        if not ok:
+            show_feedback(page, error)
             return
         if state.sending:
             return
@@ -4193,6 +4264,31 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
                 state.conversation_history.append({"role": "model", "content": interpretation.assistant_reply})
                 return
 
+            # Cached interpretation must not become a current farmer answer.
+            # Show it as an offline reference and ask the farmer to retry
+            # when the AI service is available.
+            if interpretation.is_cached:
+                cached_label = (
+                    f"PREVIOUS RESPONSE (OFFLINE) — Last updated: {interpretation.cached_at}"
+                    if interpretation.cached_at
+                    else "PREVIOUS RESPONSE (OFFLINE)"
+                )
+                state.interview_history.append({"role": "user", "content": farmer_message})
+                state.interview_history.append({"role": "model", "content": interpretation.assistant_reply})
+                state.conversation_history.append({"role": "model", "content": interpretation.assistant_reply})
+                state.conversation_history.append({
+                    "role": "model",
+                    "content": (
+                        f"{cached_label}\n"
+                        "This response is from a previous AI session (offline cache). "
+                        "It has NOT been saved as your answer. "
+                        "Please retry when the AI service is available to confirm your answer."
+                    ),
+                })
+                state.sending = False
+                render()
+                return
+
             # Gemini's structured result goes to Python validation — Python is authoritative.
             answer = _parse_interview_answer(
                 question_id=question_id,
@@ -4210,6 +4306,7 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
             state.conversation_history.append({"role": "model", "content": interpretation.assistant_reply})
             # Python controls validation, progression, and completion
             validation = validate_interview(state.interview_state)
+            state.interview_warning = " ".join(validation.warnings) or None
 
             next_index = next(
                 (i for i, q in enumerate(INTERVIEW_QUESTIONS) if q["id"] not in state.interview_state.answers),
@@ -4221,73 +4318,65 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
                 state.conversation_history.append({"role": "model", "content": next_question})
                 state.interview_history.append({"role": "model", "content": next_question})
             elif validation.valid and state.interview_state.completed:
-                state.conversation_history.append({
-                    "role": "model",
-                    "content": "Thank you! All 6 of your preferences are recorded and validated. Tap 'Review Preferences' below to review and confirm them.",
-                })
+                if not state.editing_interview:
+                    state.conversation_history.append({
+                        "role": "model",
+                        "content": "Thank you! All 6 of your preferences are recorded and validated. Tap 'Review Preferences' below to review and confirm them.",
+                    })
+                state.view = "review"
+                render()
             else:
-                invalid_layers = {
-                    layer
-                    for layer in ("criteria", "payment")
-                    if any(layer in error.casefold() for error in validation.errors)
-                }
-                if not invalid_layers:
-                    invalid_layers = {question["layer"]}
+                # Determine which layer failed from validation errors
+                criteria_failed = any("criteria" in e.lower() for e in validation.errors)
+                payment_failed = any("payment" in e.lower() for e in validation.errors)
 
-                for interview_question in INTERVIEW_QUESTIONS:
-                    if interview_question["layer"] in invalid_layers:
-                        state.interview_state.clear_answer(interview_question["id"])
+                # Select candidate questions in the failed layer only
+                if criteria_failed:
+                    layer_question_ids = {q["id"] for q in INTERVIEW_QUESTIONS[:3]}
+                elif payment_failed:
+                    layer_question_ids = {q["id"] for q in INTERVIEW_QUESTIONS[3:]}
+                else:
+                    layer_question_ids = {question_id}
 
-                retry_question = next(
-                    (
-                        interview_question
-                        for interview_question in INTERVIEW_QUESTIONS
-                        if interview_question["id"] not in state.interview_state.answers
-                    ),
-                    question,
-                )
-                state.interview_display_index = next(
-                    (
-                        idx
-                        for idx, interview_question in enumerate(INTERVIEW_QUESTIONS)
-                        if interview_question["id"] == retry_question["id"]
-                    ),
-                    state.interview_display_index,
-                )
+                # Clear the most recently stored answer in the failed layer only.
+                # Preserve answers from the unrelated layer.
+                answer_keys = list(state.interview_state.answers.keys())
+                last_in_layer = None
+                for key in reversed(answer_keys):
+                    if key in layer_question_ids:
+                        last_in_layer = key
+                        break
 
-                layer_labels = {
-                    "criteria": "price, distance, and payment-condition",
-                    "payment": "payment-method",
-                }
-                invalid_labels = [layer_labels[layer] for layer in ("criteria", "payment") if layer in invalid_layers]
-                preserved_labels = [layer_labels[layer] for layer in ("criteria", "payment") if layer not in invalid_layers]
-                error_detail = (
-                    f"Your {' and '.join(invalid_labels)} preferences do not match "
-                    "an approved comparison pattern. I'll revisit those questions."
-                )
-                if preserved_labels:
-                    error_detail += f" Your {' and '.join(preserved_labels)} preferences are saved."
-                state.conversation_history.append({
-                    "role": "model",
-                    "content": error_detail,
-                })
-                state.conversation_history.append({
-                    "role": "model",
-                    "content": retry_question["question"],
-                })
-                state.interview_history.append({"role": "model", "content": error_detail})
-                state.interview_history.append({"role": "model", "content": retry_question["question"]})
+                if last_in_layer is not None:
+                    state.interview_state.clear_answer(last_in_layer)
+                    for idx, q in enumerate(INTERVIEW_QUESTIONS):
+                        if q["id"] == last_in_layer:
+                            state.interview_display_index = idx
+                            question = q
+                            break
+
+                error_detail = validation.errors[0] if validation.errors else "Your preferences could not be validated."
+                state.interview_warning = error_detail
+                state.interview_display_index = INTERVIEW_QUESTIONS.index(question)
+                state.view = "interview"
         except InterviewInterpretationError as error:
             # Gemini failed — preserve all existing answers, offer retry
-            error_msg = f"AI interpretation unavailable: {error}. Your previous answers are saved — please try answering again."
+            logging.getLogger(__name__).warning(
+                "Gemini interview interpretation failed (%s)",
+                getattr(error, "status", "unknown"),
+            )
+            error_msg = "AI interpretation unavailable. Your previous answers are saved — please try answering again."
             state.conversation_history.append({"role": "model", "content": error_msg})
             show_feedback(page, error_msg)
         except ValueError as error:
             error_msg = f"I couldn't validate that answer ({error}). Please try answering again."
             state.conversation_history.append({"role": "model", "content": error_msg})
             show_feedback(page, error_msg)
-        except Exception as error:
-            error_msg = f"Unexpected error: {error}. Your previous answers are saved — please try again."
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "Unexpected error while interpreting a farmer interview answer"
+            )
+            error_msg = "An unexpected problem occurred. Your previous answers are saved — please try again."
             state.conversation_history.append({"role": "model", "content": error_msg})
             show_feedback(page, error_msg)
         finally:
@@ -4337,10 +4426,15 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
 
             # Validate after each answer change
             from .preference_validation import validate_interview
-            validate_interview(state.interview_state)
+            validation = validate_interview(state.interview_state)
+            state.interview_warning = " ".join(validation.warnings) or None
 
-            # If interview is complete and valid, auto-advance to review
-            if state.interview_state.is_complete() and state.interview_state.completed:
+            # Finish the interview immediately; the review screen handles edits.
+            if (
+                state.interview_state.is_complete()
+                and state.interview_state.completed
+                and not state.editing_interview
+            ):
                 state.view = "review"
         except ValueError as error:
             show_feedback(page, str(error))
@@ -4372,19 +4466,25 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
             if current_q["id"] in state.interview_state.answers:
                 state.interview_display_index = idx + 1
                 render()
+        elif state.interview_state.is_complete() and state.interview_state.completed:
+            state.editing_interview = False
+            state.view = "review"
+            render()
 
     def on_interview_edit(_event: ft.ControlEvent) -> None:
         """Edit the current interview answer: invalidate confirmation, preserve other answers."""
-        state.editing = True
+        state.editing_interview = True
         if state.interview_state:
             state.interview_state.invalidate_confirmation()
         render()
 
     def on_edit(_event: ft.ControlEvent) -> None:
-        # Preserve interview answers but invalidate confirmation
+        # Preserve interview answers and allow the farmer to revise any answer.
         if state.interview_state and state.interview_state.answers:
             state.interview_state.invalidate_confirmation()
-            state.view = "conversation"
+            state.editing_interview = True
+            state.interview_display_index = 0
+            state.view = "interview"
             render()
             return
         state.view = "compose"
@@ -4437,12 +4537,15 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
             if on_complete is not None:
                 try:
                     _invoke_on_complete(on_complete, event, confirmed)
-                except Exception as error:
+                except Exception:
                     if state.interview_state is not None:
                         state.interview_state.invalidate_confirmation()
                     state.view = "review"
                     render()
-                    show_feedback(page, f"Unable to rank buyers: {error}")
+                    logging.getLogger(__name__).exception(
+                        "Unexpected error while ranking buyers"
+                    )
+                    show_feedback(page, "Unable to rank buyers. Your preferences are saved; please try again.")
 
     def on_confirm(_event: ft.ControlEvent) -> None:
         nonlocal ranking_transition, confirmed_preferences
@@ -4525,8 +4628,11 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
         except ValueError as error:
             show_feedback(page, str(error))
             return
-        except Exception as error:  # noqa: BLE001
-            show_feedback(page, f"Confirmation failed: {error}")
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).exception(
+                "Unexpected error while confirming farmer preferences"
+            )
+            show_feedback(page, "Your preferences could not be confirmed. Please review them and try again.")
             return
         confirmed_preferences = confirmed
         ranking_transition += 1

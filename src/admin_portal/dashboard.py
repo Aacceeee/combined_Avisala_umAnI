@@ -5,7 +5,8 @@ from collections.abc import Callable, Sequence
 import flet as ft
 
 from admin_portal import common
-from admin_portal.data import AdminActivity
+from admin_portal.data import AdminActivity, AdminBuyer
+from admin_portal.dashboard_summary import DashboardSummary, compute_dashboard_summary, format_price
 
 
 FRAME_WIDTH = common.FRAME_WIDTH
@@ -197,165 +198,190 @@ def _activity_card(scale: float, activity: AdminActivity) -> ft.Container:
     )
 
 
-def _mobile_panel(
+def _summary_table_mobile(
     scale: float,
-    *,
-    pending_count: int,
-    active_offer_count: int,
-    activities: Sequence[AdminActivity],
-    on_settings: Callable[[ft.ControlEvent], None] | None,
-    on_review_offers: Callable[[ft.ControlEvent], None] | None,
-    on_view_all_buyers: Callable[[ft.ControlEvent], None] | None,
-    on_view_all_offers: Callable[[ft.ControlEvent], None] | None,
+    summary: DashboardSummary,
 ) -> ft.Container:
-    stat_width = 159 * scale
-    stat_height = 80 * scale
-    content = ft.Stack(
-        width=363 * scale,
-        height=376 * scale,
-        controls=[
-            ft.Container(
-                left=22 * scale,
-                top=12 * scale,
-                width=274 * scale,
-                height=44 * scale,
-                content=_admin_heading(scale, compact=True),
-            ),
-            ft.Container(
-                left=306 * scale,
-                top=12 * scale,
-                width=40 * scale,
-                height=36 * scale,
-                bgcolor="#D9D9D9",
-                border_radius=22 * scale,
-                alignment=ft.Alignment.CENTER,
-                shadow=common.shadow(scale, blur=4, offset_y=3),
-                on_click=on_settings,
-                content=ft.Icon(
-                    ft.Icons.SETTINGS,
-                    size=23 * scale,
-                    color="#173D12",
-                ),
-            ),
-            ft.Container(
-                left=21 * scale,
-                top=64 * scale,
-                width=stat_width,
-                height=stat_height,
-                content=_stat_card(
-                    scale,
-                    "Registered Buyers",
-                    28,
-                    compact=True,
-                    on_view_all=on_view_all_buyers,
-                ),
-            ),
-            ft.Container(
-                left=192 * scale,
-                top=64 * scale,
-                width=stat_width,
-                height=stat_height,
-                content=_stat_card(
-                    scale,
-                    "Pending Verification",
-                    pending_count,
-                    compact=True,
-                ),
-            ),
-            ft.Container(
-                left=21 * scale,
-                top=158 * scale,
-                width=stat_width,
-                height=stat_height,
-                content=_stat_card(
-                    scale,
-                    "Active Verified Offers",
-                    active_offer_count,
-                    compact=True,
-                    on_view_all=on_view_all_offers,
-                ),
-            ),
-            ft.Container(
-                left=192 * scale,
-                top=158 * scale,
-                width=stat_width,
-                height=stat_height,
-                content=_stat_card(scale, "Inactive Buyers", 1, compact=True),
-            ),
-            ft.Container(
-                left=20 * scale,
-                top=247 * scale,
-                content=ft.Text(
-                    "Quick Actions",
-                    size=15 * scale,
-                    color="#FFFFFF",
-                    font_family="Inter",
-                    weight=ft.FontWeight.W_500,
-                    style=common.text_shadow(scale),
-                ),
-            ),
-            ft.Container(
-                left=61 * scale,
-                top=292 * scale,
-                content=_action_button(
-                    scale,
-                    "Review Pending Offers",
-                    ft.Icons.SEARCH,
-                    on_review_offers,
-                    width=243 * scale,
-                ),
-            ),
-        ],
-    )
-    return ft.Stack(
-        left=15 * scale,
-        top=160 * scale,
-        width=363 * scale,
-        height=376 * scale,
-        clip_behavior=ft.ClipBehavior.NONE,
-        controls=[
-            ft.Container(
-                width=363 * scale,
-                height=364 * scale,
-                bgcolor="#4D0A0C07",
-                border=ft.Border.all(scale, ft.Colors.with_opacity(0.15, "#FFFFFF")),
-                border_radius=40 * scale,
-                blur=ft.Blur(13 * scale, 13 * scale),
-                shadow=common.shadow(scale, blur=10, offset_y=7),
-            ),
-            content,
-        ],
-    )
-
-
-def _recent_activity_mobile(
-    scale: float,
-    activities: Sequence[AdminActivity],
-) -> ft.Container:
-    shown = list(activities[:2])
-    if not shown:
-        shown = [AdminActivity("No recent activity", "New admin activity will appear here.", "")]
+    rows = [
+        ("Registered Buyers", str(summary.total_buyers)),
+        ("Active Buyers", str(summary.active_buyers)),
+        ("Inactive Buyers", str(summary.inactive_buyers)),
+        ("Buyers With Offers", str(summary.buyers_with_offers)),
+        ("Buyers Without Offers", str(summary.buyers_without_offers)),
+        ("Min Buying Price", format_price(summary.min_buying_price)),
+        ("Max Buying Price", format_price(summary.max_buying_price)),
+    ]
+    business_type_rows = [
+        (f"Business Type: {bt}", str(count))
+        for bt, count in sorted(summary.count_per_business_type.items())
+    ]
+    all_rows = rows + business_type_rows
     return ft.Container(
-        left=27 * scale,
-        top=552 * scale,
-        width=339 * scale,
-        height=194 * scale,
         bgcolor="#D9D9D9",
         border_radius=23 * scale,
         shadow=common.shadow(scale, blur=7, offset_y=5),
         padding=ft.Padding.symmetric(horizontal=12 * scale, vertical=12 * scale),
         content=ft.Column(
-            spacing=8 * scale,
+            spacing=4 * scale,
             controls=[
                 ft.Text(
-                    "Recent Activity",
+                    "Summary",
                     size=15 * scale,
                     color="#043108",
                     font_family="Inter",
                     weight=ft.FontWeight.W_500,
                     style=common.text_shadow(scale),
                 ),
-                *[_activity_card(scale, item) for item in shown],
+                ft.Container(
+                    expand=True,
+                    content=ft.Column(
+                        spacing=3 * scale,
+                        scroll=ft.ScrollMode.AUTO,
+                        controls=[
+                            ft.Row(
+                                spacing=8 * scale,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                controls=[
+                                    ft.Text(
+                                        label,
+                                        size=11 * scale,
+                                        color="#043108",
+                                        font_family="Inter",
+                                        weight=ft.FontWeight.W_600,
+                                        overflow=ft.TextOverflow.ELLIPSIS,
+                                        expand=True,
+                                    ),
+                                    ft.Text(
+                                        value,
+                                        size=11 * scale,
+                                        color="#043108",
+                                        font_family="Inter",
+                                        weight=ft.FontWeight.W_700,
+                                    ),
+                                ],
+                            )
+                            for label, value in all_rows
+                        ],
+                    ),
+                ),
+            ],
+        ),
+    )
+
+
+def _summary_table_desktop(
+    scale: float,
+    summary: DashboardSummary,
+) -> ft.Container:
+    rows: list[ft.DataRow] = []
+    rows.append(
+        ft.DataRow(
+            cells=[
+                ft.DataCell(ft.Text("Registered Buyers", size=12 * scale, color="#043108", font_family="Inter", weight=ft.FontWeight.W_600)),
+                ft.DataCell(ft.Text(str(summary.total_buyers), size=12 * scale, color="#043108", font_family="Inter")),
+            ],
+        )
+    )
+    rows.append(
+        ft.DataRow(
+            cells=[
+                ft.DataCell(ft.Text("Active Buyers", size=12 * scale, color="#043108", font_family="Inter", weight=ft.FontWeight.W_600)),
+                ft.DataCell(ft.Text(str(summary.active_buyers), size=12 * scale, color="#043108", font_family="Inter")),
+            ],
+        )
+    )
+    rows.append(
+        ft.DataRow(
+            cells=[
+                ft.DataCell(ft.Text("Inactive Buyers", size=12 * scale, color="#043108", font_family="Inter", weight=ft.FontWeight.W_600)),
+                ft.DataCell(ft.Text(str(summary.inactive_buyers), size=12 * scale, color="#043108", font_family="Inter")),
+            ],
+        )
+    )
+    rows.append(
+        ft.DataRow(
+            cells=[
+                ft.DataCell(ft.Text("Buyers With Offers", size=12 * scale, color="#043108", font_family="Inter", weight=ft.FontWeight.W_600)),
+                ft.DataCell(ft.Text(str(summary.buyers_with_offers), size=12 * scale, color="#043108", font_family="Inter")),
+            ],
+        )
+    )
+    rows.append(
+        ft.DataRow(
+            cells=[
+                ft.DataCell(ft.Text("Buyers Without Offers", size=12 * scale, color="#043108", font_family="Inter", weight=ft.FontWeight.W_600)),
+                ft.DataCell(ft.Text(str(summary.buyers_without_offers), size=12 * scale, color="#043108", font_family="Inter")),
+            ],
+        )
+    )
+    rows.append(
+        ft.DataRow(
+            cells=[
+                ft.DataCell(ft.Text("Min Buying Price", size=12 * scale, color="#043108", font_family="Inter", weight=ft.FontWeight.W_600)),
+                ft.DataCell(ft.Text(format_price(summary.min_buying_price), size=12 * scale, color="#043108", font_family="Inter")),
+            ],
+        )
+    )
+    rows.append(
+        ft.DataRow(
+            cells=[
+                ft.DataCell(ft.Text("Max Buying Price", size=12 * scale, color="#043108", font_family="Inter", weight=ft.FontWeight.W_600)),
+                ft.DataCell(ft.Text(format_price(summary.max_buying_price), size=12 * scale, color="#043108", font_family="Inter")),
+            ],
+        )
+    )
+    for bt, count in sorted(summary.count_per_business_type.items()):
+        rows.append(
+            ft.DataRow(
+                cells=[
+                    ft.DataCell(ft.Text(f"Business Type: {bt}", size=12 * scale, color="#043108", font_family="Inter", weight=ft.FontWeight.W_600)),
+                    ft.DataCell(ft.Text(str(count), size=12 * scale, color="#043108", font_family="Inter")),
+                ],
+            )
+        )
+
+    return ft.Container(
+        expand=True,
+        bgcolor="#D9D9D9",
+        border_radius=22 * scale,
+        padding=14 * scale,
+        content=ft.Column(
+            spacing=10 * scale,
+            controls=[
+                ft.Text(
+                    "Buyer Summary",
+                    size=18 * scale,
+                    color="#043108",
+                    font_family="Inter",
+                    weight=ft.FontWeight.W_600,
+                    style=common.text_shadow(scale),
+                ),
+                ft.Container(
+                    expand=True,
+                    content=ft.DataTable(
+                        columns=[
+                            ft.DataColumn(
+                                ft.Text(
+                                    "Metric",
+                                    size=12 * scale,
+                                    color="#043108",
+                                    weight=ft.FontWeight.W_600,
+                                )
+                            ),
+                            ft.DataColumn(
+                                ft.Text(
+                                    "Value",
+                                    size=12 * scale,
+                                    color="#043108",
+                                    weight=ft.FontWeight.W_600,
+                                )
+                            ),
+                        ],
+                        rows=rows,
+                        column_spacing=20 * scale,
+                        expand=True,
+                    ),
+                ),
             ],
         ),
     )
@@ -364,6 +390,7 @@ def _recent_activity_mobile(
 def mobile_screen(
     scale: float,
     *,
+    buyers: Sequence[AdminBuyer] = (),
     pending_count: int = 3,
     active_offer_count: int = 24,
     activities: Sequence[AdminActivity] = (),
@@ -375,26 +402,145 @@ def mobile_screen(
     on_view_all_buyers: Callable[[ft.ControlEvent], None] | None = None,
     on_view_all_offers: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Stack:
+    summary = compute_dashboard_summary(buyers)
+    verified_buyers = sum(
+        b.buyer_verification_status.casefold() == "verified" for b in buyers
+    )
+
+    # Stat cards in a 2x2 grid
+    stat_row_1 = ft.Row(
+        spacing=10 * scale,
+        controls=[
+            _stat_card(
+                scale,
+                "Verified Buyers",
+                verified_buyers,
+                compact=True,
+                on_view_all=on_view_all_buyers,
+            ),
+            _stat_card(scale, "Pending Verification", pending_count, compact=True),
+        ],
+    )
+    stat_row_2 = ft.Row(
+        spacing=10 * scale,
+        controls=[
+            _stat_card(
+                scale,
+                "Active Verified Offers",
+                active_offer_count,
+                compact=True,
+                on_view_all=on_view_all_offers,
+            ),
+            _stat_card(scale, "Inactive Buyers", summary.inactive_buyers, compact=True),
+        ],
+    )
+
+    summary_section = _summary_table_mobile(scale, summary)
+
+    shown = list(activities[:2])
+    if not shown:
+        shown = [AdminActivity("No recent activity", "New admin activity will appear here.", "")]
+    activity_controls = [_activity_card(scale, item) for item in shown]
+
+    # Main scrollable content inside one glass panel
+    main_content = ft.Column(
+        scroll=ft.ScrollMode.AUTO,
+        spacing=16 * scale,
+        controls=[
+            ft.Row(
+                spacing=10 * scale,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Container(
+                        content=_admin_heading(scale, compact=True),
+                        expand=True,
+                        alignment=ft.Alignment.CENTER_LEFT,
+                        padding=ft.Padding.symmetric(horizontal=4 * scale),
+                    ),
+                    ft.Container(
+                        width=46 * scale,
+                        height=42 * scale,
+                        bgcolor="#D9D9D9",
+                        border_radius=22 * scale,
+                        alignment=ft.Alignment.CENTER,
+                        on_click=on_settings,
+                        content=ft.Icon(ft.Icons.SETTINGS, color="#173D12", size=25 * scale),
+                    ),
+                ],
+            ),
+            stat_row_1,
+            stat_row_2,
+            summary_section,
+            ft.Container(
+                content=ft.Column(
+                    spacing=12 * scale,
+                    controls=[
+                        ft.Text(
+                            "Quick Actions",
+                            size=15 * scale,
+                            color="#FFFFFF",
+                            font_family="Inter",
+                            weight=ft.FontWeight.W_500,
+                            style=common.text_shadow(scale),
+                        ),
+                        ft.Container(
+                            alignment=ft.Alignment.CENTER_LEFT,
+                            content=_action_button(
+                                scale,
+                                "Review Pending Offers",
+                                ft.Icons.SEARCH,
+                                on_review_offers,
+                                width=FRAME_WIDTH * scale - 60 * scale,
+                            ),
+                        ),
+                    ],
+                ),
+            ),
+            ft.Container(
+                content=ft.Column(
+                    spacing=10 * scale,
+                    controls=[
+                        ft.Text(
+                            "Recent Activity",
+                            size=15 * scale,
+                            color="#043108",
+                            font_family="Inter",
+                            weight=ft.FontWeight.W_500,
+                            style=common.text_shadow(scale),
+                        ),
+                        *activity_controls,
+                    ],
+                ),
+            ),
+        ],
+    )
+
+    glass_panel = ft.Container(
+        bgcolor="#4D0A0C07",
+        border=ft.Border.all(scale, ft.Colors.with_opacity(0.15, "#FFFFFF")),
+        border_radius=40 * scale,
+        blur=ft.Blur(13 * scale, 13 * scale),
+        shadow=common.shadow(scale, blur=10, offset_y=7),
+        padding=ft.Padding.symmetric(horizontal=15 * scale, vertical=12 * scale),
+        content=main_content,
+    )
+
     return ft.Stack(
         width=FRAME_WIDTH * scale,
         height=FRAME_HEIGHT * scale,
         clip_behavior=ft.ClipBehavior.HARD_EDGE,
         controls=[
             *common.mobile_brand(scale),
-            _mobile_panel(
-                scale,
-                pending_count=pending_count,
-                active_offer_count=active_offer_count,
-                activities=activities,
-                on_settings=on_settings,
-                on_review_offers=on_review_offers,
-                on_view_all_buyers=on_view_all_buyers,
-                on_view_all_offers=on_view_all_offers,
+            ft.Container(
+                left=0,
+                top=200 * scale,
+                width=FRAME_WIDTH * scale,
+                height=FRAME_HEIGHT * scale - 200 * scale - 100 * scale,
+                content=glass_panel,
             ),
-            _recent_activity_mobile(scale, activities),
             ft.Container(
                 left=(FRAME_WIDTH - 297) / 2 * scale,
-                top=768 * scale,
+                top=FRAME_HEIGHT * scale - 90 * scale,
                 content=common.mobile_navigation(
                     scale,
                     active="Dashboard",
@@ -425,6 +571,7 @@ def desktop_screen(
     width: float,
     height: float,
     *,
+    buyers: Sequence[AdminBuyer] = (),
     pending_count: int = 3,
     active_offer_count: int = 24,
     activities: Sequence[AdminActivity] = (),
@@ -436,6 +583,7 @@ def desktop_screen(
     on_view_all_buyers: Callable[[ft.ControlEvent], None] | None = None,
     on_view_all_offers: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Stack:
+    summary = compute_dashboard_summary(buyers)
     scale = common.clamp(min(width / 1366, height / 900), 0.78, 1.15)
     side = common.clamp(width * 0.05, 30, 84)
     content_width = width - 2 * side
@@ -457,7 +605,7 @@ def desktop_screen(
             _desktop_stat(
                 scale,
                 "Registered Buyers",
-                28,
+                summary.total_buyers,
                 on_view_all=on_view_all_buyers,
             ),
             _desktop_stat(scale, "Pending Verification", pending_count),
@@ -467,7 +615,7 @@ def desktop_screen(
                 active_offer_count,
                 on_view_all=on_view_all_offers,
             ),
-            _desktop_stat(scale, "Inactive Buyers", 1),
+            _desktop_stat(scale, "Inactive Buyers", summary.inactive_buyers),
         ],
     )
     activity_controls = [_activity_card(scale, item) for item in activities[:2]]
@@ -478,6 +626,73 @@ def desktop_screen(
                 AdminActivity("No recent activity", "New admin activity will appear here.", ""),
             )
         ]
+    summary_table = _summary_table_desktop(scale, summary)
+
+    # Right column: Quick Actions + Recent Activity
+    right_column = ft.Column(
+        spacing=22 * scale,
+        controls=[
+            ft.Column(
+                spacing=12 * scale,
+                controls=[
+                    ft.Text(
+                        "Quick Actions",
+                        size=20 * scale,
+                        color="#FFFFFF",
+                        font_family="Inter",
+                        weight=ft.FontWeight.W_600,
+                        style=common.text_shadow(scale),
+                    ),
+                    ft.Row(
+                        spacing=12 * scale,
+                        controls=[
+                            ft.Container(
+                                expand=True,
+                                content=_action_button(
+                                    scale,
+                                    "Review Pending Offers",
+                                    ft.Icons.SEARCH,
+                                    on_review_offers,
+                                ),
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+            ft.Container(
+                bgcolor="#D9D9D9",
+                border_radius=22 * scale,
+                padding=14 * scale,
+                content=ft.Column(
+                    spacing=10 * scale,
+                    controls=[
+                        ft.Text(
+                            "Recent Activity",
+                            size=18 * scale,
+                            color="#043108",
+                            font_family="Inter",
+                            weight=ft.FontWeight.W_600,
+                            style=common.text_shadow(scale),
+                        ),
+                        *activity_controls,
+                    ],
+                ),
+            ),
+        ],
+        expand=True,
+    )
+
+    # Two-column content: DataTable on left, Quick Actions + Recent Activity on right
+    content_row = ft.Row(
+        spacing=22 * scale,
+        controls=[
+            summary_table,
+            right_column,
+        ],
+        expand=True,
+        vertical_alignment=ft.CrossAxisAlignment.START,
+    )
+
     body = ft.Container(
         left=panel_left,
         top=top,
@@ -511,52 +726,7 @@ def desktop_screen(
                     ],
                 ),
                 stat_row,
-                ft.Column(
-                    spacing=12 * scale,
-                    controls=[
-                        ft.Text(
-                            "Quick Actions",
-                            size=20 * scale,
-                            color="#FFFFFF",
-                            font_family="Inter",
-                            weight=ft.FontWeight.W_600,
-                            style=common.text_shadow(scale),
-                        ),
-                        ft.Row(
-                            spacing=12 * scale,
-                            controls=[
-                                ft.Container(
-                                    expand=True,
-                                    content=_action_button(
-                                        scale,
-                                        "Review Pending Offers",
-                                        ft.Icons.SEARCH,
-                                        on_review_offers,
-                                    ),
-                                ),
-                            ],
-                        ),
-                    ],
-                ),
-                ft.Container(
-                    bgcolor="#D9D9D9",
-                    border_radius=22 * scale,
-                    padding=14 * scale,
-                    content=ft.Column(
-                        spacing=10 * scale,
-                        controls=[
-                            ft.Text(
-                                "Recent Activity",
-                                size=18 * scale,
-                                color="#043108",
-                                font_family="Inter",
-                                weight=ft.FontWeight.W_600,
-                                style=common.text_shadow(scale),
-                            ),
-                            *activity_controls,
-                        ],
-                    ),
-                ),
+                content_row,
             ],
         ),
     )

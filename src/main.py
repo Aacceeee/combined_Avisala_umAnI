@@ -1,11 +1,38 @@
 import logging
 import math
+import os
 import time
 from decimal import Decimal
 import flet as ft
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import sys
 from typing import Literal
+
+
+def _configure_logging() -> None:
+    root = logging.getLogger()
+    if getattr(root, "_umani_configured", False):
+        return
+    log_dir = Path(os.environ.get("APPDATA", Path.home())) / "umAnI" / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    handler = RotatingFileHandler(
+        log_dir / "umani.log", maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8"
+    )
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    root.addHandler(handler)
+    root.setLevel(logging.WARNING)
+    root._umani_configured = True
+
+
+_configure_logging()
+
+
+def _excepthook(exc_type, exc_value, exc_tb):
+    logging.getLogger(__name__).exception("Unhandled exception", exc_info=(exc_type, exc_value, exc_tb))
+
+
+sys.excepthook = _excepthook
 
 from supabase_functions.errors import FunctionsHttpError
 
@@ -554,11 +581,16 @@ def build_desktop_layout(width: float, height: float, on_get_started=None) -> ft
         ],
     )
 def main(page: ft.Page, *, start_view: str = "welcome") -> None:
+    def _on_page_error(e):
+        logging.getLogger(__name__).exception("Page error: %s", getattr(e, "data", e))
+
+    page.on_error = _on_page_error
     farmer_portal_dir = str(Path(__file__).resolve().parent / "farmer_portal")
     if farmer_portal_dir not in sys.path:
         sys.path.insert(0, farmer_portal_dir)
 
     import re
+    import validation
     from admin_portal import login as admin_app
     from admin_portal.buyer_repository import SupabaseBuyerRepository
     from admin_portal.data import AdminBuyer
@@ -590,6 +622,8 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
         "farmer_values": {key: "" for key in ("full_name", "email", "username", "password", "confirm_password")},
         "buyer_values": {key: "" for key in ("business_name", "business_type", "address", "full_name", "contact_number", "email", "username", "password", "confirm_password")},
         "message": "",
+        "field_errors": {},
+        "buyer_processing": False,
         "farmer_supabase": None,
         "farmer_location": None,
         "harvest_quantity_kg": None,
@@ -1341,6 +1375,8 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
 
     def on_registration_change(target: str, key: str, event: ft.ControlEvent) -> None:
         state[target][key] = event.control.value or ""
+        state["field_errors"].pop(key, None)
+        state["message"] = ""
 
     def valid_credentials(
         values: dict[str, str], *, check_preview_duplicates: bool = True
@@ -1406,12 +1442,46 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
 
     def on_register_buyer(_event: ft.ControlEvent) -> None:
         values = state["buyer_values"]
-        error = valid_credentials(values, check_preview_duplicates=False)
-        if error:
-            state["message"] = error
-            render()
-            buyer_common.show_feedback(page, error)
+        field_errors: dict[str, str] = {}
+        if state["buyer_processing"]:
             return
+
+        checks = (
+            ("business_name", validation.business_name(values.get("business_name", ""))),
+            ("business_type", validation.dropdown_value(
+                values.get("business_type", ""),
+                ("Palay Trader", "Rice Trader", "Rice Mill", "Cooperative", "Other"),
+                "Business type",
+            )),
+            ("address", validation.address(values.get("address", ""), "Address / location")),
+            ("full_name", validation.person_name(values.get("full_name", ""), "Full name")),
+            ("contact_number", validation.philippine_mobile(values.get("contact_number", ""), "Contact number")),
+            ("email", validation.email(values.get("email", "").strip().lower(), "Email address")),
+            ("username", validation.username(values.get("username", ""), "Username")),
+            ("password", validation.password(values.get("password", ""), "Password")),
+            ("confirm_password", validation.confirm_password(
+                values.get("password", ""),
+                values.get("confirm_password", ""),
+            )),
+        )
+        for key, (ok, error) in checks:
+            if not ok:
+                field_errors[key] = error or "This value is invalid."
+        if field_errors:
+            state["field_errors"] = field_errors
+            state["message"] = "Please correct the highlighted fields."
+            render()
+            buyer_common.show_feedback(page, state["message"])
+            return
+
+        normalized_phone = validation.normalize_philippine_mobile(
+            values["contact_number"]
+        )
+        normalized_email = values["email"].strip().lower()
+        state["field_errors"] = {}
+        state["message"] = ""
+        state["buyer_processing"] = True
+        render()
 
         try:
             from supabase_client import get_supabase_client
@@ -1419,7 +1489,7 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
             # Use a single client instance to preserve the signup session
             supabase = get_supabase_client()
             response = supabase.auth.sign_up({
-                "email": values["email"].strip(),
+                "email": normalized_email,
                 "password": values["password"],
                 "options": {
                     "data": {
@@ -1429,7 +1499,7 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
                         "business_name": values["business_name"].strip(),
                         "business_type": values["business_type"].strip(),
                         "address": values["address"].strip(),
-                        "contact_number": values["contact_number"].strip(),
+                        "contact_number": normalized_phone,
                     },
                 },
             })
@@ -1445,6 +1515,7 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
                     "We couldn't create an account with that email. If you already registered, "
                     "please sign in or use a different email address."
                 )
+                state["field_errors"] = {"email": message}
             else:
                 message = "We couldn't create your account right now. Please try again."
             state["message"] = message
@@ -1672,7 +1743,7 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
                     height=36 * scale, on_click=lambda _e: set_view("registration_choice"),
                     content=ft.Image(src="register/register_back.svg", fit=ft.BoxFit.CONTAIN)))
         elif state["view"] == "buyer_registration":
-            root.controls = [buyer_register.build_screen(width,height,state["buyer_values"],on_change=lambda key,event:on_registration_change("buyer_values",key,event),on_submit=on_register_buyer,on_back=lambda _e:set_view("registration_choice"),on_sign_in=lambda _e:set_view("login"))]
+            root.controls = [buyer_register.build_screen(width,height,state["buyer_values"],on_change=lambda key,event:on_registration_change("buyer_values",key,event),on_submit=on_register_buyer,on_back=lambda _e:set_view("registration_choice"),on_sign_in=lambda _e:set_view("login"), field_errors=state["field_errors"])]
         elif state["view"] == "buyer_pending":
             root.controls = [ft.Image(src=BACKGROUND_ASSET,width=width,height=height,fit=ft.BoxFit.COVER),ft.Container(width=width,height=height,bgcolor=ft.Colors.with_opacity(0.38,"#6F3A3A")),pending_verification(width,height)]
         page.update()

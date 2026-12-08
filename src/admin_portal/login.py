@@ -15,6 +15,9 @@ from supabase import FunctionsHttpError
 from admin_portal import common
 from admin_portal.buyer_repository import BuyerRepository
 
+import validation
+import error_handling
+
 
 FRAME_WIDTH = common.FRAME_WIDTH
 FRAME_HEIGHT = common.FRAME_HEIGHT
@@ -446,6 +449,7 @@ def main(
         else 28 + len(additional_buyers or ())
     }
     edit_buyer_state = {"value": BuyerRegistrationState()}
+    edit_field_errors = {"value": {}}
     settings_page = {"value": "main"}
     password_change_state = {"current": "", "new": "", "confirm": ""}
     selected_pending_offer = {"value": None}
@@ -505,6 +509,12 @@ def main(
         try:
             refreshed_offers = buyer_repository.list_offers()
         except Exception:
+            error_handling.handle_database_error(
+                Exception("list_offers failed"),
+                "loading offer records",
+                page=page,
+                user_message="Offer records could not be loaded. Please try again.",
+            )
             live_offers_loaded = False
             return False
         live_offers = refreshed_offers
@@ -516,10 +526,6 @@ def main(
             return True
         if refresh_live_offers():
             return True
-        common.show_feedback(
-            page,
-            "Offer records could not be loaded. Please try again.",
-        )
         return False
 
     def pending_offers() -> list[PendingOffer]:
@@ -578,7 +584,6 @@ def main(
                 )
                 for offer in live_offers
             ]
-
         shared = []
         for record in offer_preview.all_offers():
             buyer_name, business_type = offer_business_details(
@@ -700,6 +705,22 @@ def main(
         if not state.identifier.strip() or not state.password.strip():
             common.show_feedback(page, "Enter your admin email or username and password.")
             return
+        # Format validation: if identifier looks like an email, validate format
+        identifier = state.identifier.strip()
+        if "@" in identifier:
+            ok, error = validation.email(identifier, "Admin email")
+            if not ok:
+                common.show_feedback(page, error)
+                return
+        else:
+            ok, error = validation.username(identifier, "Admin username")
+            if not ok:
+                common.show_feedback(page, error)
+                return
+        ok, error = validation.password(state.password, "Admin password")
+        if not ok:
+            common.show_feedback(page, error)
+            return
         current_view["name"] = "dashboard"
         render()
         common.show_feedback(
@@ -731,14 +752,18 @@ def main(
         current_password = password_change_state["current"]
         new_password = password_change_state["new"]
         confirm_password = password_change_state["confirm"]
-        if not current_password or not new_password or not confirm_password:
-            common.show_feedback(page, "Complete all password fields.")
-        elif len(new_password) < 8:
-            common.show_feedback(page, "Use at least 8 characters for the new password.")
-        elif new_password != confirm_password:
-            common.show_feedback(page, "The new passwords do not match.")
-        else:
-            common.show_feedback(page, "Password changes are unavailable until authentication is connected.")
+        if not current_password:
+            common.show_feedback(page, "Enter your current password.")
+            return
+        ok, error = validation.password(new_password, "New password")
+        if not ok:
+            common.show_feedback(page, error)
+            return
+        ok, error = validation.confirm_password(new_password, confirm_password)
+        if not ok:
+            common.show_feedback(page, error)
+            return
+        common.show_feedback(page, "Password changes are unavailable until authentication is connected.")
 
     def on_logout(_event: ft.ControlEvent) -> None:
         if on_shared_logout is not None:
@@ -793,6 +818,8 @@ def main(
 
     def on_edit_buyer_field_change(key: str, event: ft.ControlEvent) -> None:
         setattr(edit_buyer_state["value"], key, event.control.value or "")
+        edit_field_errors["value"].pop(key, None)
+        render()
 
     def on_edit_buyer_type_change(event: ft.ControlEvent) -> None:
         edit_buyer_state["value"].business_type = event.control.value or ""
@@ -811,21 +838,31 @@ def main(
             common.show_feedback(page, "No buyer is selected.")
             return
         form = edit_buyer_state["value"]
-        values = (form.business_name.strip(), form.business_type.strip(), form.address.strip(),
-                  form.contact_number.strip(), form.email.strip())
-        if not all(values):
-            common.show_feedback(page, "Complete all required buyer information.")
+        checks = (
+            ("business_name", validation.business_name(form.business_name, "Business name")),
+            ("business_type", validation.dropdown_value(
+                form.business_type,
+                ("Palay Trader", "Rice Trader", "Rice Mill", "Cooperative", "Other"),
+                "Business type",
+            )),
+            ("address", validation.address(form.address, "Address / location")),
+            ("contact_number", validation.philippine_mobile(form.contact_number, "Contact number")),
+            ("email", validation.email(form.email.strip().lower(), "Email address")),
+        )
+        field_errors = {key: error for key, (ok, error) in checks if not ok}
+        if field_errors:
+            edit_field_errors["value"] = field_errors
+            render()
+            common.show_feedback(page, "Please correct the highlighted buyer fields.")
             return
-        if "@" not in form.email or "." not in form.email.rsplit("@", 1)[-1]:
-            common.show_feedback(page, "Enter a valid email address.")
-            return
+        edit_field_errors["value"] = {}
         updated = replace(
             buyer,
             business_name=form.business_name.strip(),
             business_type=form.business_type,
             address=form.address.strip(),
-            contact_number=form.contact_number.strip(),
-            email=form.email.strip(),
+            contact_number=validation.normalize_philippine_mobile(form.contact_number) or form.contact_number.strip(),
+            email=form.email.strip().lower(),
             active=form.account_active,
             buyer_verification_status=form.buyer_verification_status,
             buyer_verification_reason=(
@@ -897,19 +934,23 @@ def main(
                 return
             try:
                 buyer_repository.set_buyer_active(buyer.buyer_profile_id, active)
-            except Exception:
-                common.show_feedback(
-                    page,
-                    "The buyer account status could not be changed. Please try again.",
+            except Exception as error:
+                error_handling.handle_database_error(
+                    error,
+                    "changing buyer account status",
+                    page=page,
+                    user_message="The buyer account status could not be changed. Please try again.",
                 )
                 return
 
             try:
                 refreshed_buyers = buyer_repository.list_buyers()
-            except Exception:
-                common.show_feedback(
-                    page,
-                    "The account status was changed, but buyer records could not be refreshed.",
+            except Exception as error:
+                error_handling.handle_database_error(
+                    error,
+                    "refreshing buyer list after activation",
+                    page=page,
+                    user_message="The account status was changed, but buyer records could not be refreshed.",
                 )
                 return
 
@@ -965,6 +1006,14 @@ def main(
 
     def update_buyer_verification(status: str, reason: str = "") -> None:
         buyer = current_buyer["value"]
+        if status not in {"Verified", "Rejected"}:
+            common.show_feedback(page, "Select a valid verification status.")
+            return
+        if status == "Rejected":
+            ok, error = validation.text_length(reason, "Rejection reason", min_length=3, max_length=500)
+            if not ok:
+                common.show_feedback(page, error)
+                return
         if live_buyer_mode:
             if not isinstance(buyer_repository, SupabaseBuyerRepository):
                 common.show_feedback(
@@ -984,19 +1033,23 @@ def main(
                     status,
                     reason,
                 )
-            except Exception:
-                common.show_feedback(
-                    page,
-                    "Buyer verification could not be updated. Please try again.",
+            except Exception as error:
+                error_handling.handle_database_error(
+                    error,
+                    "updating buyer verification",
+                    page=page,
+                    user_message="Buyer verification could not be updated. Please try again.",
                 )
                 return
 
             try:
                 refreshed_buyers = buyer_repository.list_buyers()
-            except Exception:
-                common.show_feedback(
-                    page,
-                    "The review was saved, but the buyer list could not be refreshed.",
+            except Exception as error:
+                error_handling.handle_database_error(
+                    error,
+                    "refreshing buyer list",
+                    page=page,
+                    user_message="The review was saved, but the buyer list could not be refreshed.",
                 )
                 return
 
@@ -1066,8 +1119,9 @@ def main(
 
         def confirm_rejection(_event: ft.ControlEvent) -> None:
             reason = (reason_field.value or "").strip()
-            if not reason:
-                common.show_feedback(page, "Enter a reason before rejecting this buyer.")
+            ok, error = validation.text_length(reason, "Rejection reason", min_length=3, max_length=500)
+            if not ok:
+                common.show_feedback(page, error)
                 return
             close_dialog(_event)
             update_buyer_verification("Rejected", reason)
@@ -1154,8 +1208,16 @@ def main(
                         )
                         if updated_buyer:
                             current_buyer["value"] = updated_buyer
-                    except Exception:
-                        pass
+                    except Exception as error:
+                        error_handling.handle_database_error(
+                            error,
+                            "refreshing buyer records after geocoding",
+                            page=page,
+                            user_message=(
+                                "Geocoding was processed, but buyer records could not be refreshed. "
+                                "Please reload the buyer list."
+                            ),
+                        )
                     render()
                 else:
                     common.show_result_dialog(
@@ -1170,9 +1232,19 @@ def main(
                 elif error.status == 404:
                     common.show_feedback(page, "The buyer profile was not found.")
                 else:
-                    common.show_feedback(page, f"Geocoding request failed: {error.message}")
+                    error_handling.handle_network_error(
+                        error,
+                        "geocoding request",
+                        page=page,
+                        user_message="Geocoding request failed. Please try again.",
+                    )
             except Exception as error:
-                common.show_feedback(page, f"Geocoding retry failed: {error}")
+                error_handling.handle_unexpected_error(
+                    error,
+                    "geocoding retry",
+                    page=page,
+                    user_message="Geocoding retry failed. Please try again.",
+                )
             return
         # Preview mode: just show feedback
         common.show_feedback(
@@ -1292,6 +1364,9 @@ def main(
         status: str,
         note: str | None = None,
     ) -> bool:
+        if status not in {"Verified", "Needs Confirmation", "Rejected"}:
+            common.show_feedback(page, "Select a valid offer review status.")
+            return False
         if not isinstance(buyer_repository, SupabaseBuyerRepository):
             common.show_feedback(
                 page,
@@ -1306,10 +1381,12 @@ def main(
             return False
         try:
             buyer_repository.review_offer(offer.offer_id, status, note)
-        except Exception:
-            common.show_feedback(
-                page,
-                "The offer review could not be completed. Please try again.",
+        except Exception as error:
+            error_handling.handle_database_error(
+                error,
+                "reviewing buyer offer",
+                page=page,
+                user_message="The offer review could not be completed. Please try again.",
             )
             return False
         if not refresh_live_offers():
@@ -1489,14 +1566,17 @@ def main(
                 actions_alignment=ft.MainAxisAlignment.END,
             )
         )
-
     def render(_event: ft.ControlEvent | None = None) -> None:
         width = page.width or FRAME_WIDTH
         height = page.height or FRAME_HEIGHT
         view = current_view["name"]
         if view == "login":
             if width < MOBILE_BREAKPOINT:
-                scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, common.MAX_SCALE)
+                scale = min(
+                    width / FRAME_WIDTH,
+                    height / FRAME_HEIGHT,
+                    common.MAX_SCALE,
+                )
                 screen = mobile_screen(
                     scale,
                     state,
@@ -1771,6 +1851,7 @@ def main(
                 scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, common.MAX_SCALE)
                 screen = dashboard.mobile_screen(
                     scale,
+                    buyers=buyers,
                     pending_count=sum(
                         b.buyer_verification_status.casefold()
                         in {"pending", "pending verification"}
@@ -1791,6 +1872,7 @@ def main(
                 screen = dashboard.desktop_screen(
                     width,
                     height,
+                    buyers=buyers,
                     pending_count=sum(
                         b.buyer_verification_status.casefold()
                         in {"pending", "pending verification"}
@@ -1821,4 +1903,3 @@ def main(
 
 if __name__ == "__main__":
     ft.run(main, assets_dir=str(common.ASSETS_DIR))
-
