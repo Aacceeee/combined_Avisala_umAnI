@@ -3,16 +3,13 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import flet as ft
+from app_metadata import __version__ as APP_VERSION
 from . import ai_assistant as assistant
 from . import buyer_screen_common as screen_common
 
 
 TEAM_NAME = "Team umAnI"
-TEAM_MEMBERS = (
-    ("Member 1", "BS Information Technology", "Section A", "member1@example.com"),
-    ("Member 2", "BS Information Technology", "Section A", "member2@example.com"),
-    ("Member 3", "BS Information Technology", "Section A", "member3@example.com"),
-)
+TEAM_MEMBERS = ("Team Member 1", "Team Member 2", "Team Member 3")
 
 
 def _about_content(scale: float) -> ft.Column:
@@ -25,7 +22,7 @@ def _about_content(scale: float) -> ft.Column:
             weight=ft.FontWeight.W_700,
         )
     ]
-    for name, program, section, email in TEAM_MEMBERS:
+    for name in TEAM_MEMBERS:
         members.extend(
             [
                 ft.Divider(height=1 * scale, color="#BDBDBD"),
@@ -40,17 +37,10 @@ def _about_content(scale: float) -> ft.Column:
                             weight=ft.FontWeight.W_700,
                         ),
                         ft.Text(
-                            f"{program} - {section}",
+                            "Team member",
                             size=12 * scale,
                             color="#454545",
                             font_family="Inter",
-                        ),
-                        ft.Text(
-                            email,
-                            size=12 * scale,
-                            color="#454545",
-                            font_family="Inter",
-                            selectable=True,
                         ),
                     ],
                 ),
@@ -107,7 +97,7 @@ def _about_content(scale: float) -> ft.Column:
                             weight=ft.FontWeight.W_700,
                         ),
                         ft.Text(
-                            "Version 1.0.0",
+                            f"Version {APP_VERSION}",
                             size=12 * scale,
                             color="#454545",
                             font_family="Inter",
@@ -138,7 +128,7 @@ def _about_content(scale: float) -> ft.Column:
                 content=ft.Column(spacing=8 * scale, controls=members),
             ),
             ft.Text(
-                "Sample team details - replace these placeholders with your team's information.",
+                "Team member identities are anonymized for now.",
                 size=10 * scale,
                 color="#FFFFFF",
                 font_family="Inter",

@@ -23,6 +23,7 @@ from admin_portal import (
     offer_management,
     offer_verification,
     pending_offer_submissions,
+    user_management,
 )
 from admin_portal.buyer_details import _has_submitted_offer
 from admin_portal.buyer_repository import SupabaseBuyerRepository
@@ -297,6 +298,57 @@ def test_dashboard_view_all_controls_are_clickable(layout: str) -> None:
         link.on_click(None)
 
     assert sorted(called) == ["buyers", "offers"]
+
+
+@pytest.mark.parametrize("layout", ["mobile", "desktop"])
+def test_live_admin_dashboard_exposes_user_management_action(layout: str) -> None:
+    called = []
+
+    def on_manage_users(_event) -> None:
+        called.append("manage_users")
+
+    if layout == "mobile":
+        screen = dashboard.mobile_screen(
+            1,
+            on_manage_users=on_manage_users,
+            show_manage_users=True,
+        )
+    else:
+        screen = dashboard.desktop_screen(
+            1366,
+            900,
+            on_manage_users=on_manage_users,
+            show_manage_users=True,
+        )
+
+    actions = [
+        control
+        for control in _walk_controls(screen)
+        if isinstance(control, ft.Container)
+        and control.on_click is on_manage_users
+    ]
+    assert len(actions) == 1
+    actions[0].on_click(None)
+    assert called == ["manage_users"]
+
+
+def test_user_management_screen_displays_authorized_account_records() -> None:
+    screen = user_management.screen(
+        1366,
+        900,
+        users=[
+            {
+                "user_id": "user-1",
+                "email": "admin@example.com",
+                "username": "admin",
+                "full_name": "Admin User",
+                "is_active": True,
+                "role_keys": ["admin"],
+            }
+        ],
+    )
+
+    assert isinstance(screen, ft.Container)
 
 
 @pytest.mark.parametrize("layout", ["mobile", "desktop"])
@@ -683,7 +735,6 @@ def test_preview_deactivation_and_reactivation_keep_account_and_buyer_in_sync(
     preview_account = account_preview.PreviewAccount(
         "buyer",
         "buyer.preview.activation-test",
-        "preview-password",
         verification_status="Rejected",
         business_name="Preview Rice Mill",
         business_type="Rice Mill",

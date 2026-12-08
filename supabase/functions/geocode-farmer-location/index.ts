@@ -1,5 +1,6 @@
 import "@supabase/functions-js/edge-runtime.d.ts";
 import { withSupabase } from "@supabase/server";
+import { checkPermission, recordAuditEvent } from "../_shared/rbac.ts";
 
 type GeocodingStatus = "success" | "failed" | "needs_review";
 type ProfileUpdateResult = "saved" | "location_changed" | "error";
@@ -178,70 +179,28 @@ const supabaseHandler = withSupabase({ auth: "user" }, async (req, ctx) => {
       );
     }
 
-    let profileResult;
-    markStage("authenticated_profile_lookup_started");
-    try {
-      profileResult = await ctx.supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", userId)
-        .maybeSingle();
-    } catch (error) {
-      logDiagnosticError("authenticated_profile_lookup_failed", error);
+    markStage("permission_check_started");
+    const permission = await checkPermission(
+      ctx,
+      "farmer.profile.update_own",
+      "farmer_profiles",
+      userId,
+    );
+    if (permission.status === "unavailable" || permission.status === "audit_error") {
+      markStage("permission_check_failed", { result: permission.status });
       return response(
-        { status: "error", message: "Unable to verify this account." },
+        { status: "error", message: "Unable to verify this account's permissions." },
         500,
       );
     }
-    if (!isSupabaseQueryResult(profileResult)) {
-      markStage("authenticated_profile_lookup_completed", {
-        result: "malformed",
-      });
-      return response(
-        { status: "error", message: "Unable to verify this account." },
-        500,
-      );
-    }
-    if (profileResult.error !== null) {
-      logDiagnosticError(
-        "authenticated_profile_lookup_failed",
-        profileResult.error,
-      );
-      return response(
-        { status: "error", message: "Unable to verify this account." },
-        500,
-      );
-    }
-    if (profileResult.data === null) {
-      markStage("authenticated_profile_lookup_completed", {
-        result: "not_found",
-      });
-      return response(
-        { status: "error", message: "The account profile was not found." },
-        404,
-      );
-    }
-    if (
-      !isRecord(profileResult.data) ||
-      typeof profileResult.data.role !== "string"
-    ) {
-      markStage("authenticated_profile_lookup_completed", {
-        result: "malformed",
-      });
-      return response(
-        { status: "error", message: "Unable to verify this account." },
-        500,
-      );
-    }
-    markStage("authenticated_profile_lookup_completed", { result: "found" });
-    if (profileResult.data.role !== "farmer") {
+    if (permission.status !== "allowed") {
       markStage("authenticated_user_rejected", { reason: "role" });
       return response(
         { status: "error", message: "This action is only available to farmers." },
         403,
       );
     }
-    markStage("authenticated_user_verified");
+    markStage("permission_check_completed", { result: "allowed" });
 
     let farmerResult;
     markStage("farmer_profile_lookup_started");
@@ -298,6 +257,8 @@ const supabaseHandler = withSupabase({ auth: "user" }, async (req, ctx) => {
         500,
       );
     }
+    const farmerProfileId =
+      typeof farmerProfile.id === "string" ? farmerProfile.id : "";
     markStage("farmer_profile_lookup_completed", { result: "found" });
     const updateFarmerProfile = async (
       values: Record<string, unknown>,
@@ -308,7 +269,7 @@ const supabaseHandler = withSupabase({ auth: "user" }, async (req, ctx) => {
         let query = ctx.supabaseAdmin
           .from("farmer_profiles")
           .update(values)
-          .eq("id", farmerProfile.id)
+          .eq("id", farmerProfileId)
           .eq("user_id", userId);
         if (expectedCurrentLocation === null) {
           query = query.is("location", null);
@@ -320,6 +281,16 @@ const supabaseHandler = withSupabase({ auth: "user" }, async (req, ctx) => {
           .select("id,location")
           .maybeSingle();
         if (error) {
+          await recordAuditEvent(
+            ctx,
+            userId,
+            "data_change",
+            "geocode_update",
+            "farmer_profiles",
+            farmerProfileId,
+            "failure",
+            { operation: "geocode_update" },
+          );
           console.error(JSON.stringify({
             event: "geocode-farmer-location",
             stage: currentStage,
@@ -338,8 +309,32 @@ const supabaseHandler = withSupabase({ auth: "user" }, async (req, ctx) => {
         ) {
           return "location_changed";
         }
+        if (
+          !(await recordAuditEvent(
+            ctx,
+            userId,
+            "data_change",
+            "geocode_update",
+            "farmer_profiles",
+            farmerProfileId,
+            "success",
+            { updated_fields: Object.keys(values) },
+          ))
+        ) {
+          return "error";
+        }
         return "saved";
       } catch (error) {
+        await recordAuditEvent(
+          ctx,
+          userId,
+          "data_change",
+          "geocode_update",
+          "farmer_profiles",
+          farmerProfileId,
+          "failure",
+          { operation: "geocode_update" },
+        );
         logDiagnosticError(
           currentStage,
           error,

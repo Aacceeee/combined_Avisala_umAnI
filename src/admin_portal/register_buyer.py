@@ -11,7 +11,6 @@ from admin_portal import common
 FRAME_WIDTH = common.FRAME_WIDTH
 FRAME_HEIGHT = common.FRAME_HEIGHT
 BUSINESS_TYPES = ("Palay Trader", "Rice Trader", "Rice Mill", "Cooperative", "Other")
-PREVIEW_CREDENTIALS = "Username: jkl_traders\nTemporary password: Sample-Only-4821"
 
 
 @dataclass
@@ -534,7 +533,6 @@ def success_modal(
     business_name: str,
     account_active: bool,
     buyer_verified: bool,
-    on_copy: Callable[[ft.ControlEvent], None],
     on_go_to_buyers: Callable[[ft.ControlEvent], None],
 ) -> ft.Stack:
     compact = width < common.MOBILE_BREAKPOINT
@@ -545,9 +543,6 @@ def success_modal(
     )
     modal_width = min(width - 28 * scale, (316 if compact else 620) * scale)
     modal_height = min(height - 32 * scale, (570 if compact else 700) * scale)
-    sample_username = "jkl_traders"
-    sample_password = "Sample-Only-4821"
-
     def badge(label: str, *, verified: bool = False) -> ft.Container:
         return ft.Container(
             bgcolor="#B7E99B",
@@ -610,51 +605,9 @@ def success_modal(
                 detail_row("Buyer Verification", "Verified" if buyer_verified else "Unverified", verified_icon=buyer_verified),
                 ft.Divider(height=1 * scale, color="#C6C6C6"),
                 ft.Text(
-                    "Credential Details (Optional)",
-                    size=14 * scale,
-                    color="#252825",
-                    font_family="Inter",
-                    weight=ft.FontWeight.W_600,
-                ),
-                ft.Text(
-                    "Temporary login credentials have been generated for this frontend preview.",
+                    "Preview mode does not issue login credentials. Use the secure account setup flow for real accounts.",
                     size=12 * scale,
                     color="#484B48",
-                    font_family="Inter",
-                ),
-                ft.Container(
-                    bgcolor="#F7F7EF",
-                    border=ft.Border.all(1 * scale, "#C5C9C0"),
-                    border_radius=12 * scale,
-                    padding=8 * scale,
-                    on_click=on_copy,
-                    content=ft.Row(
-                        spacing=8 * scale,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        controls=[
-                            ft.Column(
-                                expand=True,
-                                spacing=2 * scale,
-                                controls=[
-                                    ft.Text(f"Username: {sample_username}", size=11 * scale, color="#252825", font_family="Inter"),
-                                    ft.Text(f"Temp PW: {sample_password}", size=11 * scale, color="#252825", font_family="Inter"),
-                                ],
-                            ),
-                            ft.Row(
-                                tight=True,
-                                spacing=3 * scale,
-                                controls=[
-                                    ft.Icon(ft.Icons.CONTENT_COPY, size=14 * scale, color="#245B15"),
-                                    ft.Text("Copy", size=12 * scale, color="#245B15", font_family="Inter", weight=ft.FontWeight.W_700),
-                                ],
-                            ),
-                        ],
-                    ),
-                ),
-                ft.Text(
-                    "Login credentials sent to buyer's email.",
-                    size=12 * scale,
-                    color="#343934",
                     font_family="Inter",
                 ),
             ],

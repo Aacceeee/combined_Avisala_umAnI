@@ -95,18 +95,43 @@ def username(
     return True, None
 
 
+PASSWORD_MIN_LENGTH = 12
+PASSWORD_MAX_UTF8_BYTES = 72
+PASSWORD_SYMBOLS = frozenset("!@#$%^&*()_+-=[]{};':\"|<>?,./`~\\")
+
+
 def password(
     value: str,
     field_label: str = "Password",
-    min_length: int = 8,
+    min_length: int = PASSWORD_MIN_LENGTH,
 ) -> tuple[bool, str | None]:
-    """Validate minimum password length."""
+    """Validate password length, Supabase character categories, and bcrypt size."""
     ok, error = required(value, field_label)
     if not ok:
         return False, error
 
-    if len(value) < min_length:
-        return False, f"{field_label} must be at least {min_length} characters."
+    required_length = max(PASSWORD_MIN_LENGTH, min_length)
+    if len(value) < required_length:
+        return False, f"{field_label} must be at least {required_length} characters."
+
+    try:
+        encoded_length = len(value.encode("utf-8"))
+    except UnicodeEncodeError:
+        return False, f"{field_label} must contain valid UTF-8 characters."
+
+    if encoded_length > PASSWORD_MAX_UTF8_BYTES:
+        return False, (
+            f"{field_label} must be at most {PASSWORD_MAX_UTF8_BYTES} UTF-8 bytes."
+        )
+
+    if not any("a" <= character <= "z" for character in value):
+        return False, f"{field_label} must include a lowercase letter."
+    if not any("A" <= character <= "Z" for character in value):
+        return False, f"{field_label} must include an uppercase letter."
+    if not any("0" <= character <= "9" for character in value):
+        return False, f"{field_label} must include a number."
+    if not any(character in PASSWORD_SYMBOLS for character in value):
+        return False, f"{field_label} must include a supported symbol."
 
     return True, None
 

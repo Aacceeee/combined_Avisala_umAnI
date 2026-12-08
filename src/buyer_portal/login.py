@@ -24,6 +24,7 @@ if __package__ in (None, ""):
 
 import flet as ft
 from supabase_functions.errors import FunctionsHttpError
+from audit_logging import record_permission_denial
 from buyer_portal import common
 import validation
 import error_handling
@@ -544,7 +545,7 @@ def clamp_gap(width: float) -> float:
 
 
 # ---------------------------------------------------------------------------
-# Standalone main (transitions to Buyer Dashboard preview on Sign In)
+# Standalone preview entry; sign-in is handled by the shared umAnI login.
 # ---------------------------------------------------------------------------
 
 def main(
@@ -641,31 +642,10 @@ def main(
         )
 
     def on_sign_in(_event: ft.ControlEvent) -> None:
-        if not login_state.identifier.strip() or not login_state.password.strip():
-            login_state.error_message = (
-                "Please enter your email or username and password."
-            )
-            render()
-            return
-        identifier = login_state.identifier.strip()
-        if "@" in identifier:
-            ok, error = validation.email(identifier, "Email address")
-        else:
-            ok, error = validation.username(identifier, "Username")
-        if not ok:
-            login_state.error_message = error
-            render()
-            return
-        ok, error = validation.password(login_state.password, "Password")
-        if not ok:
-            login_state.error_message = error
-            render()
-            return
-        if operation_state["processing"]:
-            return
-        operation_state["processing"] = True
-        login_state.error_message = ""
-        nav_state["view"] = "dashboard"
+        login_state.error_message = (
+            "Sign in through the shared umAnI login. This screen does not "
+            "authenticate Buyer accounts."
+        )
         render()
 
     def on_offers(_event: ft.ControlEvent) -> None:
@@ -783,6 +763,16 @@ def main(
                 return
             except Exception as error:
                 operation_state["processing"] = False
+                if (
+                    getattr(error, "code", None) == "42501"
+                    or "42501" in str(error)
+                ):
+                    record_permission_denial(
+                        supabase,
+                        "buyer.offer.submit_own",
+                        "buyer_offers",
+                        buyer_identifier or None,
+                    )
                 error_handling.handle_database_error(
                     error,
                     "submitting buyer offer",

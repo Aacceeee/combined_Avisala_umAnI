@@ -1,3 +1,41 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "umani"
+dynamic = ["version"]
+description = "Flet portals for umAnI"
+requires-python = ">=3.12"
+dependencies = [
+    "flet==0.86.5",
+    "flet-geolocator==0.86.5",
+    "supabase==2.34.1",
+    "python-dotenv==1.2.4",
+    "httpx==0.28.1",
+]
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+py-modules = [
+    "app_metadata",
+    "authentication",
+    "error_handling",
+    "main",
+    "supabase_client",
+    "validation",
+]
+
+[tool.setuptools.dynamic]
+version = {attr = "app_metadata.__version__"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["admin_portal*", "auditor_portal*", "buyer_portal*", "farmer_portal*"]
+
+[tool.flet.app]
+path = "src"
+
 [tool.flet.android.permission]
 "android.permission.ACCESS_COARSE_LOCATION" = true
 "android.permission.ACCESS_FINE_LOCATION" = true
