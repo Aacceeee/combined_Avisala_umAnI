@@ -223,9 +223,43 @@ def _map_admin_offer(record: Mapping[str, object]) -> PendingOffer:
     )
 
 
+class UserAccessLoadError(RuntimeError):
+    """A safe, actionable error message for loading Admin account records."""
+
+
 class SupabaseBuyerRepository:
     def __init__(self, supabase: Client) -> None:
         self._supabase = supabase
+
+    @staticmethod
+    def _user_access_load_error(error: Exception) -> UserAccessLoadError:
+        status = getattr(error, "status", None)
+        if status == 404:
+            message = (
+                "The configured Supabase project returned HTTP 404 for the "
+                "admin-user-management Edge Function. Verify that SUPABASE_URL points "
+                "to the intended project and that the function is deployed there."
+            )
+        elif status in (401, 403):
+            message = (
+                "The account list request was not authorized. Sign in as an active "
+                "Admin and verify the admin.users.read permission."
+            )
+        elif isinstance(status, int) and status >= 500:
+            message = (
+                f"The user-management service failed (HTTP {status}). Verify that "
+                "admin_list_user_access is installed and inspect the Edge Function logs."
+            )
+        else:
+            message = (
+                "The account list could not reach the user-management service. "
+                "Check the connection and Edge Function deployment."
+            )
+        return UserAccessLoadError(message)
+
+    @property
+    def supabase(self) -> Client:
+        return self._supabase
 
     def _execute_admin_rpc(
         self,
@@ -270,18 +304,42 @@ class SupabaseBuyerRepository:
         return records
 
     def list_user_access(self) -> list[Mapping[str, object]]:
-        result = self._supabase.functions.invoke(
-            "admin-user-management",
-            {"body": {"action": "list"}, "responseType": "json"},
-        )
+        try:
+            result = self._supabase.functions.invoke(
+                "admin-user-management",
+                {"body": {"action": "list"}, "responseType": "json"},
+            )
+        except Exception as error:
+            raise self._user_access_load_error(error) from None
         if not isinstance(result, Mapping) or result.get("status") != "success":
             message = result.get("message") if isinstance(result, Mapping) else None
-            raise RuntimeError(message or "User access records could not be loaded.")
+            if message == "This action is not permitted.":
+                safe_message = (
+                    "The account list request was not authorized. Verify the active "
+                    "Admin session and admin.users.read permission."
+                )
+            elif message == "Unable to verify this account's permissions.":
+                safe_message = (
+                    "The service could not verify Admin permissions. Verify that the "
+                    "permission-check database functions are installed."
+                )
+            elif message == "User access records could not be loaded.":
+                safe_message = (
+                    "The account-list database function failed. Verify that "
+                    "admin_list_user_access is installed and inspect the Edge Function logs."
+                )
+            else:
+                safe_message = (
+                    "The user-management service returned an unsuccessful response."
+                )
+            raise UserAccessLoadError(safe_message)
         users = result.get("users")
         if not isinstance(users, list) or any(
             not isinstance(user, Mapping) for user in users
         ):
-            raise TypeError("The user-management endpoint returned invalid data.")
+            raise UserAccessLoadError(
+                "The user-management service returned an invalid account list."
+            )
         return users
 
     def manage_user_access(self, action: str, **values: object) -> Mapping[str, object]:
@@ -296,6 +354,11 @@ class SupabaseBuyerRepository:
             message = result.get("message") if isinstance(result, Mapping) else None
             raise RuntimeError(message or "The user-access change was rejected.")
         return result
+
+    def reset_user_password(self, user_id: str) -> Mapping[str, object]:
+        if not user_id.strip():
+            raise ValueError("A user ID is required for password reset.")
+        return self.manage_user_access("reset_password", user_id=user_id)
 
     def list_buyers(self) -> list[AdminBuyer]:
         return [

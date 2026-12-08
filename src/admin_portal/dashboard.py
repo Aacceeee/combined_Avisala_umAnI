@@ -662,28 +662,24 @@ def desktop_screen(
                         weight=ft.FontWeight.W_600,
                         style=common.text_shadow(scale),
                     ),
-                    ft.Row(
-                        spacing=12 * scale,
+                    ft.Column(
+                        spacing=10 * scale,
                         controls=[
-                            ft.Container(
-                                expand=True,
-                                content=_action_button(
-                                    scale,
-                                    "Review Pending Offers",
-                                    ft.Icons.SEARCH,
-                                    on_review_offers,
-                                ),
+                            _action_button(
+                                scale,
+                                "Review Pending Offers",
+                                ft.Icons.SEARCH,
+                                on_review_offers,
+                                width=250 * scale,
                             ),
                             *(
                                 [
-                                    ft.Container(
-                                        expand=True,
-                                        content=_action_button(
-                                            scale,
-                                            "Manage Users",
-                                            ft.Icons.PEOPLE,
-                                            on_manage_users,
-                                        ),
+                                    _action_button(
+                                        scale,
+                                        "Manage Users",
+                                        ft.Icons.PEOPLE,
+                                        on_manage_users,
+                                        width=250 * scale,
                                     )
                                 ]
                                 if show_manage_users

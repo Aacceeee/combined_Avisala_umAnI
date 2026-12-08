@@ -55,6 +55,22 @@ python src\main.py
 The application entry point is guarded by `if __name__ == "__main__"` and
 starts Flet with the assets under `src/assets`.
 
+### Desktop password recovery
+
+The Windows app starts a loopback-only recovery callback at
+`http://127.0.0.1:8765/auth/recovery`. Open password-reset email links on the
+same Windows device while umAnI is running. The callback validates the
+Supabase recovery session and updates the password through Supabase Auth; it
+does not store plaintext passwords or use the service-role key.
+
+The local Supabase config allowlists this exact URL. For a hosted project,
+add `http://127.0.0.1:8765/auth/recovery` under Supabase Auth's Redirect URLs
+allowlist. Reset requests explicitly use this URL; the existing Site URL is
+not changed. Hosted redirects, SMTP delivery, and deployment of the updated
+Admin user-management Edge Function require separate configuration and
+approval. If port 8765 is already occupied, password recovery is unavailable
+until the conflict is resolved.
+
 ## Data and architecture
 
 Supabase is the app's API integration option. The farmer comparison repository

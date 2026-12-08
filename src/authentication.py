@@ -35,10 +35,11 @@ def _is_missing_access_status_rpc(error: Exception) -> bool:
 
 def _sign_out_after_rejection(supabase: Any) -> None:
     try:
-        supabase.auth.sign_out({"scope": "local"})
-    except Exception:
-        logger.exception(
-            "Could not clear the local Supabase session after rejecting an account."
+        logout_user(supabase)
+    except Exception as error:
+        logger.error(
+            "Could not revoke the rejected Supabase session (%s).",
+            type(error).__name__,
         )
 
 
@@ -129,7 +130,7 @@ def _user_message(error: Exception) -> str:
     code = _error_code(error)
     message = str(getattr(error, "message", error)).casefold()
     if code == "email_not_confirmed" or "email not confirmed" in message:
-        return "Please confirm your email address before signing in."
+        return INVALID_CREDENTIALS_MESSAGE
     if _invalid_credentials(error):
         return INVALID_CREDENTIALS_MESSAGE
     return "Unable to sign in right now. Please try again."
@@ -182,11 +183,54 @@ def authenticate_user(
         )
     if not active:
         _sign_out_after_rejection(supabase)
-        raise AuthenticationError(
-            "This account has been deactivated. Contact an administrator."
-        )
+        raise AuthenticationError(INVALID_CREDENTIALS_MESSAGE)
     return AuthenticatedAccount(user_id=user_id, role=role)
 
 
+def reauthenticate_current_user(
+    supabase: Any,
+    password: str,
+) -> AuthenticatedAccount:
+    try:
+        response = supabase.auth.get_user()
+    except Exception as error:
+        raise AuthenticationError(
+            "Could not verify your identity. Please sign in again."
+        ) from error
+
+    user = getattr(response, "user", None)
+    user_id = getattr(user, "id", None)
+    email = getattr(user, "email", None)
+    if not isinstance(user_id, str) or not user_id or not isinstance(email, str):
+        raise AuthenticationError(
+            "Could not verify your identity. Please sign in again."
+        )
+
+    account = authenticate_user(supabase, email, password)
+    if account.user_id != user_id:
+        _sign_out_after_rejection(supabase)
+        raise AuthenticationError(INVALID_CREDENTIALS_MESSAGE)
+    return account
+
+
 def logout_user(supabase: Any) -> None:
-    supabase.auth.sign_out({"scope": "local"})
+    revocation_failed = False
+    try:
+        response = supabase.rpc("revoke_current_auth_session", {}).execute()
+        if getattr(response, "data", None) is not True:
+            revocation_failed = True
+    except Exception:
+        revocation_failed = True
+
+    sign_out_failed = False
+    try:
+        supabase.auth.sign_out({"scope": "local"})
+    except Exception:
+        sign_out_failed = True
+
+    if revocation_failed:
+        raise RuntimeError(
+            "The server session revocation could not be confirmed."
+        ) from None
+    if sign_out_failed:
+        raise RuntimeError("The local Supabase session could not be cleared.") from None
