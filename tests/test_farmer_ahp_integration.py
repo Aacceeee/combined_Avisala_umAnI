@@ -250,6 +250,98 @@ def test_interview_card_renders():
         on_edit_interview=lambda e: None,
     )
     assert card is not None
+    question_text = INTERVIEW_QUESTIONS[0]["question"]
+    assert sum(
+        isinstance(control, ft.Text) and control.value == question_text
+        for control in _iter_controls(card)
+    ) == 1
+
+
+def test_desktop_interview_screen_centers_the_interview_card():
+    state = ai_assistant.AssistantFormState()
+    screen = ai_assistant.desktop_interview_screen(
+        1440,
+        900,
+        state,
+        lambda *_args: None,
+        lambda _event: None,
+        lambda _event: None,
+        lambda _event: None,
+        lambda _event: None,
+    )
+
+    assert screen.width == 1440
+    assert screen.height == 900
+    assert screen.alignment == ft.Alignment.CENTER
+    assert isinstance(screen.content, ft.Container)
+    assert screen.content.width < screen.width
+
+
+def test_interview_selection_card_uses_available_width():
+    state = ai_assistant.AssistantFormState()
+    card = ai_assistant.interview_card(
+        1.0,
+        width=900,
+        height=650,
+        state=state,
+        interview_state=state.interview_state,
+        on_answer=lambda *_args: None,
+        on_back=lambda _event: None,
+    )
+
+    direction_dropdown = next(
+        control
+        for control in _iter_controls(card)
+        if isinstance(control, ft.Dropdown)
+        and control.key == "direction_criteria_1"
+    )
+    assert direction_dropdown.width > 700
+
+
+def test_desktop_review_shows_criteria_and_payment_cards_side_by_side():
+    interview = InterviewState()
+    for question in INTERVIEW_QUESTIONS:
+        interview.set_answer(
+            _parse_interview_answer(
+                question["id"],
+                question["layer"],
+                question["pair"],
+                "EQUAL",
+                "EQUAL",
+            )
+        )
+    interview.completed = True
+    state = ai_assistant.AssistantFormState(interview_state=interview)
+
+    card = ai_assistant.preference_confirmation_card(
+        scale=1,
+        width=760,
+        height=440,
+        state=state,
+    )
+    category_row = next(
+        control
+        for control in _iter_controls(card)
+        if isinstance(control, ft.Row)
+        and any(
+            isinstance(child, ft.Container)
+            and child.width is not None
+            for child in control.controls
+        )
+        and any(
+            isinstance(child, ft.Container)
+            and any(
+                isinstance(descendant, ft.Text)
+                and descendant.value == "Selling Criteria Priorities"
+                for descendant in _iter_controls(child)
+            )
+            for child in control.controls
+        )
+    )
+
+    assert category_row.width == 728
+    assert len(category_row.controls) == 2
+    assert all(control.width == 360 for control in category_row.controls)
 
 
 # --- Verification Point 4: Preserve editing/confirmation ---

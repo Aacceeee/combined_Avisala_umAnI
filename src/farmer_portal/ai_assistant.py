@@ -1538,6 +1538,7 @@ def _build_category_card(category_name: str, items: list[str], scale: float) -> 
 def _format_interview_answers_for_display(
     interview_state: InterviewState,
     scale: float,
+    width: float,
 ) -> list[ft.Control]:
     """Format the 6 validated interview answers into farmer-friendly review cards."""
     intensity_labels = {
@@ -1574,6 +1575,22 @@ def _format_interview_answers_for_display(
         controls.append(_build_category_card("Selling Criteria Priorities", criteria_items, scale))
     if payment_items:
         controls.append(_build_category_card("Payment Method Priorities", payment_items, scale))
+
+    if len(controls) == 2 and width >= 560 * scale:
+        card_width = (width - 8 * scale) / 2
+        for control in controls:
+            control.width = card_width
+        return [
+            ft.Row(
+                width=width,
+                spacing=8 * scale,
+                vertical_alignment=ft.CrossAxisAlignment.START,
+                controls=controls,
+            )
+        ]
+
+    for control in controls:
+        control.width = width
     return controls
 
 
@@ -1732,7 +1749,11 @@ def preference_confirmation_card(
     extracted_controls = []
     # Use accumulated preferences if available, otherwise fall back to latest Gemini result
     if interview_ready and form_state.interview_state is not None:
-        extracted_controls = _format_interview_answers_for_display(form_state.interview_state, scale)
+        extracted_controls = _format_interview_answers_for_display(
+            form_state.interview_state,
+            scale,
+            width - 32 * scale,
+        )
     else:
         display_extracted = form_state.accumulated_extracted or (form_state.gemini_result.extracted if form_state.gemini_result else None)
         if display_extracted is not None:
@@ -1780,11 +1801,10 @@ def preference_confirmation_card(
 def _build_interview_question_card(
     scale: float,
     *,
+    width: float,
     question: dict,
     current_answer: InterviewAnswer | None,
     on_select: Callable[[str, str, str], None],
-    question_number: int,
-    total_questions: int,
 ) -> ft.Container:
     """Build a single interview question card with direction and intensity selection."""
     left_label = question["left_label"]
@@ -1828,6 +1848,7 @@ def _build_interview_question_card(
     show_intensity = current_direction and current_direction != "EQUAL"
 
     return ft.Container(
+        width=width,
         bgcolor="#FFFFFF",
         border_radius=18 * scale,
         padding=ft.Padding.symmetric(horizontal=16 * scale, vertical=14 * scale),
@@ -1837,87 +1858,57 @@ def _build_interview_question_card(
             offset=ft.Offset(0, 4 * scale),
         ),
         content=ft.Column(
+            width=width - 32 * scale,
             spacing=12 * scale,
             controls=[
-                ft.Row(
-                    spacing=8 * scale,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    controls=[
-                        ft.Container(
-                            bgcolor="#E7EFDF",
-                            border_radius=20 * scale,
-                            padding=ft.Padding.symmetric(horizontal=10 * scale, vertical=4 * scale),
-                            content=ft.Text(
-                                f"Question {question_number} of {total_questions}",
-                                size=11 * scale,
-                                color="#265304",
-                                font_family="Inter",
-                                weight=ft.FontWeight.W_700,
-                            ),
-                        ),
-                        ft.Container(expand=True),
-                        ft.Icon(ft.Icons.AUTO_AWESOME, size=16 * scale, color="#265304"),
-                    ],
-                ),
                 ft.Text(
-                    question["question"],
-                    size=13 * scale,
-                    color="#043108",
+                    "Which is more important to you?",
+                    size=11 * scale,
+                    color="#355333",
                     font_family="Inter",
-                    weight=ft.FontWeight.W_600,
+                    weight=ft.FontWeight.W_500,
+                ),
+                ft.Dropdown(
+                    key=f"direction_{question_id}",
+                    width=width - 32 * scale,
+                    value=current_direction,
+                    hint_text="Select direction",
+                    options=direction_options,
+                    enable_search=False,
+                    dense=True,
+                    text_size=12 * scale,
+                    color="#043108",
+                    bgcolor="#F6F9F3",
+                    border_radius=10 * scale,
+                    on_select=on_direction_change,
                 ),
                 ft.Container(
+                    visible=show_intensity,
                     content=ft.Column(
-                        spacing=10 * scale,
+                        width=width - 32 * scale,
+                        spacing=6 * scale,
                         controls=[
                             ft.Text(
-                                "Which is more important to you?",
+                                "How much more important?",
                                 size=11 * scale,
                                 color="#355333",
                                 font_family="Inter",
                                 weight=ft.FontWeight.W_500,
                             ),
-                                ft.Dropdown(
-                                    key=f"direction_{question_id}",
-                                    value=current_direction,
-                                    hint_text="Select direction",
-                                    options=direction_options,
-                                    enable_search=False,
-                                    dense=True,
-                                    text_size=12 * scale,
-                                    color="#043108",
-                                    bgcolor="#F6F9F3",
-                                    border_radius=10 * scale,
-                                    on_select=on_direction_change,
-                                ),
-                                ft.Container(
-                                    visible=show_intensity,
-                                    content=ft.Column(
-                                        spacing=6 * scale,
-                                        controls=[
-                                            ft.Text(
-                                                "How much more important?",
-                                                size=11 * scale,
-                                                color="#355333",
-                                                font_family="Inter",
-                                                weight=ft.FontWeight.W_500,
-                                            ),
-                                            ft.Dropdown(
-                                                key=f"intensity_{question_id}",
-                                                value=current_intensity,
-                                                hint_text="Select intensity",
-                                                options=intensity_options,
-                                                enable_search=False,
-                                                dense=True,
-                                                text_size=12 * scale,
-                                                color="#043108",
-                                                bgcolor="#F6F9F3",
-                                                border_radius=10 * scale,
-                                                on_select=on_intensity_change,
-                                            ),
-                                        ],
-                                    ),
-                                ),
+                            ft.Dropdown(
+                                key=f"intensity_{question_id}",
+                                width=width - 32 * scale,
+                                value=current_intensity,
+                                hint_text="Select intensity",
+                                options=intensity_options,
+                                enable_search=False,
+                                dense=True,
+                                text_size=12 * scale,
+                                color="#043108",
+                                bgcolor="#F6F9F3",
+                                border_radius=10 * scale,
+                                on_select=on_intensity_change,
+                            ),
                         ],
                     ),
                 ),
@@ -2049,6 +2040,7 @@ def interview_card(
         content=ft.Column(
             spacing=12 * scale,
             scroll=ft.ScrollMode.AUTO,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             controls=[
                 ft.Row(
                     spacing=10 * scale,
@@ -2100,6 +2092,7 @@ def interview_card(
                 ft.Container(height=8 * scale),
                 # Question card: text input (primary) + dropdowns (optional)
                 ft.Container(
+                    width=width - 32 * scale,
                     bgcolor="#FFFFFF",
                     border_radius=18 * scale,
                     padding=ft.Padding.symmetric(horizontal=16 * scale, vertical=14 * scale),
@@ -2185,6 +2178,7 @@ def interview_card(
                                 ft.Container(height=8 * scale),
                             # Optional selectable controls (direction + intensity)
                             ft.Container(
+                                width=width - 64 * scale,
                                 bgcolor="#F6F9F3",
                                 border_radius=12 * scale,
                                 padding=ft.Padding.symmetric(horizontal=10 * scale, vertical=8 * scale),
@@ -2200,11 +2194,10 @@ def interview_card(
                                         ),
                                         _build_interview_question_card(
                                             scale,
+                                            width=width - 84 * scale,
                                             question=current_question,
                                             current_answer=current_answer,
                                             on_select=handle_direction_change,
-                                            question_number=current_question_index + 1,
-                                            total_questions=total_questions,
                                         ),
                                     ],
                                 ),
@@ -3952,6 +3945,41 @@ def _prepare_ahp_from_ai_preferences(
     return criteria_judgments, payment_judgments, criteria_template_id, payment_template_id
 
 
+def desktop_interview_screen(
+    width: float,
+    height: float,
+    state: AssistantFormState,
+    on_answer: Callable[[str, str | None, str | None, str | None], None],
+    on_back: Callable[[ft.ControlEvent], None],
+    on_previous: Callable[[ft.ControlEvent], None],
+    on_next: Callable[[ft.ControlEvent], None],
+    on_edit_interview: Callable[[ft.ControlEvent], None],
+) -> ft.Container:
+    scale = clamp(min(width / 1360, height / 900), 0.65, 1.12)
+    side_margin = clamp(width * 0.05, 28, 84)
+    content_width = width - 2 * side_margin
+    panel_width = min(content_width, 960 * scale)
+    panel_height = min(700 * scale, height - 100 * scale)
+    card = interview_card(
+        scale,
+        width=panel_width - 64 * scale,
+        height=panel_height - 64 * scale,
+        state=state,
+        interview_state=state.interview_state,
+        on_answer=on_answer,
+        on_back=on_back,
+        on_previous=on_previous,
+        on_next=on_next,
+        on_edit_interview=on_edit_interview,
+    )
+    return ft.Container(
+        width=width,
+        height=height,
+        alignment=ft.Alignment.CENTER,
+        content=card,
+    )
+
+
 def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
          on_history=None, on_profile=None, on_settings=None, supabase=None) -> None:
     ranking_transition = 0
@@ -4754,22 +4782,15 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
                     state=state,
                 )
             elif state.view == "interview":
-                scale = clamp(min(width / 1360, height / 900), 0.65, 1.12)
-                side_margin = clamp(width * 0.05, 28, 84)
-                content_width = width - 2 * side_margin
-                panel_width = min(content_width, 960 * scale)
-                panel_height = min(700 * scale, height - 100 * scale)
-                desktop_screen = interview_card(
-                    scale,
-                    width=panel_width - 64 * scale,
-                    height=panel_height - 64 * scale,
-                    state=state,
-                    interview_state=state.interview_state,
-                    on_answer=on_interview_answer,
-                    on_back=on_interview_back,
-                    on_previous=on_interview_previous,
-                    on_next=on_interview_next,
-                    on_edit_interview=on_interview_edit,
+                desktop_screen = desktop_interview_screen(
+                    width,
+                    height,
+                    state,
+                    on_interview_answer,
+                    on_interview_back,
+                    on_interview_previous,
+                    on_interview_next,
+                    on_interview_edit,
                 )
             else:
                 desktop_screen = desktop_assistant(
