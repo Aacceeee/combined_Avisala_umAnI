@@ -43,6 +43,56 @@ VALUES
     ('auditor', 'account.profile.read_own')
 ON CONFLICT DO NOTHING;
 
+CREATE OR REPLACE FUNCTION public.has_recent_password_authentication(
+    max_age_seconds integer DEFAULT 300
+)
+RETURNS boolean
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+    authentication_method jsonb;
+    methods jsonb;
+    timestamp_text text;
+    authenticated_at numeric;
+    current_epoch numeric := extract(epoch FROM statement_timestamp());
+BEGIN
+    IF auth.uid() IS NULL OR max_age_seconds < 1 OR max_age_seconds > 900 THEN
+        RETURN FALSE;
+    END IF;
+
+    methods := auth.jwt() -> 'amr';
+    IF jsonb_typeof(methods) IS DISTINCT FROM 'array' THEN
+        RETURN FALSE;
+    END IF;
+
+    FOR authentication_method IN
+        SELECT entry.value
+        FROM jsonb_array_elements(methods) AS entry(value)
+    LOOP
+        IF lower(COALESCE(authentication_method ->> 'method', '')) <> 'password' THEN
+            CONTINUE;
+        END IF;
+
+        timestamp_text := authentication_method ->> 'timestamp';
+        IF timestamp_text IS NULL
+           OR timestamp_text !~ '^[0-9]+([.][0-9]+)?$' THEN
+            CONTINUE;
+        END IF;
+
+        authenticated_at := timestamp_text::numeric;
+        IF authenticated_at >= current_epoch - max_age_seconds
+           AND authenticated_at <= current_epoch + 30 THEN
+            RETURN TRUE;
+        END IF;
+    END LOOP;
+
+    RETURN FALSE;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION public.has_permission(target_permission_key text)
 RETURNS boolean
 LANGUAGE sql
@@ -60,8 +110,24 @@ AS $$
             JOIN public.permissions p ON p.permission_key = rp.permission_key
             WHERE ur.user_id = auth.uid()
               AND p.permission_key = target_permission_key
+       )
+       AND (
+            target_permission_key NOT IN (
+                'admin.buyer_verification.review',
+                'admin.buyer_accounts.activate',
+                'admin.buyer_offers.review',
+                'admin.buyer_records.update',
+                'admin.users.create',
+                'admin.users.set_active',
+                'admin.roles.assign',
+                'admin.roles.revoke'
+            )
+            OR public.has_recent_password_authentication()
        );
 $$;
+
+REVOKE ALL ON FUNCTION public.has_recent_password_authentication(integer)
+    FROM PUBLIC, anon, authenticated;
 
 CREATE OR REPLACE FUNCTION public.enforce_rbac_mutation()
 RETURNS trigger

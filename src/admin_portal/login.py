@@ -402,6 +402,7 @@ def main(
         offer_verification,
         offer_management,
         pending_offer_submissions,
+        reauthentication,
         settings as settings_screen,
         user_management as user_management_screen,
     )
@@ -435,6 +436,24 @@ def main(
             [*SAMPLE_BUYERS, *(additional_buyers or ())]
         )
     )
+
+    def require_sensitive_admin_auth(on_verified: Callable[[], None]) -> None:
+        if not live_buyer_mode:
+            on_verified()
+            return
+        if not isinstance(buyer_repository, SupabaseBuyerRepository):
+            common.show_feedback(
+                page,
+                "Sensitive actions require the authenticated Admin session.",
+            )
+            return
+        reauthentication.require_recent_authentication(
+            page,
+            buyer_repository.supabase,
+            on_verified,
+            lambda message: common.show_feedback(page, message),
+        )
+
     buyer_viewmodel = BuyerRecordsViewModel(buyer_repository)
     buyer_load_failed = False
     try:
@@ -752,6 +771,11 @@ def main(
         render()
 
     def run_user_access_action(action: str, **values: object) -> None:
+        require_sensitive_admin_auth(
+            lambda: perform_user_access_action(action, **values)
+        )
+
+    def perform_user_access_action(action: str, **values: object) -> None:
         if not isinstance(buyer_repository, SupabaseBuyerRepository):
             user_access_error["value"] = (
                 "User access management is available only in the authenticated portal."
@@ -893,6 +917,11 @@ def main(
         render()
 
     def on_save_edit_buyer(_event: ft.ControlEvent) -> None:
+        require_sensitive_admin_auth(
+            lambda: perform_save_edit_buyer(None)
+        )
+
+    def perform_save_edit_buyer(_event: ft.ControlEvent | None) -> None:
         buyer = current_buyer["value"]
         if buyer is None:
             common.show_feedback(page, "No buyer is selected.")
@@ -979,6 +1008,11 @@ def main(
         common.show_feedback(page, message)
 
     def on_deactivate_buyer(_event: ft.ControlEvent) -> None:
+        require_sensitive_admin_auth(
+            lambda: perform_deactivate_buyer(None)
+        )
+
+    def perform_deactivate_buyer(_event: ft.ControlEvent | None) -> None:
         buyer = current_buyer["value"]
         if buyer is None:
             common.show_feedback(page, "No buyer is selected.")
@@ -1065,6 +1099,11 @@ def main(
         )
 
     def update_buyer_verification(status: str, reason: str = "") -> None:
+        require_sensitive_admin_auth(
+            lambda: perform_buyer_verification_update(status, reason)
+        )
+
+    def perform_buyer_verification_update(status: str, reason: str = "") -> None:
         buyer = current_buyer["value"]
         if status not in {"Verified", "Rejected"}:
             common.show_feedback(page, "Select a valid verification status.")
@@ -1200,6 +1239,13 @@ def main(
         )
 
     def on_retry_buyer_geocoding(_event: ft.ControlEvent) -> None:
+        require_sensitive_admin_auth(
+            lambda: perform_retry_buyer_geocoding(None)
+        )
+
+    def perform_retry_buyer_geocoding(
+        _event: ft.ControlEvent | None,
+    ) -> None:
         buyer = current_buyer["value"]
         if buyer is None:
             common.show_feedback(page, "No buyer is selected.")
@@ -1211,11 +1257,12 @@ def main(
             )
             return
         if live_buyer_mode:
-            if common.supabase is None:
+            if not isinstance(buyer_repository, SupabaseBuyerRepository):
                 common.show_feedback(page, "Supabase client not available.")
                 return
+            supabase = buyer_repository.supabase
             try:
-                result = common.supabase.functions.invoke(
+                result = supabase.functions.invoke(
                     "admin-retry-buyer-geocoding",
                     {"body": {"buyer_profile_id": buyer.buyer_profile_id}, "responseType": "json"},
                 )
@@ -1458,6 +1505,11 @@ def main(
         return True
 
     def on_approve(_event: ft.ControlEvent) -> None:
+        require_sensitive_admin_auth(
+            lambda: perform_approve(None)
+        )
+
+    def perform_approve(_event: ft.ControlEvent | None) -> None:
         if live_buyer_mode:
             if not pending_offers():
                 return
@@ -1508,6 +1560,11 @@ def main(
         common.show_feedback(page, "Offer approved in this frontend preview.")
 
     def on_return(_event: ft.ControlEvent) -> None:
+        require_sensitive_admin_auth(
+            lambda: perform_return(None)
+        )
+
+    def perform_return(_event: ft.ControlEvent | None) -> None:
         if live_buyer_mode:
             if not pending_offers():
                 return
@@ -1582,37 +1639,40 @@ def main(
                 return
             close_dialog(_dialog_event)
 
-            if live_buyer_mode:
-                if not review_live_offer(rejected_offer, "Rejected", reason):
-                    return
-            elif rejected_offer.buyer_identifier:
-                record = offer_preview.set_offer_status(
-                    rejected_offer.buyer_identifier,
-                    offer_preview.REJECTED,
-                    reason,
-                )
-                sync_buyer_offer_view(record)
-            else:
-                sample_pending_offers.remove(rejected_offer)
+            def reject_after_authentication() -> None:
+                if live_buyer_mode:
+                    if not review_live_offer(rejected_offer, "Rejected", reason):
+                        return
+                elif rejected_offer.buyer_identifier:
+                    record = offer_preview.set_offer_status(
+                        rejected_offer.buyer_identifier,
+                        offer_preview.REJECTED,
+                        reason,
+                    )
+                    sync_buyer_offer_view(record)
+                else:
+                    sample_pending_offers.remove(rejected_offer)
 
-            return_view = (
-                offer_detail_return_view["name"]
-                if selected_pending_offer["value"] is not None
-                else None
-            )
-            selected_pending_offer["value"] = None
-            if return_view is not None:
-                current_view["name"] = return_view
-            activities.insert(
-                0,
-                AdminActivity(
-                    "Offer rejected",
-                    f"{rejected_offer.buyer_name}'s offer was rejected.",
-                    "Just now",
-                ),
-            )
-            render()
-            common.show_feedback(page, "Offer rejected.")
+                return_view = (
+                    offer_detail_return_view["name"]
+                    if selected_pending_offer["value"] is not None
+                    else None
+                )
+                selected_pending_offer["value"] = None
+                if return_view is not None:
+                    current_view["name"] = return_view
+                activities.insert(
+                    0,
+                    AdminActivity(
+                        "Offer rejected",
+                        f"{rejected_offer.buyer_name}'s offer was rejected.",
+                        "Just now",
+                    ),
+                )
+                render()
+                common.show_feedback(page, "Offer rejected.")
+
+            require_sensitive_admin_auth(reject_after_authentication)
 
         page.show_dialog(
             ft.AlertDialog(

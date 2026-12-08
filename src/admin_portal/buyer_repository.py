@@ -227,6 +227,10 @@ class SupabaseBuyerRepository:
     def __init__(self, supabase: Client) -> None:
         self._supabase = supabase
 
+    @property
+    def supabase(self) -> Client:
+        return self._supabase
+
     def _execute_admin_rpc(
         self,
         function_name: str,

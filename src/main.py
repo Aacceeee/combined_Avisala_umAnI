@@ -605,7 +605,12 @@ def main(
     from farmer_portal import register as farmer_register
     from buyer_portal import register as buyer_register
     from farmer_portal import account_preview
-    from authentication import AuthenticationError, authenticate_user, logout_user
+    from authentication import (
+        INVALID_CREDENTIALS_MESSAGE,
+        AuthenticationError,
+        authenticate_user,
+        logout_user,
+    )
 
     mobile_welcome_startup = start_view == "welcome"
     if mobile_welcome_startup:
@@ -1121,7 +1126,7 @@ def main(
                     "Could not clear the session after inactive buyer login."
                 )
             state["auth_client"] = None
-            state["message"] = "This buyer account has been deactivated. Contact an administrator."
+            state["message"] = INVALID_CREDENTIALS_MESSAGE
             render()
             return
 

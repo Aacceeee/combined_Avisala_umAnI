@@ -129,7 +129,7 @@ def _user_message(error: Exception) -> str:
     code = _error_code(error)
     message = str(getattr(error, "message", error)).casefold()
     if code == "email_not_confirmed" or "email not confirmed" in message:
-        return "Please confirm your email address before signing in."
+        return INVALID_CREDENTIALS_MESSAGE
     if _invalid_credentials(error):
         return INVALID_CREDENTIALS_MESSAGE
     return "Unable to sign in right now. Please try again."
@@ -182,10 +182,34 @@ def authenticate_user(
         )
     if not active:
         _sign_out_after_rejection(supabase)
-        raise AuthenticationError(
-            "This account has been deactivated. Contact an administrator."
-        )
+        raise AuthenticationError(INVALID_CREDENTIALS_MESSAGE)
     return AuthenticatedAccount(user_id=user_id, role=role)
+
+
+def reauthenticate_current_user(
+    supabase: Any,
+    password: str,
+) -> AuthenticatedAccount:
+    try:
+        response = supabase.auth.get_user()
+    except Exception as error:
+        raise AuthenticationError(
+            "Could not verify your identity. Please sign in again."
+        ) from error
+
+    user = getattr(response, "user", None)
+    user_id = getattr(user, "id", None)
+    email = getattr(user, "email", None)
+    if not isinstance(user_id, str) or not user_id or not isinstance(email, str):
+        raise AuthenticationError(
+            "Could not verify your identity. Please sign in again."
+        )
+
+    account = authenticate_user(supabase, email, password)
+    if account.user_id != user_id:
+        _sign_out_after_rejection(supabase)
+        raise AuthenticationError(INVALID_CREDENTIALS_MESSAGE)
+    return account
 
 
 def logout_user(supabase: Any) -> None:

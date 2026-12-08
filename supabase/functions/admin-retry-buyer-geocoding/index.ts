@@ -1,6 +1,10 @@
 import "@supabase/functions-js/edge-runtime.d.ts";
 import { withSupabase } from "@supabase/server";
-import { checkPermission, recordAuditEvent } from "../_shared/rbac.ts";
+import {
+  checkPermission,
+  checkRecentPasswordAuthentication,
+  recordAuditEvent,
+} from "../_shared/rbac.ts";
 
 type GeocodingStatus = "success" | "failed" | "needs_review";
 type ProfileUpdateResult = "saved" | "address_changed" | "error";
@@ -65,6 +69,26 @@ export default {
     if (typeof userId !== "string" || userId.length === 0) {
       return response(
         { status: "failed", message: "A valid user session is required." },
+        401,
+      );
+    }
+
+    const recentAuthentication = await checkRecentPasswordAuthentication(ctx);
+    if (recentAuthentication.status === "audit_error") {
+      return response(
+        {
+          status: "failed",
+          message: "Unable to verify this account's authentication.",
+        },
+        500,
+      );
+    }
+    if (recentAuthentication.status !== "allowed") {
+      return response(
+        {
+          status: "failed",
+          message: "Please verify your identity again to continue.",
+        },
         401,
       );
     }

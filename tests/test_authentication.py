@@ -11,6 +11,7 @@ from authentication import (
     AuthenticationError,
     authenticate_user,
     logout_user,
+    reauthenticate_current_user,
 )
 from farmer_portal import account_preview
 
@@ -21,12 +22,16 @@ class FakeAuth:
         self.error = error
         self.sign_in_payload = None
         self.sign_out_options = []
+        self.get_user_response = response
 
     def sign_in_with_password(self, payload):
         self.sign_in_payload = payload
         if self.error is not None:
             raise self.error
         return self.response
+
+    def get_user(self):
+        return SimpleNamespace(user=self.get_user_response.user)
 
     def sign_out(self, options=None):
         self.sign_out_options.append(options)
@@ -42,7 +47,9 @@ class FakeAuthError(Exception):
 class FakeSupabase:
     def __init__(self, *, role="farmer", active=True, auth_error=None) -> None:
         self.auth = FakeAuth(
-            response=SimpleNamespace(user=SimpleNamespace(id="user-1")),
+            response=SimpleNamespace(
+                user=SimpleNamespace(id="user-1", email="user-1@example.com")
+            ),
             error=auth_error,
         )
         self.role = role
@@ -84,6 +91,17 @@ def test_unknown_user_and_wrong_password_share_the_same_message(code, message) -
     assert "wrong-password" not in repr(supabase.rpc_calls)
 
 
+def test_unconfirmed_email_uses_the_generic_login_failure_message() -> None:
+    supabase = FakeSupabase(
+        auth_error=FakeAuthError("email_not_confirmed", "Email not confirmed")
+    )
+
+    with pytest.raises(AuthenticationError) as raised:
+        authenticate_user(supabase, "person@example.com", "valid-password")
+
+    assert raised.value.user_message == "The email or password is incorrect."
+
+
 def test_successful_login_uses_supabase_role_status() -> None:
     supabase = FakeSupabase(role="auditor")
 
@@ -101,9 +119,10 @@ def test_successful_login_uses_supabase_role_status() -> None:
 def test_inactive_account_is_rejected_and_local_session_cleared() -> None:
     supabase = FakeSupabase(role="buyer", active=False)
 
-    with pytest.raises(AuthenticationError, match="deactivated"):
+    with pytest.raises(AuthenticationError) as raised:
         authenticate_user(supabase, "buyer@example.com", "valid-password")
 
+    assert raised.value.user_message == "The email or password is incorrect."
     assert supabase.auth.sign_out_options == [{"scope": "local"}]
 
 
@@ -112,6 +131,42 @@ def test_logout_clears_the_current_device_session() -> None:
 
     logout_user(supabase)
 
+    assert supabase.auth.sign_out_options == [{"scope": "local"}]
+
+
+def test_reauthentication_verifies_the_current_user_again() -> None:
+    supabase = FakeSupabase()
+
+    account = reauthenticate_current_user(supabase, "valid-password")
+
+    assert account.user_id == "user-1"
+    assert supabase.auth.sign_in_payload == {
+        "email": "user-1@example.com",
+        "password": "valid-password",
+    }
+
+
+def test_reauthentication_rejects_an_incorrect_password() -> None:
+    supabase = FakeSupabase(
+        auth_error=FakeAuthError("invalid_credentials", "Invalid login credentials")
+    )
+
+    with pytest.raises(AuthenticationError) as raised:
+        reauthenticate_current_user(supabase, "wrong-password")
+
+    assert raised.value.user_message == "The email or password is incorrect."
+
+
+def test_reauthentication_rejects_a_different_account() -> None:
+    supabase = FakeSupabase()
+    supabase.auth.get_user_response = SimpleNamespace(
+        user=SimpleNamespace(id="other-user", email="other@example.com")
+    )
+
+    with pytest.raises(AuthenticationError) as raised:
+        reauthenticate_current_user(supabase, "valid-password")
+
+    assert raised.value.user_message == "The email or password is incorrect."
     assert supabase.auth.sign_out_options == [{"scope": "local"}]
 
 

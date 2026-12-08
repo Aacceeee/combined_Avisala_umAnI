@@ -23,6 +23,7 @@ from admin_portal import (
     offer_management,
     offer_verification,
     pending_offer_submissions,
+    reauthentication,
     user_management,
 )
 from admin_portal.buyer_details import _has_submitted_offer
@@ -113,6 +114,11 @@ def captured_screens(monkeypatch):
         "buyer_list_args": [],
         "dashboard_args": [],
     }
+    monkeypatch.setattr(
+        reauthentication,
+        "require_recent_authentication",
+        lambda _page, _supabase, on_verified, _on_failure: on_verified(),
+    )
 
     monkeypatch.setattr(
         common,

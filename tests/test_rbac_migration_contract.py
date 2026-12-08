@@ -149,16 +149,37 @@ def test_g5_g8_role_permission_matrix_covers_every_role_and_permission() -> None
 
 
 def test_g5_database_permission_check_is_active_aware_and_deny_by_default() -> None:
-    function = _function_definition(
-        G5_MIGRATION.read_text(encoding="utf-8"),
-        "has_permission",
-    )
+    sql = G5_MIGRATION.read_text(encoding="utf-8")
+    function = _function_definition(sql, "has_permission")
 
     assert "auth.uid() IS NOT NULL" in function
     assert "public.has_active_account()" in function
     assert "JOIN public.permissions" in function
     assert "p.permission_key = target_permission_key" in function
     assert "EXISTS (" in function
+
+
+def test_sensitive_database_permissions_require_recent_password_authentication() -> None:
+    sql = G5_MIGRATION.read_text(encoding="utf-8")
+    auth_check = _function_definition(sql, "has_recent_password_authentication")
+    permission_check = _function_definition(sql, "has_permission")
+
+    assert "auth.jwt() -> 'amr'" in auth_check
+    assert "method" in auth_check
+    assert "timestamp" in auth_check
+    assert "max_age_seconds integer DEFAULT 300" in auth_check
+    for permission in (
+        "admin.buyer_verification.review",
+        "admin.buyer_accounts.activate",
+        "admin.buyer_offers.review",
+        "admin.buyer_records.update",
+        "admin.users.create",
+        "admin.users.set_active",
+        "admin.roles.assign",
+        "admin.roles.revoke",
+    ):
+        assert permission in permission_check
+    assert "public.has_recent_password_authentication()" in permission_check
 
 
 @pytest.mark.parametrize(
@@ -289,6 +310,22 @@ def test_protected_edge_functions_use_the_central_permission_gate() -> None:
         assert 'from "../_shared/rbac.ts"' in source
         assert "checkPermission(" in source
         assert permission in source
+
+
+def test_sensitive_edge_operations_require_recent_password_authentication() -> None:
+    root = Path(__file__).resolve().parents[1] / "supabase" / "functions"
+    for function in (
+        "admin-update-buyer",
+        "admin-retry-buyer-geocoding",
+        "admin-user-management",
+    ):
+        source = (root / function / "index.ts").read_text(encoding="utf-8")
+        assert "checkRecentPasswordAuthentication" in source
+        assert "Please verify your identity again to continue." in source
+    user_management = (
+        root / "admin-user-management" / "index.ts"
+    ).read_text(encoding="utf-8")
+    assert 'if (action !== "list")' in user_management
 
 
 def test_admin_user_management_checks_permissions_before_service_role_invite() -> None:
