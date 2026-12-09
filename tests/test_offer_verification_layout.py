@@ -150,6 +150,22 @@ def test_panel_grows_with_other_pending_offers_then_caps_to_available_height(
     assert many_offers.height == pytest.approx(max_height)
 
 
+def test_desktop_offer_panel_uses_more_height_in_landscape() -> None:
+    screen_width = 796
+    screen_height = 493
+    screen = offer_verification.desktop_screen(
+        screen_width,
+        screen_height,
+        [_offer("Cash on delivery", "Clean and dry palay")],
+    )
+    panel = screen.controls[-1]
+
+    assert panel.height > 420
+    assert panel.height < screen_height - 40 * 0.78
+    assert panel.top + panel.height <= screen_height
+    assert panel.top == pytest.approx((screen_height - panel.height) / 2)
+
+
 def test_mobile_offer_details_keep_bottom_navigation_functional() -> None:
     calls = []
     screen = offer_verification.mobile_screen(

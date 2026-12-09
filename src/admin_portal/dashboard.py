@@ -514,6 +514,9 @@ def mobile_screen(
                 ),
             ),
             ft.Container(
+                bgcolor="#F1F1EC",
+                border_radius=22 * scale,
+                padding=14 * scale,
                 content=ft.Column(
                     spacing=10 * scale,
                     controls=[
@@ -603,7 +606,13 @@ def desktop_screen(
     show_manage_users: bool = False,
 ) -> ft.Stack:
     summary = compute_dashboard_summary(buyers)
-    scale = common.clamp(min(width / 1366, height / 900), 0.78, 1.15)
+    compact_landscape = width >= common.MOBILE_BREAKPOINT and height < 600
+    minimum_scale = 0.55 if compact_landscape else 0.78
+    scale = common.clamp(
+        min(width / 1366, height / 900),
+        minimum_scale,
+        1.15,
+    )
     side = common.clamp(width * 0.05, 30, 84)
     content_width = width - 2 * side
     header = common.desktop_header(
@@ -614,9 +623,12 @@ def desktop_screen(
         on_offers=on_offers,
         width=content_width,
     )
-    top = 116 * scale
+    top = (72 if compact_landscape else 116) * scale
     panel_width = min(content_width, 1120 * scale)
-    panel_height = min(height - top - 24 * scale, 620 * scale)
+    panel_height = min(
+        height - top - (12 if compact_landscape else 24) * scale,
+        620 * scale,
+    )
     panel_left = (width - panel_width) / 2
     stat_row = ft.Row(
         spacing=14 * scale,
@@ -649,10 +661,10 @@ def desktop_screen(
 
     # Right column: Quick Actions + Recent Activity
     right_column = ft.Column(
-        spacing=22 * scale,
+        spacing=(10 if compact_landscape else 22) * scale,
         controls=[
             ft.Column(
-                spacing=12 * scale,
+                spacing=(6 if compact_landscape else 12) * scale,
                 controls=[
                     ft.Text(
                         "Quick Actions",
@@ -692,9 +704,9 @@ def desktop_screen(
             ft.Container(
                 bgcolor="#D9D9D9",
                 border_radius=22 * scale,
-                padding=14 * scale,
+                padding=(7 if compact_landscape else 14) * scale,
                 content=ft.Column(
-                    spacing=10 * scale,
+                    spacing=(5 if compact_landscape else 10) * scale,
                     controls=[
                         ft.Text(
                             "Recent Activity",
@@ -733,11 +745,11 @@ def desktop_screen(
         border_radius=40 * scale,
         blur=ft.Blur(13 * scale, 13 * scale),
         shadow=common.shadow(scale, blur=10, offset_y=7),
-        padding=24 * scale,
+        padding=(12 if compact_landscape else 24) * scale,
         content=ft.Column(
             scroll=ft.ScrollMode.AUTO,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-            spacing=22 * scale,
+            spacing=(10 if compact_landscape else 22) * scale,
             controls=[
                 ft.Row(
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
