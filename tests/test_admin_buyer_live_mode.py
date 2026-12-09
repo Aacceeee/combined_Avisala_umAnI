@@ -346,8 +346,12 @@ def test_live_admin_dashboard_exposes_user_management_action(layout: str) -> Non
 
 
 def test_desktop_dashboard_places_quick_action_buttons_side_by_side() -> None:
-    on_review = lambda _event: None
-    on_manage_users = lambda _event: None
+    def on_review(_event) -> None:
+        pass
+
+    def on_manage_users(_event) -> None:
+        pass
+
     screen = dashboard.desktop_screen(
         1366,
         900,
