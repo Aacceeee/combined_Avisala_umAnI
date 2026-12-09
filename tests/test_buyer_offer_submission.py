@@ -183,6 +183,17 @@ class FakeSupabaseForLogin:
 
         class FakeRpcQuery:
             def execute(inner_self):
+                if name == "login_lock_status":
+                    return SimpleNamespace(
+                        data=[
+                            {
+                                "is_locked": False,
+                                "retry_after_seconds": 0,
+                            }
+                        ]
+                    )
+                if name == "clear_login_lockout":
+                    return SimpleNamespace(data=True)
                 if name == "current_user_access_status":
                     return SimpleNamespace(
                         data=[{"role_key": "buyer", "is_active": True}]

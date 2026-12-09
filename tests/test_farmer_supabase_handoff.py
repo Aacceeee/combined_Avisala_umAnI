@@ -95,6 +95,12 @@ class FakeSupabase:
     def rpc(self, name, arguments=None):
         class Query:
             def execute(inner_self):
+                if name == "login_lock_status":
+                    return SimpleNamespace(
+                        data=[{"is_locked": False, "retry_after_seconds": 0}]
+                    )
+                if name == "clear_login_lockout":
+                    return SimpleNamespace(data=True)
                 if name == "record_login_success":
                     return SimpleNamespace(data=None)
                 if name == "current_user_access_status":
