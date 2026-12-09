@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 
 
-PREVIEW_PASSWORD = "Preview-Only-123"
 PENDING_VERIFICATION = "Pending Verification"
 VERIFIED = "Verified"
 REJECTED = "Rejected"
@@ -24,7 +23,6 @@ class PreviewAccount:
     full_name: str = ""
     verification_reason: str = ""
     active: bool = True
-    password: str = PREVIEW_PASSWORD
 
 
 ACCOUNTS: dict[str, PreviewAccount] = {

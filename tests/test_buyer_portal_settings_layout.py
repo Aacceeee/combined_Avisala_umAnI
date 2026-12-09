@@ -13,7 +13,6 @@ import flet as ft
 import pytest
 
 from buyer_portal import common, dashboard, login, settings
-from farmer_portal import account_preview
 
 
 def _walk(control):
@@ -42,6 +41,7 @@ class FakePage:
         self.width = width
         self.height = height
         self.controls = []
+        self.dialogs = []
 
     def add(self, *controls) -> None:
         self.controls.extend(controls)
@@ -49,8 +49,8 @@ class FakePage:
     def update(self) -> None:
         pass
 
-    def show_dialog(self, _dialog) -> None:
-        pass
+    def show_dialog(self, dialog) -> None:
+        self.dialogs.append(dialog)
 
 
 def test_desktop_settings_panel_fits_content_below_taller_header() -> None:
@@ -282,20 +282,9 @@ def test_notification_settings_row_opens_screen_and_retains_switches(
 
 
 @pytest.mark.parametrize("size", [(393, 852), (1366, 697)])
-def test_change_password_row_opens_form_and_updates_preview_account(
+def test_change_password_is_unavailable_for_preview_accounts(
     size: tuple[int, int],
-    monkeypatch,
 ) -> None:
-    preview_account = account_preview.PreviewAccount(
-        role="buyer",
-        identifier="buyer.test",
-        password="Current-123",
-    )
-    monkeypatch.setattr(
-        account_preview,
-        "find_account",
-        lambda identifier: preview_account if identifier == "buyer.test" else None,
-    )
     page = FakePage(*size)
     buyer = replace(dashboard.SAMPLE_BUYER, account_identifier="buyer.test")
     login.main(page, initial_view="settings", initial_buyer=buyer)
@@ -343,18 +332,16 @@ def test_change_password_row_opens_form_and_updates_preview_account(
         )
         button.on_click(None)
 
-    set_password("Current Password", "wrong-current")
+    set_password("Current Password", "Current-123")
     set_password("New Password", "New-Password-123")
     set_password("Confirm New Password", "New-Password-123")
     submit_password()
-    assert preview_account.password == "Current-123"
     assert "Update Password" in _texts(root)
-
-    set_password("Current Password", "Current-123")
-    submit_password()
-
-    assert preview_account.password == "New-Password-123"
-    assert "App Preferences" in _texts(root)
+    assert any(
+        "Password changes are unavailable for preview accounts."
+        in _texts(dialog)
+        for dialog in page.dialogs
+    )
 
 
 def test_change_password_updates_authenticated_supabase_account() -> None:
