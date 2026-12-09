@@ -370,7 +370,7 @@ def _search_filter_row(
                 ),
             ),
             ft.Container(
-                width=(148 if compact else 150) * scale,
+                width=(148 if compact else 190) * scale,
                 height=(44 if compact else 52) * scale,
                 bgcolor=common.ADMIN_CONTROL_RAISED,
                 border=ft.Border.all(scale, common.ADMIN_BORDER),

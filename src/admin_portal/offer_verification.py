@@ -698,6 +698,7 @@ def desktop_screen(
         width=content_width,
     )
     panel_width = min(content_width, (850 if not pending_offers else 980) * scale)
+    compact_landscape = width > height * 1.6
     panel_top = 119 * scale
     current = current_offer or (pending_offers[0] if pending_offers else None)
     other_offers = _other_pending_offers(pending_offers, current)
@@ -706,26 +707,34 @@ def desktop_screen(
         for offer in pending_offers
     )
     if current:
-        max_panel_height = height - panel_top - 40 * scale
-        panel_height = min(
-            max_panel_height,
-            _estimated_details_panel_height(
-                scale,
-                current,
-                other_offers,
-                compact=False,
-                detail_value_width=panel_width - 218 * scale,
-            ),
+        estimated_height = _estimated_details_panel_height(
+            scale,
+            current,
+            other_offers,
+            compact=False,
+            detail_value_width=panel_width - 218 * scale,
         )
+        if compact_landscape:
+            panel_height = min(height - 24 * scale, estimated_height)
+            panel_top = (height - panel_height) / 2
+        else:
+            max_panel_height = height - panel_top - 40 * scale
+            panel_height = min(max_panel_height, estimated_height)
     else:
         panel_height = min(320 * scale, height - 150 * scale)
-        panel_top = max(118 * scale, (height + 100 * scale - panel_height) / 2)
+        if compact_landscape:
+            panel_top = (height - panel_height) / 2
+        else:
+            panel_top = max(118 * scale, (height + 100 * scale - panel_height) / 2)
     panel_left = (width - panel_width) / 2
     panel_controls: list[ft.Control] = [
         ft.Row(
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             controls=[
-                _screen_heading(scale),
+                ft.Container(
+                    padding=ft.Padding.only(top=5 * scale),
+                    content=_screen_heading(scale),
+                ),
                 ft.Container(
                     on_click=on_back,
                     padding=8 * scale,
@@ -765,12 +774,15 @@ def desktop_screen(
         border_radius=32 * scale,
         blur=ft.Blur(13 * scale, 13 * scale),
         clip_behavior=ft.ClipBehavior.HARD_EDGE,
-        padding=20 * scale,
+        padding=(12 if compact_landscape else 20) * scale,
         content=ft.Column(
             expand=True,
             scroll=ft.ScrollMode.AUTO,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-            spacing=12 * scale,
+            alignment=ft.MainAxisAlignment.CENTER
+            if compact_landscape
+            else ft.MainAxisAlignment.START,
+            spacing=(8 if compact_landscape else 12) * scale,
             controls=panel_controls,
         ),
     )

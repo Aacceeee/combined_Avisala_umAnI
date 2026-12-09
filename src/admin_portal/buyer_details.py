@@ -579,7 +579,7 @@ def desktop_screen(
         width=content_width,
     )
     panel_width = min(content_width - 40 * scale, 1050 * scale)
-    panel_height = min(height - 145 * scale, 575 * scale)
+    panel_height = min(height - 145 * scale, 610 * scale)
     panel = ft.Container(
         left=(width - panel_width) / 2,
         top=116 * scale,

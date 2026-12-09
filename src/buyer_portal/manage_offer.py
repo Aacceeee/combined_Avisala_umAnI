@@ -178,7 +178,10 @@ def _form_card(
             values.get("payment_method", ""),
             lambda e: on_change("payment_method", e),
         ),
-        _field_label(scale, "Purchasing Requirements / Notes"),
+        ft.Container(
+            padding=ft.Padding.only(top=14 * scale),
+            content=_field_label(scale, "Purchasing Requirements / Notes"),
+        ),
         _input(
             scale,
             field_width,
