@@ -797,21 +797,12 @@ def main(
                     )
                 return
         else:
-            from farmer_portal import account_preview
-
-            preview_account = account_preview.find_account(buyer_identifier)
-            if preview_account is None or preview_account.role != "buyer":
-                operation_state["processing"] = False
-                common.show_feedback(
-                    page,
-                    "Password changes are unavailable for this preview account.",
-                )
-                return
-            if preview_account.password != current_password:
-                operation_state["processing"] = False
-                common.show_feedback(page, "Your current password is incorrect.")
-                return
-            preview_account.password = new_password
+            operation_state["processing"] = False
+            common.show_feedback(
+                page,
+                "Password changes are unavailable for preview accounts.",
+            )
+            return
 
         operation_state["processing"] = False
         password_state.update({"current": "", "new": "", "confirm": ""})
