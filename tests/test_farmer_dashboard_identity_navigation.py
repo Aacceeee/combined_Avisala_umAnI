@@ -57,6 +57,16 @@ class FakeSupabase:
             )
         )
 
+    def rpc(self, function_name: str, _arguments=None):
+        if function_name != "has_permission":
+            raise AssertionError(f"Unexpected RPC: {function_name}")
+
+        class FakeRpcQuery:
+            def execute(inner_self) -> SimpleNamespace:
+                return SimpleNamespace(data=True)
+
+        return FakeRpcQuery()
+
     def table(
         self, table_name: str
     ) -> FakeProfileQuery | FakeComparisonQuery:

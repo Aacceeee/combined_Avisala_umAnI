@@ -3,12 +3,18 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from decimal import Decimal, InvalidOperation
+import os
 from typing import Protocol
 
 from supabase import Client
 
 from audit_logging import record_permission_denial
 from admin_portal.data import AdminBuyer, PendingOffer
+from encryption_client import (
+    EncryptionServiceUnavailable,
+    get_authorized_contact_number,
+    update_authorized_contact_number,
+)
 
 
 class BuyerRepository(Protocol):
@@ -361,10 +367,29 @@ class SupabaseBuyerRepository:
         return self.manage_user_access("reset_password", user_id=user_id)
 
     def list_buyers(self) -> list[AdminBuyer]:
-        return [
+        buyers = [
             _map_admin_buyer(record)
             for record in self._list_admin_buyer_records()
         ]
+        if not os.getenv("UMANI_ENCRYPTION_SERVICE_URL", "").strip():
+            return buyers
+
+        authorized_buyers = []
+        for buyer in buyers:
+            if not buyer.buyer_profile_id:
+                authorized_buyers.append(replace(buyer, contact_number=""))
+                continue
+            try:
+                contact_number = get_authorized_contact_number(
+                    self._supabase,
+                    buyer.buyer_profile_id,
+                )
+            except (EncryptionServiceUnavailable, ValueError):
+                contact_number = ""
+            authorized_buyers.append(
+                replace(buyer, contact_number=contact_number)
+            )
+        return authorized_buyers
 
     def list_offers(self) -> list[PendingOffer]:
         return [
@@ -452,13 +477,26 @@ class SupabaseBuyerRepository:
         if not buyer_profile_id or updated.buyer_profile_id != buyer_profile_id:
             raise ValueError("A buyer profile ID is required to update buyer details.")
 
+        if os.getenv("UMANI_ENCRYPTION_SERVICE_URL", "").strip():
+            try:
+                update_authorized_contact_number(
+                    self._supabase,
+                    buyer_profile_id,
+                    updated.contact_number.strip(),
+                )
+            except (EncryptionServiceUnavailable, ValueError) as error:
+                raise RuntimeError(
+                    "The buyer contact number could not be encrypted."
+                ) from error
+
         values = {
             "business_name": updated.business_name.strip(),
             "business_type": updated.business_type.strip(),
             "address": updated.address.strip(),
-            "contact_number": updated.contact_number.strip(),
             "email": updated.email.strip(),
         }
+        if not os.getenv("UMANI_ENCRYPTION_SERVICE_URL", "").strip():
+            values["contact_number"] = updated.contact_number.strip()
         if not all(values.values()):
             raise ValueError("Complete all required buyer information.")
         email_parts = values["email"].rsplit("@", 1)

@@ -9,6 +9,8 @@ import logging
 from math import isfinite
 from weakref import WeakKeyDictionary
 
+from audit_logging import require_permission
+
 
 @dataclass(frozen=True)
 class ComparisonBuyerRecord:
@@ -493,6 +495,7 @@ def load_comparison_records(supabase) -> tuple[ComparisonRecord, ...]:
         return ()
 
     user_id = _authenticated_user_id(supabase)
+    require_permission(supabase, "farmer.comparison:read_own")
     extended_columns = (
         "id,crop,quantity_kg,location,created_at,top_buyer_id,"
         "top_buyer_name,distance_km,origin_latitude,origin_longitude,"
@@ -552,6 +555,11 @@ def save_comparison_record(
             "An authenticated Supabase client is required to save a comparison."
         )
     user_id = _authenticated_user_id(supabase)
+    require_permission(
+        supabase,
+        "farmer.comparison:create_own",
+        resource_id=user_id,
+    )
     try:
         quantity = Decimal(str(quantity_kg))
     except (InvalidOperation, TypeError, ValueError) as error:
@@ -616,7 +624,7 @@ def save_comparison_record(
                 "description": item.description,
                 "status": item.status,
                 "last_confirmed": item.last_confirmed,
-                "phone_number": item.phone_number,
+                "phone_number": "",
                 "business_type": item.business_type,
                 "requirements": item.requirements,
                 "rank": item.rank,
@@ -678,3 +686,78 @@ def save_comparison_record(
             type(error).__name__,
         )
     return saved_record
+
+
+def update_comparison_record(
+    supabase,
+    comparison_id: str,
+    *,
+    quantity_kg: object,
+    location: str | None,
+) -> None:
+    if supabase is None:
+        raise ComparisonRecordSaveError(
+            "An authenticated Supabase client is required to update a comparison."
+        )
+    if not isinstance(comparison_id, str) or not comparison_id.strip():
+        raise ComparisonRecordSaveError("A comparison ID is required.")
+    try:
+        quantity = Decimal(str(quantity_kg))
+    except (InvalidOperation, TypeError, ValueError) as error:
+        raise ComparisonRecordSaveError(
+            "The comparison quantity is invalid."
+        ) from error
+    if not quantity.is_finite() or quantity <= 0:
+        raise ComparisonRecordSaveError("The comparison quantity is invalid.")
+    normalized_location = location.strip() if isinstance(location, str) else ""
+    if len(normalized_location) > 500:
+        raise ComparisonRecordSaveError("The comparison location is too long.")
+
+    _authenticated_user_id(supabase)
+    require_permission(
+        supabase,
+        "farmer.comparison:update_own",
+        resource_id=comparison_id,
+    )
+    try:
+        result = supabase.rpc(
+            "update_farmer_comparison",
+            {
+                "target_comparison_id": comparison_id,
+                "new_quantity_kg": str(quantity),
+                "new_location": normalized_location,
+            },
+        ).execute()
+    except Exception as error:
+        raise ComparisonRecordSaveError(
+            "Unable to update the owned comparison."
+        ) from error
+    if getattr(result, "data", None) != comparison_id:
+        raise ComparisonRecordSaveError(
+            "The database did not confirm the comparison update."
+        )
+
+
+def delete_comparison_record(supabase, comparison_id: str) -> None:
+    if supabase is None:
+        raise ComparisonRecordSaveError(
+            "An authenticated Supabase client is required to delete a comparison."
+        )
+    if not isinstance(comparison_id, str) or not comparison_id.strip():
+        raise ComparisonRecordSaveError("A comparison ID is required.")
+
+    _authenticated_user_id(supabase)
+    require_permission(
+        supabase,
+        "farmer.comparison:delete_own",
+        resource_id=comparison_id,
+    )
+    try:
+        supabase.rpc(
+            "delete_farmer_comparison",
+            {"target_comparison_id": comparison_id},
+        ).execute()
+    except Exception as error:
+        raise ComparisonRecordSaveError(
+            "Unable to delete the owned comparison."
+        ) from error

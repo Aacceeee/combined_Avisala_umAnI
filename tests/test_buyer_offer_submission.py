@@ -57,8 +57,17 @@ class FakeSupabase:
     def __init__(self, *, fail: bool = False) -> None:
         self.fail = fail
         self.calls = []
+        self.permission_calls = []
 
     def rpc(self, name: str, arguments: dict):
+        if name == "has_permission":
+            self.permission_calls.append((name, arguments))
+
+            class PermissionQuery:
+                def execute(inner_self):
+                    return SimpleNamespace(data=True)
+
+            return PermissionQuery()
         self.calls.append((name, arguments))
 
         class FakeQuery:
@@ -133,6 +142,10 @@ class FakeBuyerOfferQuery:
         self.operations.append(("eq", column, value))
         return self
 
+    def is_(self, column: str, value: str):
+        self.operations.append(("is", column, value))
+        return self
+
     def maybe_single(self):
         self.operations.append(("maybe_single",))
         return self
@@ -163,6 +176,24 @@ class FakeSupabaseForLogin:
             )
         )
         self.queries = []
+        self.rpc_calls = []
+
+    def rpc(self, name: str, arguments=None):
+        self.rpc_calls.append((name, arguments))
+
+        class FakeRpcQuery:
+            def execute(inner_self):
+                if name == "current_user_access_status":
+                    return SimpleNamespace(
+                        data=[{"role_key": "buyer", "is_active": True}]
+                    )
+                if name == "has_permission":
+                    return SimpleNamespace(data=True)
+                if name == "revoke_current_auth_session":
+                    return SimpleNamespace(data=True)
+                return SimpleNamespace(data=None)
+
+        return FakeRpcQuery()
 
     def table(self, name: str):
         if name == "profiles":
@@ -516,8 +547,18 @@ def test_buyer_login_with_no_offer_succeeds(monkeypatch) -> None:
     assert len(error_dialogs) == 0, f"Login should succeed for buyer with no offer, but got error: {_dialog_text(page)}"
 
 
+@pytest.mark.parametrize(
+    ("initial_status", "expected_permission"),
+    [
+        ("Not Submitted", "buyer.offer:create_own"),
+        ("Verified", "buyer.offer:update_own"),
+    ],
+)
 def test_live_submission_calls_rpc_and_updates_ui_from_successful_request(
-    monkeypatch, offer_flow
+    monkeypatch,
+    offer_flow,
+    initial_status: str,
+    expected_permission: str,
 ) -> None:
     supabase = FakeSupabase()
     preview_writes = []
@@ -532,10 +573,25 @@ def test_live_submission_calls_rpc_and_updates_ui_from_successful_request(
         lambda *_args: pytest.fail("Live mode must not read preview offers"),
     )
     page = FakePage()
+    initial_buyer = (
+        _buyer()
+        if initial_status == "Not Submitted"
+        else _buyer_with_offer(
+            dashboard.PurchasingOffer(
+                buying_price="₱55.00 / kg",
+                accepted_quantity="Up to 2,050 kg",
+                payment_method="Bank transfer",
+                requirements="Existing requirements",
+                status=initial_status,
+                status_note="",
+                last_updated="",
+            )
+        )
+    )
     login.main(
         page,
         initial_view="offer",
-        initial_buyer=_buyer(),
+        initial_buyer=initial_buyer,
         supabase=supabase,
     )
     form = offer_flow["offer_forms"][-1]
@@ -557,6 +613,12 @@ def test_live_submission_calls_rpc_and_updates_ui_from_successful_request(
                 "new_payment_method": "Bank transfer",
                 "new_requirements": "Clean and dry palay",
             },
+        )
+    ]
+    assert supabase.permission_calls == [
+        (
+            "has_permission",
+            {"target_permission_key": expected_permission},
         )
     ]
     assert preview_writes == []

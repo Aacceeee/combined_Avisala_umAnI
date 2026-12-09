@@ -13,6 +13,8 @@ dependencies = [
     "supabase==2.34.1",
     "python-dotenv==1.2.4",
     "httpx==0.28.1",
+    "cryptography==44.0.3",
+    "psycopg[binary]==3.2.10",
 ]
 
 [tool.setuptools]
@@ -20,6 +22,9 @@ package-dir = {"" = "src"}
 py-modules = [
     "app_metadata",
     "authentication",
+    "data_protection",
+    "encryption_client",
+    "encryption_service",
     "error_handling",
     "main",
     "password_recovery",

@@ -2,9 +2,10 @@
 
 ## Scope and evidence standard
 
-This report covers G1–G8. G1–G4 are the previously implemented baseline;
-G5–G8 are implemented locally in source and a prepared migration. No migration
-or Edge Function has been deployed.
+This report covers G1–G8, including the S4/S5 resource-permission and
+protected-resource work. G1–G4 are the previously implemented baseline;
+G5–G8 and the S4/S5 changes are implemented locally in source and prepared
+migrations. No migration or Edge Function has been deployed.
 
 The migration described below is prepared locally and has **not** been applied
 to the original or staging Supabase project. Because the hosted schema, policies,
@@ -17,12 +18,16 @@ marked PASS based only on application code or a proposed migration.
 |---|---|---|
 | G1 — Password storage | **PARTIAL** | `src/main.py` uses shared Supabase Auth sign-in and signup APIs; preview identities do not store passwords or implement local verification. Local config and `src/validation.py` require at least 12 characters, lowercase/uppercase letters, digits, a supported symbol, and no more than 72 UTF-8 bytes. Supabase Auth handles password hashing. Leaked/common-password blocking uses Supabase's HaveIBeenPwned protection, which is available on Pro and above; this project is on Free, and no supported local-config property enables it. No plaintext-password lookup or local substitute is used. |
 | G2 — Login handling | **PARTIAL** | `src/authentication.py` uses the exact generic message for nonexistent emails, incorrect passwords, unconfirmed emails, and inactive accounts; the shared login also uses it for inactive Buyer profiles. `supabase/config.jsonc` configures Auth throttling at 30 sign-in/sign-up requests per IP per 5-minute interval. Per-account lockout is not implemented: Free-plan managed Auth provides no trusted failed-password hook, and the client-reported failure-audit RPC cannot enforce it. |
-| G3 — Session or token | **PARTIAL** | `supabase/config.jsonc` sets a one-hour signed Supabase JWT expiry and refresh-token rotation; the JWT user identity is the Supabase `sub` claim. Logout first calls the no-argument `revoke_current_auth_session()` RPC, which stores the user/session IDs and JWT expiry taken from signed claims, then calls Supabase Auth local sign-out to clear local state and revoke the refresh session. The new `20261212000000_implement_g3_session_management.sql` makes `has_active_account()` deny a revoked session and use the database-backed current account status; `has_permission()` continues to read current roles/permissions from tables. Supabase cannot revoke an already-issued access JWT at the Auth layer, so immediate replay denial depends on this migration being applied and the database policies/RPCs being in force. It remains unapplied and was not tested against a live database; hosted behavior is therefore unverified. |
-| G4 — Roles and permissions as data | **PARTIAL** | `supabase/migrations/20261210000000_add_rbac_g1_g4.sql` defines `roles`, `permissions`, `user_roles`, `role_permissions`, permission helpers, an Auditor read endpoint, audit logging, and RLS/trigger enforcement. `auth.users` remains the identity source; there is no duplicate authentication or public `users` table. Static migration-contract tests verify four role records, at least 12 permissions, and Auditor read-only assignments. The database objects and behavior are not verified in a running database because the migration was not applied. |
-| G5 — Server-side enforcement | **PARTIAL** | `supabase/migrations/20261211000000_implement_rbac_g5_g7.sql` makes `has_permission()` active-account-aware and guards the five existing RPCs without changing their signatures, result shapes, or accepted offer-review statuses. Sensitive Admin permissions additionally require a signed password-authentication AMR timestamp no older than five minutes. Edge Functions verify the same signed claim before service-role operations. The migration and Edge Functions remain undeployed; direct database authorization was not exercised. |
+| G3 — Session or token | **PARTIAL** | `supabase/config.jsonc` sets a one-hour signed Supabase JWT expiry and refresh-token rotation; the JWT user identity is the Supabase `sub` claim. Logout first calls the no-argument `revoke_current_auth_session()` RPC, which stores the user/session IDs and JWT expiry taken from signed claims, then calls Supabase Auth local sign-out to clear local state and revoke the refresh session. The migration now requires the G1 and G5 login/audit dependencies before applying. It makes `has_active_account()` deny a revoked session and use the database-backed current account status; `has_permission()` continues to read current roles/permissions from tables. Supabase cannot revoke an already-issued access JWT at the Auth layer, so immediate replay denial depends on this migration being applied and the database policies/RPCs being in force. It remains unapplied and was not tested against a live database; hosted behavior is therefore unverified. |
+| G4 — Roles and permissions as data | **PARTIAL** | `supabase/migrations/20261210000000_add_rbac_g1_g4.sql` defines `roles`, `permissions`, `user_roles`, `role_permissions`, permission helpers, an Auditor read endpoint, audit logging, and RLS/trigger enforcement. The backfill now aborts rather than silently skipping profiles without an Auth account or recognized role. `auth.users` remains the identity source; there is no duplicate authentication or public `users` table. Static migration-contract tests verify four role records, at least 12 permissions, and Auditor read-only assignments. The database objects and behavior are not verified in a running database because the migration was not applied. |
+| G5 — Server-side enforcement | **PARTIAL** | `supabase/migrations/20261211000000_implement_rbac_g5_g7.sql` makes `has_permission()` active-account-aware and guards the five existing RPCs without changing their signatures, result shapes, or accepted offer-review statuses. Admin policies are safe to recreate, and SECURITY DEFINER RPC execution is explicitly restricted to intended roles. Sensitive Admin permissions additionally require a signed password-authentication AMR timestamp no older than five minutes. Edge Functions verify the same signed claim before service-role operations. The migration and Edge Functions remain undeployed; direct database authorization was not exercised. |
 | G6 — Admin safeguards | **PARTIAL** | The successor migration adds permission-checked account listing, invitation finalization, role assignment/revocation, activation/deactivation, and a dedicated password-reset permission. Admin password-reset requests use Supabase Auth and redirect to a loopback callback on the user's Windows device; the callback verifies the recovery session and applies a validated password through Supabase Auth. Self-target role changes are denied; Admin changes serialize on the Admin role row and protect the last active Admin. Runtime/database enforcement and hosted Auth redirect allowlisting remain unverified because the migration and Edge Function are not deployed and hosted settings were not changed. |
 | G7 — Audit trail | **PARTIAL** | The migration adds redacted `audit_events`, audit triggers, login success/failure RPCs, permission-denial recording, and Auditor access to authentication/authorization events. Edge service-role writes explicitly record the verified caller. Failed-login identifiers are client-reported; arbitrary direct RPC failures cannot persist an audit row in the same transaction that raises. Database behavior and deployment remain unverified. |
 | G8 — Automated tests | **PARTIAL** | Static role-permission matrix and direct-RPC contract tests cover every seeded role/permission pair, guard clauses, Edge permission gates, self-escalation, last-Admin safeguards, and recent-auth requirements. Deno unit tests cover AMR timestamp acceptance, expiry, denial, and audit recording; Python tests cover reauthentication success/failure and Admin UI gating. These are source-contract and mocked/UI tests, not live database authorization tests. Supabase CLI and `psql` are unavailable locally. |
+| S4 — Role/resource permissions | **PARTIAL** | The local `20261215000000_implement_s4_s5_resource_crud.sql` migration requires G1, G5, and G3 dependencies, converts stored permission keys to `resource:action`, retains compatibility for existing dotted callers, and adds grants for comparison updates, Buyer-profile deactivation, and Buyer-offer creation, version updates, and archival. Direct offer RPC execution is restricted to intended roles. The original four-role matrix and active-account/current-database checks are preserved. The migration is unapplied, so hosted permissions remain unverified. |
+| S5 — Protected-resource CRUD | **PARTIAL** | Local service checks and database RPC/RLS/trigger enforcement cover Farmer comparisons, Buyer profiles, and Buyer offers. Comparison deletion is physical, owner-only, and preserves result-row cascade; Buyer-profile deletion deactivates the profile; Buyer-offer deletion archives the current offer. Offer review rejects self-approval, and Auditor writes remain blocked. Static/mocked tests pass locally, but the migration and hosted database enforcement are not deployed or live-tested. |
+| S6 — Tamper-evident audit | **PARTIAL** | A prepared PostgreSQL migration adds centralized HMAC chain fields, HMAC-SHA256 append support, trigger integration, sequence checking, and read-only Auditor access. A standalone verifier and tests cover valid/modified/deleted/reordered/invalid-HMAC chains. Vault signing secret provisioning and live database verification remain required. |
+| S7 — Data protection | **PARTIAL** | The project has Fernet helpers, a standalone Python encryption service, buyer-contact ciphertext RPCs, comparison snapshot redaction, masking helpers, and a migration utility. The migrations are unapplied and the Python service is not deployed. Fernet key provisioning and live workflow verification remain required. |
 
 ## S2 remaining requirements
 
@@ -124,12 +129,14 @@ policies, and mutation triggers.
 
 | Role | Granted permissions |
 |---|---|
-| Farmer | `farmer.profile.create_own`, `farmer.profile.read_own`, `farmer.profile.update_own`, `farmer.comparison.create_own`, `farmer.comparison.read_own`, `farmer.comparison.delete_own`, `marketplace.buyer.read`, `marketplace.offer.read`, `account.profile.read_own` |
-| Buyer | `buyer.profile.create_own`, `buyer.profile.read_own`, `buyer.profile.update_own`, `buyer.offer.read_own`, `buyer.offer.submit_own`, `buyer.offer.update_own`, `account.profile.read_own` |
-| Admin | The six existing buyer/offer permissions plus `account.profile.read_own`, `admin.user_profiles.read`, `admin.farmer_records.read`, `admin.comparisons.read`, `admin.users.read`, `admin.users.create`, `admin.users.set_active`, `admin.users.reset_password`, `admin.roles.assign`, and `admin.roles.revoke` |
-| Auditor | `audit.farmer_records.read`, `audit.buyer_records.read`, `audit.buyer_offers.read`, `audit.comparisons.read`, `audit.logs.read`, `account.profile.read_own` |
+| Farmer | `farmer.profile:create_own`, `farmer.profile:read_own`, `farmer.profile:update_own`, `farmer.comparison:create_own`, `farmer.comparison:read_own`, `farmer.comparison:update_own`, `farmer.comparison:delete_own`, `marketplace.buyer:read`, `marketplace.offer:read`, `account.profile:read_own` |
+| Buyer | `buyer.profile:create_own`, `buyer.profile:read_own`, `buyer.profile:update_own`, `buyer.profile:delete_own`, `buyer.offer:read_own`, `buyer.offer:submit_own`, `buyer.offer:create_own`, `buyer.offer:update_own`, `buyer.offer:delete_own`, `account.profile:read_own` |
+| Admin | The six existing buyer/offer permissions plus `account.profile:read_own`, `admin.user_profiles:read`, `admin.farmer_records:read`, `admin.comparisons:read`, `admin.users:read`, `admin.users:create`, `admin.users:set_active`, `admin.users:reset_password`, `admin.roles:assign`, and `admin.roles:revoke` |
+| Auditor | `audit.farmer_records:read`, `audit.buyer_records:read`, `audit.buyer_offers:read`, `audit.comparisons:read`, `audit.logs:read`, `account.profile:read_own` |
 
-Together the migrations seed 35 permissions. Auditor receives no write, approval, rejection, activation, deactivation, role
+The prepared S4/S5 migration converts all 35 existing keys and adds five
+resource-specific permissions, for 40 total after it is applied. Auditor
+receives no write, approval, rejection, activation, deactivation, role
 assignment/revocation, or settings permissions. `user_roles` and
 `role_permissions` are not directly writable by `anon` or `authenticated`.
 Auditor's application route in `src/auditor_portal/dashboard.py` contains read
@@ -181,6 +188,22 @@ record fields and audit logs; it does not offer a mutation operation.
 - Does not add broad authenticated table grants or expose audit-table writes
   to application clients.
 
+`supabase/migrations/20261215000000_implement_s4_s5_resource_crud.sql`:
+
+- Migrates each stored dotted key to `resource:action` and transfers its role
+  grants atomically, while the central database permission helper continues to
+  normalize legacy dotted callers.
+- Adds the missing Farmer comparison update, Buyer-profile self-deactivation,
+  and Buyer-offer create/update/archive permission grants.
+- Adds owner-scoped comparison update/delete, Buyer profile deactivation, and
+  Buyer offer archival RPCs; comparison deletes retain the database cascade.
+- Enforces the Buyer offer archive state, hides archived offers from
+  marketplace reads, preserves Auditor write denial, and blocks an Admin from
+  reviewing an offer they own.
+- Revises offer submission to create versioned rows under the proper
+  create/update permission. The migration is local only and must be reviewed
+  and applied before these database protections are active.
+
 Edge and application changes:
 
 - `supabase/functions/_shared/rbac.ts` centralizes Edge permission checks and
@@ -222,6 +245,11 @@ Relevant source:
 - `supabase/functions/geocode-farmer-location/index.ts`
 - `src/audit_logging.py`
 - `src/admin_portal/user_management.py`
+- `src/farmer_portal/comparison_records.py`
+- `src/farmer_portal/comparison_history.py`
+- `src/farmer_portal/buyer_repository.py`
+- `src/buyer_portal/resource_service.py`
+- `src/buyer_portal/login.py`
 
 Tests added or updated:
 
@@ -243,22 +271,33 @@ Tests added or updated:
   that same endpoint.
 - `tests/test_buyer_geocoding_workflow.py` verifies the Admin geocoding
   function uses the central RBAC permission gate.
+- `tests/test_comparison_records.py` checks permission gating and owner-scoped
+  comparison update/delete RPC calls.
+- `tests/test_buyer_resource_service.py` checks Buyer profile/offer read,
+  update, deactivation, archival, and fail-closed permission behavior.
+- `tests/test_buyer_offer_submission.py` and
+  `tests/test_farmer_buyer_repository.py` cover permission preflights on offer
+  submission and Farmer marketplace reads.
 
 Validation results:
 
-- `pytest tests/test_admin_buyer_live_mode.py tests/test_supabase_buyer_repository.py tests/test_rbac_migration_contract.py`
-  — **81 passed**.
-- `pytest` — **913 passed, 2 skipped**.
-- `ruff check src\admin_portal\buyer_repository.py src\admin_portal\login.py src\admin_portal\user_management.py tests\test_admin_buyer_live_mode.py tests\test_rbac_migration_contract.py tests\test_supabase_buyer_repository.py`
-  — **passed**.
+- `python -m pytest tests\test_rbac_migration_contract.py -q`
+  — **34 passed**. Includes static checks for profile backfill guards,
+  G5 policy idempotency, RPC execution grants, and migration ordering.
+- `python -m pytest -q` — **1000 passed, 3 skipped**.
+- `pytest -q tests/test_rbac_migration_contract.py tests/test_comparison_records.py tests/test_buyer_resource_service.py tests/test_buyer_offer_submission.py tests/test_farmer_buyer_repository.py`
+  — **91 passed**.
+- Ruff on all changed Python source and test files — **passed**.
 - `python -m compileall -q src tests` — **passed**.
 - `git diff --check` — **passed**.
+- `deno check --cached-only --config supabase\functions\geocode-buyer-address\deno.json supabase\functions\audit-permission-denial\index.ts`
+  — **passed**.
 - `deno check --cached-only --config supabase\functions\geocode-buyer-address\deno.json supabase\functions\_shared\rbac.ts supabase\functions\admin-user-management\index.ts supabase\functions\audit-permission-denial\index.ts supabase\functions\admin-update-buyer\index.ts supabase\functions\admin-retry-buyer-geocoding\index.ts supabase\functions\geocode-buyer-address\index.ts supabase\functions\geocode-farmer-location\index.ts`
   — **passed**. No dependencies were installed.
 - `deno test --cached-only --config supabase\functions\geocode-buyer-address\deno.json supabase\functions\_shared\rbac_test.ts`
   — **4 passed**.
 
-The Supabase migration was not executed or linted against a database: the
+The S4/S5 migration was not executed or linted against a database: the
 Supabase CLI and `psql` are not available in this environment, and applying it
 to a Supabase project was explicitly prohibited.
 

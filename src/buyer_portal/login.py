@@ -24,8 +24,9 @@ if __package__ in (None, ""):
 
 import flet as ft
 from supabase_functions.errors import FunctionsHttpError
-from audit_logging import record_permission_denial
+from audit_logging import record_permission_denial, require_permission
 from buyer_portal import common
+from buyer_portal import resource_service
 import validation
 import error_handling
 
@@ -741,6 +742,16 @@ def main(
         )
         if supabase is not None:
             try:
+                offer_permission = (
+                    "buyer.offer:create_own"
+                    if buyer.offer.status.casefold() == "not submitted"
+                    else "buyer.offer:update_own"
+                )
+                require_permission(
+                    supabase,
+                    offer_permission,
+                    resource_id=buyer_identifier or None,
+                )
                 response = supabase.rpc(
                     "submit_buyer_offer",
                     {
@@ -769,7 +780,7 @@ def main(
                 ):
                     record_permission_denial(
                         supabase,
-                        "buyer.offer.submit_own",
+                        offer_permission,
                         "buyer_offers",
                         buyer_identifier or None,
                     )
@@ -872,27 +883,14 @@ def main(
                 if not isinstance(user_id, str) or not user_id:
                     raise RuntimeError("No authenticated buyer is available.")
 
-                update_response = (
-                    supabase.table("buyer_profiles")
-                    .update(
-                        {
-                            "business_name": new_values["business_name"],
-                            "business_type": new_values["business_type"],
-                            "address": new_values["location"],
-                            "contact_number": new_values["contact_number"],
-                        }
-                    )
-                    .eq("user_id", user_id)
-                    .select("user_id")
-                    .maybe_single()
-                    .execute()
+                resource_service.update_own_profile(
+                    supabase,
+                    user_id,
+                    business_name=new_values["business_name"],
+                    business_type=new_values["business_type"],
+                    address=new_values["location"],
+                    contact_number=new_values["contact_number"],
                 )
-                updated_profile = getattr(update_response, "data", None)
-                if (
-                    not isinstance(updated_profile, dict)
-                    or updated_profile.get("user_id") != user_id
-                ):
-                    raise RuntimeError("The buyer profile was not updated.")
             except Exception as error:
                 operation_state["processing"] = False
                 error_handling.handle_database_error(

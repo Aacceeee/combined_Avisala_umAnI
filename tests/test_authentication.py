@@ -47,7 +47,17 @@ class FakeAuthError(Exception):
 
 
 class FakeSupabase:
-    def __init__(self, *, role="farmer", active=True, auth_error=None) -> None:
+    def __init__(
+        self,
+        *,
+        role="farmer",
+        active=True,
+        auth_error=None,
+        locked=False,
+        retry_after_seconds=0,
+        lock_after_failure=False,
+        clear_login_lockout=True,
+    ) -> None:
         self.events = []
         self.auth = FakeAuth(
             response=SimpleNamespace(
@@ -60,6 +70,10 @@ class FakeSupabase:
         self.active = active
         self.rpc_calls = []
         self.revoke_error = None
+        self.locked = locked
+        self.retry_after_seconds = retry_after_seconds
+        self.lock_after_failure = lock_after_failure
+        self.clear_login_lockout_result = clear_login_lockout
 
     def rpc(self, name, parameters=None):
         self.rpc_calls.append((name, parameters))
@@ -68,6 +82,22 @@ class FakeSupabase:
             raise self.revoke_error
         if name == "revoke_current_auth_session":
             result = SimpleNamespace(data=True)
+        elif name == "login_lock_status":
+            result = SimpleNamespace(
+                data=[
+                    {
+                        "is_locked": self.locked,
+                        "retry_after_seconds": self.retry_after_seconds,
+                    }
+                ]
+            )
+        elif name == "clear_login_lockout":
+            result = SimpleNamespace(data=self.clear_login_lockout_result)
+        elif name == "record_login_failure_and_lock":
+            if self.lock_after_failure:
+                self.locked = True
+                self.retry_after_seconds = 900
+            result = SimpleNamespace(data=None)
         elif name == "current_user_access_status":
             result = SimpleNamespace(
                 data=[{"role_key": self.role, "is_active": self.active}]
@@ -96,9 +126,43 @@ def test_unknown_user_and_wrong_password_share_the_same_message(code, message) -
         "password": "wrong-password",
     }
     assert supabase.rpc_calls == [
-        ("record_login_failure", {"target_identifier": "person@example.com"})
+        ("login_lock_status", {"target_identifier": "person@example.com"}),
+        (
+            "record_login_failure_and_lock",
+            {"target_identifier": "person@example.com"},
+        ),
+        ("login_lock_status", {"target_identifier": "person@example.com"}),
     ]
     assert "wrong-password" not in repr(supabase.rpc_calls)
+
+
+def test_locked_account_is_rejected_before_password_auth() -> None:
+    supabase = FakeSupabase(locked=True, retry_after_seconds=90)
+
+    with pytest.raises(AuthenticationError) as raised:
+        authenticate_user(supabase, "person@example.com", "valid-password")
+
+    assert raised.value.user_message == (
+        "Too many incorrect sign-in attempts. Please wait 2 minutes before trying again."
+    )
+    assert supabase.auth.sign_in_payload is None
+    assert supabase.rpc_calls == [
+        ("login_lock_status", {"target_identifier": "person@example.com"})
+    ]
+
+
+def test_fifth_failed_attempt_reports_the_new_account_lockout() -> None:
+    supabase = FakeSupabase(
+        auth_error=FakeAuthError("invalid_credentials", "Invalid login credentials"),
+        lock_after_failure=True,
+    )
+
+    with pytest.raises(AuthenticationError) as raised:
+        authenticate_user(supabase, "person@example.com", "wrong-password")
+
+    assert raised.value.user_message == (
+        "Too many incorrect sign-in attempts. Please wait 15 minutes before trying again."
+    )
 
 
 def test_unconfirmed_email_uses_the_generic_login_failure_message() -> None:
@@ -121,6 +185,8 @@ def test_successful_login_uses_supabase_role_status() -> None:
     assert account.role == "auditor"
     assert supabase.auth.sign_out_options == []
     assert supabase.rpc_calls == [
+        ("login_lock_status", {"target_identifier": "audit@example.com"}),
+        ("clear_login_lockout", None),
         ("record_login_success", {}),
         ("current_user_access_status", None),
     ]

@@ -114,9 +114,6 @@ export default {
       ? payload.business_type.trim()
       : "";
     const address = requiredText(payload.address) ? payload.address.trim() : "";
-    const contactNumber = requiredText(payload.contact_number)
-      ? payload.contact_number.trim()
-      : "";
     const email = requiredText(payload.email) ? payload.email.trim() : "";
 
     if (
@@ -126,8 +123,6 @@ export default {
       !BUSINESS_TYPES.includes(businessType) ||
       !address ||
       address.length > 500 ||
-      !contactNumber ||
-      contactNumber.length > 32 ||
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
       email.length > 320
     ) {
@@ -209,7 +204,6 @@ export default {
         business_name: businessName,
         business_type: businessType,
         address,
-        contact_number: contactNumber,
       })
       .eq("id", buyerProfileId)
       .select("id")
@@ -272,7 +266,6 @@ export default {
             "business_name",
             "business_type",
             "address",
-            "contact_number",
             ...(emailChanged ? ["account_email"] : []),
           ],
         },

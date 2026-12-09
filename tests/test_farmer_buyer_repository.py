@@ -49,6 +49,16 @@ class FakeSupabase:
         self.error_table = error_table
         self.queries = []
 
+    def rpc(self, function_name, _arguments=None):
+        if function_name != "has_permission":
+            raise AssertionError(f"Unexpected RPC {function_name!r}")
+
+        class FakeRpcQuery:
+            def execute(inner_self):
+                return SimpleNamespace(data=True)
+
+        return FakeRpcQuery()
+
     def table(self, table_name):
         return FakeQuery(
             table_name,
@@ -156,7 +166,7 @@ def test_maps_only_verified_current_offers_for_active_verified_buyers():
     buyer = buyers[0]
     assert buyer.name == "Current Rice Buyer"
     assert buyer.location == "Town A"
-    assert buyer.phone_number == "09170000001"
+    assert buyer.phone_number == ""
     assert buyer.price == "₱23.50 / kg"
     assert buyer.accepted_quantity == "Up to 1,500 kg"
     assert buyer.payment == "Bank transfer"
@@ -183,7 +193,7 @@ def test_maps_only_verified_current_offers_for_active_verified_buyers():
     assert profile_query.table_name == "buyer_profiles"
     assert profile_query.operations[0] == (
         "select",
-        "id,business_name,business_type,address,contact_number,"
+        "id,business_name,business_type,address,"
         "verification_status,is_active,latitude,longitude,geocoding_status",
     )
     assert ("eq", "verification_status", "Verified") in profile_query.operations
