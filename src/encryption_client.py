@@ -11,6 +11,32 @@ class EncryptionServiceUnavailable(RuntimeError):
     pass
 
 
+def ensure_encryption_service_available() -> None:
+    base_url = os.getenv("UMANI_ENCRYPTION_SERVICE_URL", "").strip().rstrip("/")
+    if not base_url:
+        raise EncryptionServiceUnavailable(
+            "The encryption service is not configured."
+        )
+
+    try:
+        request = Request(f"{base_url}/health", method="GET")
+        with urlopen(request, timeout=3) as response:
+            if getattr(response, "status", 200) != 200:
+                raise EncryptionServiceUnavailable(
+                    "The encryption service health check failed."
+                )
+            result = json.loads(response.read().decode("utf-8"))
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError) as error:
+        raise EncryptionServiceUnavailable(
+            "The encryption service is unavailable."
+        ) from error
+
+    if not isinstance(result, dict) or result.get("status") != "ok":
+        raise EncryptionServiceUnavailable(
+            "The encryption service health check failed."
+        )
+
+
 def _bearer_token(supabase: Any) -> str:
     try:
         session_response = supabase.auth.get_session()

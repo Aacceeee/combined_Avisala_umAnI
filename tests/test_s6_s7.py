@@ -21,6 +21,7 @@ from encryption_service import EncryptionService
 ROOT = Path(__file__).resolve().parents[1]
 S6_MIGRATION = ROOT / "supabase" / "migrations" / "20261216000000_s6_tamper_evident_audit.sql"
 S7_MIGRATION = ROOT / "supabase" / "migrations" / "20261217000000_s7_buyer_contact_data_protection.sql"
+PUBLIC_SIGNUP_MIGRATION = ROOT / "supabase" / "migrations" / "20261218000000_fix_public_signup_registration.sql"
 G1_MIGRATION = ROOT / "supabase" / "migrations" / "20261210000000_add_rbac_g1_g4.sql"
 G5_MIGRATION = ROOT / "supabase" / "migrations" / "20261211000000_implement_rbac_g5_g7.sql"
 
@@ -86,6 +87,34 @@ def test_s7_migration_encrypts_buyer_contact_and_removes_snapshot_phone() -> Non
     assert "'phone_number'" in sql
     assert "REVOKE SELECT" in sql
     assert "REVOKE UPDATE" in sql
+
+
+def test_public_signup_migration_allows_missing_optional_profile_fields() -> None:
+    sql = PUBLIC_SIGNUP_MIGRATION.read_text(encoding="utf-8")
+    trigger = sql.split(
+        "CREATE OR REPLACE FUNCTION public.handle_new_user()", 1
+    )[1]
+    farmer_branch = trigger.split(
+        "IF selected_role = 'farmer' THEN", 1
+    )[1].split("ELSIF selected_role = 'buyer' THEN", 1)[0]
+    buyer_branch = trigger.split(
+        "ELSIF selected_role = 'buyer' THEN", 1
+    )[1].split("END IF;", 1)[0]
+    buyer_insert = buyer_branch.split(
+        "INSERT INTO public.buyer_profiles", 1
+    )[1]
+
+    assert "ALTER COLUMN contact_number DROP NOT NULL" in sql
+    assert "ALTER COLUMN phone_number DROP NOT NULL" in sql
+    assert "ALTER COLUMN location DROP NOT NULL" in sql
+    assert "public.handle_new_user()" in sql
+    assert "phone_number" in farmer_branch
+    assert "location" in farmer_branch
+    assert "NEW.raw_user_meta_data ->> 'phone_number'" in farmer_branch
+    assert "NEW.raw_user_meta_data ->> 'location'" in farmer_branch
+    assert "contact_number" in buyer_insert
+    assert "NULL" in buyer_insert.split("VALUES", 1)[1]
+    assert "NEW.raw_user_meta_data ->> 'contact_number'" not in buyer_insert
 
 
 def test_fernet_round_trip_and_wrong_key() -> None:

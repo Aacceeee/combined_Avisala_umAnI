@@ -300,7 +300,12 @@ def main() -> None:
     service = EncryptionService()
     EncryptionRequestHandler.service = service
     host = os.getenv("UMANI_ENCRYPTION_SERVICE_HOST", "127.0.0.1")
-    port = int(os.getenv("UMANI_ENCRYPTION_SERVICE_PORT", "8766"))
+    port = int(
+        os.getenv(
+            "PORT",
+            os.getenv("UMANI_ENCRYPTION_SERVICE_PORT", "8766"),
+        )
+    )
     server = ThreadingHTTPServer((host, port), EncryptionRequestHandler)
     server.serve_forever()
 
