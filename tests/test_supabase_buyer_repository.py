@@ -2,7 +2,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from admin_portal.buyer_repository import SupabaseBuyerRepository
+from admin_portal.buyer_repository import (
+    SupabaseBuyerRepository,
+    UserAccessLoadError,
+)
 from admin_portal.data import AdminBuyer
 
 
@@ -44,6 +47,115 @@ def test_list_buyers_invokes_admin_list_buyers_rpc() -> None:
 
     client.rpc.assert_called_once_with("admin_list_buyers")
     client.rpc.return_value.execute.assert_called_once_with()
+
+
+def test_list_user_access_uses_permission_checked_management_function() -> None:
+    client = Mock()
+    client.functions.invoke.return_value = {
+        "status": "success",
+        "users": [{"user_id": "user-1", "role_keys": ["admin"]}],
+    }
+
+    users = SupabaseBuyerRepository(client).list_user_access()
+
+    assert users == [{"user_id": "user-1", "role_keys": ["admin"]}]
+    client.functions.invoke.assert_called_once_with(
+        "admin-user-management",
+        {"body": {"action": "list"}, "responseType": "json"},
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "expected_message"),
+    [
+        (404, "configured Supabase project returned HTTP 404"),
+        (403, "not authorized"),
+        (500, "admin_list_user_access is installed"),
+    ],
+)
+def test_list_user_access_reports_actionable_http_errors(
+    status: int,
+    expected_message: str,
+) -> None:
+    client = Mock()
+    error = RuntimeError("sensitive underlying response")
+    error.status = status
+    client.functions.invoke.side_effect = error
+
+    with pytest.raises(UserAccessLoadError, match=expected_message) as raised:
+        SupabaseBuyerRepository(client).list_user_access()
+
+    assert "sensitive underlying response" not in str(raised.value)
+    if status == 404:
+        assert "SUPABASE_URL" in str(raised.value)
+        assert "deployed there" in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("message", "expected_message"),
+    [
+        ("This action is not permitted.", "not authorized"),
+        (
+            "Unable to verify this account's permissions.",
+            "permission-check database functions",
+        ),
+        (
+            "User access records could not be loaded.",
+            "admin_list_user_access is installed",
+        ),
+    ],
+)
+def test_list_user_access_explains_known_service_failures(
+    message: str,
+    expected_message: str,
+) -> None:
+    client = Mock()
+    client.functions.invoke.return_value = {
+        "status": "failed",
+        "message": message,
+    }
+
+    with pytest.raises(UserAccessLoadError, match=expected_message):
+        SupabaseBuyerRepository(client).list_user_access()
+
+
+def test_list_user_access_rejects_malformed_records_without_suppressing_error() -> None:
+    client = Mock()
+    client.functions.invoke.return_value = {
+        "status": "success",
+        "users": [{"user_id": "user-1"}, "not-an-account"],
+    }
+
+    with pytest.raises(UserAccessLoadError, match="invalid account list"):
+        SupabaseBuyerRepository(client).list_user_access()
+
+
+def test_reset_user_password_uses_permission_checked_management_function() -> None:
+    client = Mock()
+    client.functions.invoke.return_value = {
+        "status": "success",
+        "message": "The password reset email was sent.",
+    }
+
+    result = SupabaseBuyerRepository(client).reset_user_password("user-1")
+
+    assert result["status"] == "success"
+    client.functions.invoke.assert_called_once_with(
+        "admin-user-management",
+        {
+            "body": {"action": "reset_password", "user_id": "user-1"},
+            "responseType": "json",
+        },
+    )
+
+
+def test_reset_user_password_requires_a_target_id() -> None:
+    client = Mock()
+
+    with pytest.raises(ValueError, match="user ID"):
+        SupabaseBuyerRepository(client).reset_user_password(" ")
+
+    client.functions.invoke.assert_not_called()
 
 
 def test_review_buyer_calls_rpc_with_profile_id_and_clears_approval_reason() -> None:

@@ -401,6 +401,8 @@ def mobile_screen(
     on_offers: Callable[[ft.ControlEvent], None] | None = None,
     on_view_all_buyers: Callable[[ft.ControlEvent], None] | None = None,
     on_view_all_offers: Callable[[ft.ControlEvent], None] | None = None,
+    on_manage_users: Callable[[ft.ControlEvent], None] | None = None,
+    show_manage_users: bool = False,
 ) -> ft.Stack:
     summary = compute_dashboard_summary(buyers)
     verified_buyers = sum(
@@ -483,15 +485,30 @@ def mobile_screen(
                             weight=ft.FontWeight.W_500,
                             style=common.text_shadow(scale),
                         ),
-                        ft.Container(
-                            alignment=ft.Alignment.CENTER_LEFT,
-                            content=_action_button(
-                                scale,
-                                "Review Pending Offers",
-                                ft.Icons.SEARCH,
-                                on_review_offers,
-                                width=FRAME_WIDTH * scale - 60 * scale,
-                            ),
+                        ft.Column(
+                            spacing=8 * scale,
+                            controls=[
+                                _action_button(
+                                    scale,
+                                    "Review Pending Offers",
+                                    ft.Icons.SEARCH,
+                                    on_review_offers,
+                                    width=FRAME_WIDTH * scale - 60 * scale,
+                                ),
+                                *(
+                                    [
+                                        _action_button(
+                                            scale,
+                                            "Manage Users",
+                                            ft.Icons.PEOPLE,
+                                            on_manage_users,
+                                            width=FRAME_WIDTH * scale - 60 * scale,
+                                        )
+                                    ]
+                                    if show_manage_users
+                                    else []
+                                ),
+                            ],
                         ),
                     ],
                 ),
@@ -582,6 +599,8 @@ def desktop_screen(
     on_offers: Callable[[ft.ControlEvent], None] | None = None,
     on_view_all_buyers: Callable[[ft.ControlEvent], None] | None = None,
     on_view_all_offers: Callable[[ft.ControlEvent], None] | None = None,
+    on_manage_users: Callable[[ft.ControlEvent], None] | None = None,
+    show_manage_users: bool = False,
 ) -> ft.Stack:
     summary = compute_dashboard_summary(buyers)
     scale = common.clamp(min(width / 1366, height / 900), 0.78, 1.15)
@@ -643,17 +662,28 @@ def desktop_screen(
                         weight=ft.FontWeight.W_600,
                         style=common.text_shadow(scale),
                     ),
-                    ft.Row(
-                        spacing=12 * scale,
+                    ft.Column(
+                        spacing=10 * scale,
                         controls=[
-                            ft.Container(
-                                expand=True,
-                                content=_action_button(
-                                    scale,
-                                    "Review Pending Offers",
-                                    ft.Icons.SEARCH,
-                                    on_review_offers,
-                                ),
+                            _action_button(
+                                scale,
+                                "Review Pending Offers",
+                                ft.Icons.SEARCH,
+                                on_review_offers,
+                                width=250 * scale,
+                            ),
+                            *(
+                                [
+                                    _action_button(
+                                        scale,
+                                        "Manage Users",
+                                        ft.Icons.PEOPLE,
+                                        on_manage_users,
+                                        width=250 * scale,
+                                    )
+                                ]
+                                if show_manage_users
+                                else []
                             ),
                         ],
                     ),

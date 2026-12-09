@@ -7,7 +7,7 @@ import flet as ft
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import sys
-from typing import Literal
+from typing import Any, Callable, Literal
 
 
 def _configure_logging() -> None:
@@ -580,7 +580,13 @@ def build_desktop_layout(width: float, height: float, on_get_started=None) -> ft
             ),
         ],
     )
-def main(page: ft.Page, *, start_view: str = "welcome") -> None:
+def main(
+    page: ft.Page,
+    *,
+    start_view: str = "welcome",
+    notice: str = "",
+    recovery_callback_factory: Callable[[Callable[[], Any]], Any] | None = None,
+) -> None:
     def _on_page_error(e):
         logging.getLogger(__name__).exception("Page error: %s", getattr(e, "data", e))
 
@@ -593,7 +599,6 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
     import validation
     from admin_portal import login as admin_app
     from admin_portal.buyer_repository import SupabaseBuyerRepository
-    from admin_portal.data import AdminBuyer
     from buyer_portal import login as buyer_app
     from buyer_portal import common as buyer_common
     from buyer_portal.dashboard import BuyerAccount, PurchasingOffer
@@ -601,7 +606,17 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
     from farmer_portal import register as farmer_register
     from buyer_portal import register as buyer_register
     from farmer_portal import account_preview
-    from farmer_portal import offer_preview
+    from authentication import (
+        INVALID_CREDENTIALS_MESSAGE,
+        AuthenticationError,
+        authenticate_user,
+        logout_user,
+    )
+    from password_recovery import (
+        RECOVERY_CALLBACK_URL,
+        start_application_recovery_server,
+    )
+    from supabase_client import get_supabase_client
 
     mobile_welcome_startup = start_view == "welcome"
     if mobile_welcome_startup:
@@ -621,22 +636,53 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
         "password_visible": False,
         "farmer_values": {key: "" for key in ("full_name", "email", "username", "password", "confirm_password")},
         "buyer_values": {key: "" for key in ("business_name", "business_type", "address", "full_name", "contact_number", "email", "username", "password", "confirm_password")},
-        "message": "",
+        "message": notice,
         "field_errors": {},
         "buyer_processing": False,
         "farmer_supabase": None,
+        "auth_client": None,
+        "recovery_callback_available": False,
         "farmer_location": None,
         "harvest_quantity_kg": None,
         "farmer_preference_message": "",
         "criteria_judgments": None,
         "payment_method_judgments": None,
     }
+    callback_factory = recovery_callback_factory
+    if callback_factory is None and isinstance(page, ft.Page):
+        callback_factory = start_application_recovery_server
+
+    def ensure_recovery_callback() -> None:
+        factory = callback_factory or start_application_recovery_server
+        factory(get_supabase_client)
+        state["recovery_callback_available"] = True
+
+    if callback_factory is not None:
+        try:
+            ensure_recovery_callback()
+        except (OSError, RuntimeError) as error:
+            logger.error(
+                "Could not start the local password-recovery callback (%s).",
+                type(error).__name__,
+            )
     root = ft.Stack(expand=True, clip_behavior=ft.ClipBehavior.NONE)
     page.add(root)
 
     def return_to_shared_login() -> None:
+        notice_text = ""
+        auth_client = state.get("auth_client")
+        if auth_client is not None:
+            try:
+                logout_user(auth_client)
+            except Exception:
+                logger.exception("Could not revoke the Supabase session during logout.")
+                notice_text = (
+                    "You are signed out on this device, but full server-side "
+                    "session revocation could not be confirmed."
+                )
+            state["auth_client"] = None
         page.clean()
-        main(page, start_view="login")
+        main(page, start_view="login", notice=notice_text)
 
     def enter_role(
         account=None,
@@ -648,104 +694,35 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
             role = account.role
         page.clean()
         if role == "admin":
-            if supabase is not None:
-                admin_app.main(
-                    page,
-                    initial_view="dashboard",
-                    repository=SupabaseBuyerRepository(supabase),
-                    on_shared_logout=return_to_shared_login,
-                )
-                return
-
-            registered = []
-            for item in account_preview.REGISTERED_BUYERS:
-                record = offer_preview.get_offer(item.identifier or item.email)
-                offer_status = "Inactive"
-                offer_price = accepted_quantity = payment_conditions = None
-                last_confirmation = offer_requirements = None
-                offer_submitted = record is not None
-                if record is not None:
-                    offer_status = (
-                        "Verified"
-                        if record.status == offer_preview.VERIFIED
-                        else "Needs Confirmation"
-                        if record.status == offer_preview.NEEDS_CONFIRMATION
-                        else "Pending"
-                    )
-                    offer_price = f"₱{float(record.buying_price):,.2f} / kg"
-                    accepted_quantity = (
-                        f"{int(record.accepted_quantity):,} kg"
-                    )
-                    payment_conditions = record.payment_method
-                    last_confirmation = record.last_updated
-                    offer_requirements = record.requirements
-                registered.append(
-                    AdminBuyer(
-                        business_name=item.business_name,
-                        business_type=item.business_type,
-                        active=True,
-                        offer_status=offer_status,
-                        address=item.address,
-                        contact_number=item.contact_number,
-                        email=item.email,
-                        buyer_verification_status=item.verification_status,
-                        buyer_verification_reason=item.verification_reason,
-                        offer_price=offer_price,
-                        accepted_quantity=accepted_quantity,
-                        payment_conditions=payment_conditions,
-                        last_confirmation=last_confirmation,
-                        offer_submitted=offer_submitted,
-                        account_identifier=item.identifier,
-                        offer_requirements=offer_requirements,
-                    )
-                )
-            admin_app.main(page, initial_view="dashboard", additional_buyers=registered,
-                           on_shared_logout=return_to_shared_login)
-        elif role == "buyer":
-            if isinstance(account, BuyerAccount):
-                buyer_app.main(page, initial_view="dashboard", initial_buyer=account,
-                               on_shared_logout=return_to_shared_login,
-                               supabase=supabase)
-                return
-            record = offer_preview.get_offer(account.identifier or account.email)
-            if record is None:
-                offer = PurchasingOffer(
-                    buying_price="Not submitted",
-                    accepted_quantity="Not submitted",
-                    payment_method="Not submitted",
-                    requirements="Not submitted",
-                    status=(
-                        "Not Submitted"
-                        if account.verification_status == account_preview.VERIFIED
-                        else "Pending Buyer Verification"
-                    ),
-                    status_note="",
-                    last_updated="",
-                )
-            else:
-                offer = PurchasingOffer(
-                    buying_price=f"₱{float(record.buying_price):,.2f} / kg",
-                    accepted_quantity=f"Up to {int(record.accepted_quantity):,} kg",
-                    payment_method=record.payment_method,
-                    requirements=record.requirements,
-                    status=record.status,
-                    status_note=record.status_note,
-                    last_updated=record.last_updated,
-                )
-            buyer_account = BuyerAccount(
-                business_name=account.business_name or "Buyer Account",
-                business_type=account.business_type or "Other",
-                location=account.address or "",
-                verification_status=account.verification_status,
-                verification_reason=account.verification_reason,
-                offer=offer,
-                contact_number=account.contact_number,
-                email=account.email,
-                account_identifier=account.identifier,
+            if supabase is None:
+                raise RuntimeError("Admin portal requires an authenticated session.")
+            admin_app.main(
+                page,
+                initial_view="dashboard",
+                repository=SupabaseBuyerRepository(supabase),
+                on_shared_logout=return_to_shared_login,
             )
-            buyer_app.main(page, initial_view="dashboard", initial_buyer=buyer_account,
-                           on_shared_logout=return_to_shared_login)
-        else:
+        elif role == "buyer":
+            if not isinstance(account, BuyerAccount) or supabase is None:
+                raise RuntimeError("Buyer portal requires an authenticated session.")
+            buyer_app.main(
+                page,
+                initial_view="dashboard",
+                initial_buyer=account,
+                on_shared_logout=return_to_shared_login,
+                supabase=supabase,
+            )
+        elif role == "auditor":
+            from auditor_portal import dashboard as auditor_app
+
+            if supabase is None:
+                raise RuntimeError("Auditor portal requires an authenticated session.")
+            auditor_app.main(
+                page,
+                supabase=supabase,
+                on_shared_logout=return_to_shared_login,
+            )
+        elif role == "farmer":
             state["farmer_supabase"] = supabase
             from farmer_portal import farmer_dashboard
             farmer_dashboard.main(
@@ -762,6 +739,8 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
                 ),
                 on_shared_logout=return_to_shared_login,
             )
+        else:
+            raise ValueError(f"Unsupported authenticated portal role: {role!r}.")
 
     def launch_farmer_screen(screen_name: str, record=None) -> None:
         page.clean()
@@ -1079,73 +1058,36 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
         render()
 
     def on_sign_in(_event: ft.ControlEvent) -> None:
-        account = account_preview.find_account(state["identifier"])
-        if account is not None and account.role in ("admin", "buyer"):
-            if account.password != state["password"]:
-                state["message"] = "Preview sign-in failed. Use a provisioned account or an account registered in this session."
-                render()
-                return
-            if account.role == "buyer" and not account.active:
-                state["message"] = "This buyer account has been deactivated. Contact an administrator."
-                render()
-                return
-            enter_role(account)
-            return
-
         try:
             from supabase_client import get_supabase_client
 
             supabase = get_supabase_client()
-            auth_response = supabase.auth.sign_in_with_password({
-                "email": state["identifier"].strip(),
-                "password": state["password"],
-            })
-        except Exception as error:
-            error_message = str(getattr(error, "message", error)).casefold()
-            error_code = getattr(error, "code", None)
-            if error_code == "email_not_confirmed" or "email not confirmed" in error_message:
-                state["message"] = "Please confirm your email address before signing in."
-            elif error_code in ("invalid_credentials", "invalid_login_credentials") or "invalid login credentials" in error_message:
-                state["message"] = "The email or password is incorrect."
-            else:
-                state["message"] = "Unable to sign in right now. Please try again."
-            render()
-            return
-
-        if auth_response.user is None:
-            state["message"] = "Unable to verify your account. Please try again."
-            render()
-            return
-
-        try:
-            profile_response = (
-                supabase.table("profiles")
-                .select("role")
-                .eq("id", auth_response.user.id)
-                .maybe_single()
-                .execute()
+            authenticated = authenticate_user(
+                supabase,
+                state["identifier"],
+                state["password"],
             )
+        except AuthenticationError as error:
+            state["message"] = error.user_message
+            render()
+            return
         except Exception:
-            state["message"] = "Unable to load your account profile. Please try again."
+            logger.exception("Unexpected shared sign-in failure.")
+            state["message"] = "Unable to sign in right now. Please try again."
             render()
             return
 
-        profile = profile_response.data if profile_response is not None else None
-        if profile is None:
-            state["message"] = "Your account profile was not found. Please contact support."
-            render()
-            return
-
-        role = profile.get("role")
+        state["auth_client"] = supabase
+        state["password"] = ""
+        role = authenticated.role
         if role == "admin":
             enter_role(role="admin", supabase=supabase)
             return
         if role == "farmer":
             enter_role(role="farmer", supabase=supabase)
             return
-        if role != "buyer":
-            state["message"] = "This account is not authorized to access a portal."
-            render()
+        if role == "auditor":
+            enter_role(role="auditor", supabase=supabase)
             return
 
         try:
@@ -1155,11 +1097,18 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
                     "id,user_id,business_name,business_type,address,contact_number,"
                     "verification_status,rejection_reason,is_active,geocoding_status"
                 )
-                .eq("user_id", auth_response.user.id)
+                .eq("user_id", authenticated.user_id)
                 .maybe_single()
                 .execute()
             )
         except Exception:
+            try:
+                logout_user(supabase)
+            except Exception:
+                logger.exception(
+                    "Could not clear the session after buyer profile lookup failed."
+                )
+            state["auth_client"] = None
             state["message"] = "Unable to load your buyer profile. Please try again."
             render()
             return
@@ -1170,28 +1119,63 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
             else None
         )
         if buyer_profile is None:
+            try:
+                logout_user(supabase)
+            except Exception:
+                logger.exception(
+                    "Could not clear the session after buyer profile was not found."
+                )
+            state["auth_client"] = None
             state["message"] = "Your buyer profile was not found. Please contact support."
             render()
             return
 
         active = buyer_profile.get("is_active")
         if not isinstance(active, bool):
+            try:
+                logout_user(supabase)
+            except Exception:
+                logger.exception(
+                    "Could not clear the session after buyer status validation failed."
+                )
+            state["auth_client"] = None
             state["message"] = "Unable to verify your buyer account status. Please contact support."
             render()
             return
         if not active:
-            state["message"] = "This buyer account has been deactivated. Contact an administrator."
+            try:
+                logout_user(supabase)
+            except Exception:
+                logger.exception(
+                    "Could not clear the session after inactive buyer login."
+                )
+            state["auth_client"] = None
+            state["message"] = INVALID_CREDENTIALS_MESSAGE
             render()
             return
 
         verification_status = buyer_profile.get("verification_status")
         if verification_status not in account_preview.BUYER_VERIFICATION_STATUSES:
+            try:
+                logout_user(supabase)
+            except Exception:
+                logger.exception(
+                    "Could not clear the session after buyer verification validation failed."
+                )
+            state["auth_client"] = None
             state["message"] = "Unable to verify your buyer account status. Please contact support."
             render()
             return
 
         buyer_profile_id = buyer_profile.get("id")
         if not isinstance(buyer_profile_id, str):
+            try:
+                logout_user(supabase)
+            except Exception:
+                logger.exception(
+                    "Could not clear the session after buyer profile ID validation failed."
+                )
+            state["auth_client"] = None
             state["message"] = "Unable to identify your buyer profile. Please contact support."
             render()
             return
@@ -1349,14 +1333,56 @@ def main(page: ft.Page, *, start_view: str = "welcome") -> None:
             verification_status=verification_status,
             offer=offer,
             contact_number=buyer_profile.get("contact_number") or "",
-            email=auth_response.user.email or "",
+            email=state["identifier"].strip(),
             verification_reason=buyer_profile.get("rejection_reason") or "",
-            account_identifier=auth_response.user.id,
+            account_identifier=authenticated.user_id,
         )
         enter_role(buyer_account, role="buyer", supabase=supabase)
 
     def on_forgot_password(_event: ft.ControlEvent) -> None:
-        state["message"] = "Password recovery requires a connected authentication service."
+        state["password"] = ""
+        state["password_visible"] = False
+        try:
+            ensure_recovery_callback()
+        except (OSError, RuntimeError) as error:
+            state["recovery_callback_available"] = False
+            logger.error(
+                "Could not start the local password-recovery callback (%s).",
+                type(error).__name__,
+            )
+            state["message"] = (
+                "Password recovery is unavailable. Resolve any local callback "
+                "port conflict, then restart umAnI."
+            )
+            render()
+            return
+
+        email = state["identifier"].strip().lower()
+        valid_email, email_error = validation.email(email, "Email address")
+        if not valid_email:
+            state["message"] = email_error or "Enter a valid account email address."
+            render()
+            return
+
+        try:
+            recovery_client = get_supabase_client(flow_type="implicit")
+            recovery_client.auth.reset_password_for_email(
+                email,
+                options={"redirect_to": RECOVERY_CALLBACK_URL},
+            )
+        except Exception as error:
+            logger.warning(
+                "Password-reset email request failed (%s).",
+                type(error).__name__,
+            )
+            state["message"] = (
+                "We couldn't send a reset email right now. Please try again later."
+            )
+        else:
+            state["message"] = (
+                "If an account exists for that email, a reset link has been sent. "
+                "Open it on this Windows device while umAnI is running."
+            )
         render()
 
     def on_google_sign_in(_event: ft.ControlEvent) -> None:

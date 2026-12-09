@@ -1,5 +1,10 @@
 import "@supabase/functions-js/edge-runtime.d.ts";
 import { withSupabase } from "@supabase/server";
+import {
+  checkPermission,
+  checkRecentPasswordAuthentication,
+  recordAuditEvent,
+} from "../_shared/rbac.ts";
 
 const BUSINESS_TYPES = [
   "Palay Trader",
@@ -57,26 +62,42 @@ export default {
       );
     }
 
-    let adminProfile;
-    try {
-      adminProfile = await ctx.supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", userId)
-        .maybeSingle();
-    } catch {
+    const recentAuthentication = await checkRecentPasswordAuthentication(ctx);
+    if (recentAuthentication.status === "audit_error") {
       return response(
-        { status: "failed", message: "Unable to verify this account." },
+        {
+          status: "failed",
+          message: "Unable to verify this account's authentication.",
+        },
         500,
       );
     }
-    if (adminProfile.error) {
+    if (recentAuthentication.status !== "allowed") {
       return response(
-        { status: "failed", message: "Unable to verify this account." },
+        {
+          status: "failed",
+          message: "Please verify your identity again to continue.",
+        },
+        401,
+      );
+    }
+
+    const buyerProfileId = requiredText(payload.buyer_profile_id)
+      ? payload.buyer_profile_id.trim()
+      : "";
+    const permission = await checkPermission(
+      ctx,
+      "admin.buyer_records.update",
+      "buyer_profiles",
+      buyerProfileId || undefined,
+    );
+    if (permission.status === "unavailable" || permission.status === "audit_error") {
+      return response(
+        { status: "failed", message: "Unable to verify this account's permissions." },
         500,
       );
     }
-    if (adminProfile.data?.role !== "admin") {
+    if (permission.status !== "allowed") {
       return response(
         {
           status: "failed",
@@ -86,9 +107,6 @@ export default {
       );
     }
 
-    const buyerProfileId = requiredText(payload.buyer_profile_id)
-      ? payload.buyer_profile_id.trim()
-      : "";
     const businessName = requiredText(payload.business_name)
       ? payload.business_name.trim()
       : "";
@@ -168,6 +186,16 @@ export default {
         { email, email_confirm: true },
       );
       if (emailUpdate.error) {
+        await recordAuditEvent(
+          ctx,
+          userId,
+          "data_change",
+          "update_email",
+          "auth.users",
+          buyerProfile.user_id,
+          "failure",
+          { operation: "admin_update_buyer" },
+        );
         return response(
           { status: "failed", message: "The buyer email could not be updated." },
           409,
@@ -194,6 +222,16 @@ export default {
           { email: oldEmail, email_confirm: true },
         );
         if (rollback.error) {
+          await recordAuditEvent(
+            ctx,
+            userId,
+            "data_change",
+            "update_buyer",
+            "buyer_profiles",
+            buyerProfileId,
+            "failure",
+            { email_rollback_failed: true },
+          );
           return response(
             {
               status: "failed",
@@ -204,8 +242,47 @@ export default {
           );
         }
       }
+      await recordAuditEvent(
+        ctx,
+        userId,
+        "data_change",
+        "update_buyer",
+        "buyer_profiles",
+        buyerProfileId,
+        "failure",
+        { operation: "admin_update_buyer" },
+      );
       return response(
         { status: "failed", message: "Buyer details could not be updated." },
+        500,
+      );
+    }
+
+    if (
+      !(await recordAuditEvent(
+        ctx,
+        userId,
+        "data_change",
+        "update_buyer",
+        "buyer_profiles",
+        buyerProfileId,
+        "success",
+        {
+          updated_fields: [
+            "business_name",
+            "business_type",
+            "address",
+            "contact_number",
+            ...(emailChanged ? ["account_email"] : []),
+          ],
+        },
+      ))
+    ) {
+      return response(
+        {
+          status: "failed",
+          message: "Buyer details were updated, but the audit event could not be stored.",
+        },
         500,
       );
     }

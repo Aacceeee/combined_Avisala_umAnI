@@ -102,6 +102,48 @@ def test_duplicate_email_is_case_insensitive() -> None:
     assert not ok
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "Aa1!short",
+        "PASSWORD1234!",
+        "password1234!",
+        "PasswordTest!",
+        "Password1234",
+    ],
+)
+def test_password_requires_length_and_all_configured_character_categories(
+    value: str,
+) -> None:
+    ok, _error = validation.password(value)
+    assert not ok
+
+
+def test_password_minimum_cannot_be_weakened_by_a_call_site() -> None:
+    ok, _error = validation.password("Aa1!short", min_length=1)
+
+    assert not ok
+
+
+def test_password_accepts_all_categories_at_bcrypt_utf8_byte_limit() -> None:
+    value = "Aa1!" + "é" * 34
+
+    assert len(value) > validation.PASSWORD_MIN_LENGTH
+    assert len(value.encode("utf-8")) == validation.PASSWORD_MAX_UTF8_BYTES
+    assert validation.password(value) == (True, None)
+
+
+def test_password_rejects_more_than_bcrypt_utf8_byte_limit() -> None:
+    value = "Aa1!" + "é" * 35
+
+    assert len(value) < validation.PASSWORD_MAX_UTF8_BYTES
+    assert len(value.encode("utf-8")) > validation.PASSWORD_MAX_UTF8_BYTES
+    ok, error = validation.password(value)
+
+    assert not ok
+    assert error == "Password must be at most 72 UTF-8 bytes."
+
+
 class FakePage:
     def __init__(self) -> None:
         self.dialogs = []
