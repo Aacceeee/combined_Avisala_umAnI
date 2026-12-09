@@ -677,7 +677,7 @@ def desktop_screen(
                         weight=ft.FontWeight.W_600,
                         style=common.text_shadow(scale),
                     ),
-                    ft.Column(
+                    ft.Row(
                         spacing=10 * scale,
                         controls=[
                             _action_button(

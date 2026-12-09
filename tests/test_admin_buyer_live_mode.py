@@ -195,6 +195,8 @@ def test_dashboard_view_all_opens_complete_buyer_and_offer_lists(
         repository=SupabaseBuyerRepository(database),
     )
     dashboard_actions = captured_screens["dashboard_args"][-1]
+    assert dashboard_actions["show_manage_users"] is True
+    assert dashboard_actions["on_manage_users"] is not None
 
     dashboard_actions["on_view_all_buyers"](None)
     buyer_actions = captured_screens["buyer_list_args"][-1]
@@ -343,6 +345,31 @@ def test_live_admin_dashboard_exposes_user_management_action(layout: str) -> Non
     assert called == ["manage_users"]
 
 
+def test_desktop_dashboard_places_quick_action_buttons_side_by_side() -> None:
+    def on_review(_event) -> None:
+        pass
+
+    def on_manage_users(_event) -> None:
+        pass
+
+    screen = dashboard.desktop_screen(
+        1366,
+        900,
+        on_review_offers=on_review,
+        on_manage_users=on_manage_users,
+        show_manage_users=True,
+    )
+
+    action_row = next(
+        control
+        for control in _walk_controls(screen)
+        if isinstance(control, ft.Row)
+        and {child.on_click for child in control.controls if isinstance(child, ft.Container)}
+        == {on_review, on_manage_users}
+    )
+    assert len(action_row.controls) == 2
+
+
 def test_user_management_screen_displays_authorized_account_records() -> None:
     screen = user_management.screen(
         1366,
@@ -366,6 +393,14 @@ def test_user_management_screen_displays_authorized_account_records() -> None:
         isinstance(control, ft.Text) and control.value == "Not applicable"
         for control in _walk_controls(screen)
     )
+
+
+def test_desktop_user_management_panels_stretch_to_equal_width() -> None:
+    screen = user_management.screen(1366, 900, users=[])
+
+    content = screen.content.content
+    assert isinstance(content, ft.Column)
+    assert content.horizontal_alignment == ft.CrossAxisAlignment.STRETCH
 
 
 def test_user_management_mobile_displays_accounts_as_verification_cards() -> None:
