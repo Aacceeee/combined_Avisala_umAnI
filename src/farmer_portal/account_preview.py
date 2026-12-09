@@ -14,7 +14,6 @@ BUYER_VERIFICATION_STATUSES = (PENDING_VERIFICATION, VERIFIED, REJECTED)
 class PreviewAccount:
     role: str
     identifier: str
-    password: str
     verification_status: str = VERIFIED
     business_name: str = ""
     business_type: str = ""
@@ -25,12 +24,13 @@ class PreviewAccount:
     full_name: str = ""
     verification_reason: str = ""
     active: bool = True
+    password: str = PREVIEW_PASSWORD
 
 
 ACCOUNTS: dict[str, PreviewAccount] = {
-    "farmer.preview": PreviewAccount("farmer", "farmer.preview", PREVIEW_PASSWORD, full_name="Preview Farmer"),
-    "buyer.preview": PreviewAccount("buyer", "buyer.preview", PREVIEW_PASSWORD, business_name="Preview Buyer", business_type="Rice Trader", verification_status=VERIFIED),
-    "admin.preview": PreviewAccount("admin", "admin.preview", PREVIEW_PASSWORD, full_name="System Administrator"),
+    "farmer.preview": PreviewAccount("farmer", "farmer.preview", full_name="Preview Farmer"),
+    "buyer.preview": PreviewAccount("buyer", "buyer.preview", business_name="Preview Buyer", business_type="Rice Trader", verification_status=VERIFIED),
+    "admin.preview": PreviewAccount("admin", "admin.preview", full_name="System Administrator"),
 }
 
 REGISTERED_BUYERS: list[PreviewAccount] = []

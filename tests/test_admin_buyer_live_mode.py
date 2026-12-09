@@ -683,11 +683,11 @@ def test_preview_deactivation_and_reactivation_keep_account_and_buyer_in_sync(
     preview_account = account_preview.PreviewAccount(
         "buyer",
         "buyer.preview.activation-test",
-        "preview-password",
         verification_status="Rejected",
         business_name="Preview Rice Mill",
         business_type="Rice Mill",
         email="activation-preview@example.com",
+        password="preview-password",
     )
     monkeypatch.setitem(
         account_preview.ACCOUNTS,
