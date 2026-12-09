@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -13,7 +14,7 @@ import flet as ft
 from supabase import FunctionsHttpError
 
 from admin_portal import common
-from admin_portal.buyer_repository import BuyerRepository
+from admin_portal.buyer_repository import BuyerRepository, UserAccessLoadError
 
 import validation
 import error_handling
@@ -22,6 +23,7 @@ import error_handling
 FRAME_WIDTH = common.FRAME_WIDTH
 FRAME_HEIGHT = common.FRAME_HEIGHT
 MOBILE_BREAKPOINT = common.MOBILE_BREAKPOINT
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -402,7 +404,9 @@ def main(
         offer_verification,
         offer_management,
         pending_offer_submissions,
+        reauthentication,
         settings as settings_screen,
+        user_management as user_management_screen,
     )
     from admin_portal.register_buyer import BuyerRegistrationState
     from admin_portal.buyer_repository import (
@@ -434,6 +438,29 @@ def main(
             [*SAMPLE_BUYERS, *(additional_buyers or ())]
         )
     )
+
+    def require_sensitive_admin_auth(
+        on_verified: Callable[[], None],
+        *,
+        purpose: str = "this sensitive action",
+    ) -> None:
+        if not live_buyer_mode:
+            on_verified()
+            return
+        if not isinstance(buyer_repository, SupabaseBuyerRepository):
+            common.show_feedback(
+                page,
+                "Sensitive actions require the authenticated Admin session.",
+            )
+            return
+        reauthentication.require_recent_authentication(
+            page,
+            buyer_repository.supabase,
+            on_verified,
+            lambda message: common.show_feedback(page, message),
+            purpose=purpose,
+        )
+
     buyer_viewmodel = BuyerRecordsViewModel(buyer_repository)
     buyer_load_failed = False
     try:
@@ -463,11 +490,20 @@ def main(
     activities = list(SAMPLE_ACTIVITIES)
     counts = {"active_offers": 24}
     current_view = {"name": initial_view}
+    user_access_records: list[Mapping[str, object]] = []
+    user_access_error = {"value": ""}
     root = ft.Container(expand=True, padding=0)
     page.add(root)
 
     def refresh_buyers() -> None:
-        buyers[:] = buyer_repository.list_buyers()
+        nonlocal buyer_load_failed
+        try:
+            refreshed_buyers = buyer_repository.list_buyers()
+        except Exception:
+            buyer_load_failed = True
+            raise
+        buyers[:] = refreshed_buyers
+        buyer_load_failed = False
         if live_buyer_mode:
             buyer_total["value"] = len(buyers)
 
@@ -508,9 +544,9 @@ def main(
             return False
         try:
             refreshed_offers = buyer_repository.list_offers()
-        except Exception:
+        except Exception as error:
             error_handling.handle_database_error(
-                Exception("list_offers failed"),
+                error,
                 "loading offer records",
                 page=page,
                 user_message="Offer records could not be loaded. Please try again.",
@@ -702,34 +738,155 @@ def main(
         render()
 
     def on_sign_in(_event: ft.ControlEvent) -> None:
-        if not state.identifier.strip() or not state.password.strip():
-            common.show_feedback(page, "Enter your admin email or username and password.")
-            return
-        # Format validation: if identifier looks like an email, validate format
-        identifier = state.identifier.strip()
-        if "@" in identifier:
-            ok, error = validation.email(identifier, "Admin email")
-            if not ok:
-                common.show_feedback(page, error)
-                return
-        else:
-            ok, error = validation.username(identifier, "Admin username")
-            if not ok:
-                common.show_feedback(page, error)
-                return
-        ok, error = validation.password(state.password, "Admin password")
-        if not ok:
-            common.show_feedback(page, error)
-            return
-        current_view["name"] = "dashboard"
-        render()
         common.show_feedback(
             page,
-            "Admin sign-in preview only; connect the separate admin authentication service.",
+            "Sign in through the shared umAnI login. This screen does not "
+            "authenticate Admin accounts.",
         )
 
     def on_dashboard(_event: ft.ControlEvent) -> None:
         current_view["name"] = "dashboard"
+        render()
+
+    def load_user_access() -> None:
+        if not isinstance(buyer_repository, SupabaseBuyerRepository):
+            raise RuntimeError("User access management requires the authenticated portal.")
+        user_access_records[:] = buyer_repository.list_user_access()
+        user_access_error["value"] = ""
+
+    def on_open_user_management(
+        _event: ft.ControlEvent | None = None,
+    ) -> None:
+        current_view["name"] = "user_management"
+        try:
+            load_user_access()
+        except UserAccessLoadError as error:
+            user_access_error["value"] = str(error)
+        except Exception as error:
+            logger.warning("User access load failed (%s).", type(error).__name__)
+            user_access_error["value"] = (
+                "The account list could not be loaded. Check the Admin service and "
+                "connection, then refresh."
+            )
+        render()
+
+    def on_refresh_user_access(_event: ft.ControlEvent | None = None) -> None:
+        try:
+            load_user_access()
+        except UserAccessLoadError as error:
+            user_access_error["value"] = str(error)
+        except Exception as error:
+            logger.warning("User access refresh failed (%s).", type(error).__name__)
+            user_access_error["value"] = (
+                "The account list could not be loaded. Check the Admin service and "
+                "connection, then refresh."
+            )
+        render()
+
+    def run_user_access_action(action: str, **values: object) -> None:
+        require_sensitive_admin_auth(
+            lambda: perform_user_access_action(action, **values),
+            purpose=(
+                "this invitation"
+                if action == "create"
+                else "this user-management action"
+            ),
+        )
+
+    def perform_user_access_action(action: str, **values: object) -> None:
+        if not isinstance(buyer_repository, SupabaseBuyerRepository):
+            user_access_error["value"] = (
+                "User access management is available only in the authenticated portal."
+            )
+            render()
+            return
+        try:
+            if action == "reset_password":
+                user_id = values.get("user_id")
+                if not isinstance(user_id, str):
+                    raise ValueError("A user ID is required for password reset.")
+                buyer_repository.reset_user_password(user_id)
+            else:
+                buyer_repository.manage_user_access(action, **values)
+        except Exception:
+            user_access_error["value"] = (
+                "The password reset email could not be sent."
+                if action == "reset_password"
+                else (
+                    "The invitation request failed. Check the recipient address and "
+                    "Supabase Auth email configuration before retrying."
+                )
+                if action == "create"
+                else "The user-access change was rejected or could not be saved."
+            )
+            render()
+            return
+
+        if action != "reset_password":
+            try:
+                load_user_access()
+            except UserAccessLoadError as error:
+                user_access_error["value"] = str(error)
+                common.show_feedback(
+                    page,
+                    "The user-access change succeeded, but the account list could not be refreshed.",
+                )
+                render()
+                return
+            except Exception as error:
+                logger.warning(
+                    "User access refresh after a change failed (%s).",
+                    type(error).__name__,
+                )
+                user_access_error["value"] = (
+                    "The account list could not be refreshed. The user-access change "
+                    "was submitted successfully."
+                )
+                common.show_feedback(
+                    page,
+                    "The user-access change succeeded, but the account list could not be refreshed.",
+                )
+                render()
+                return
+
+        user_access_error["value"] = ""
+        message = (
+            "The password reset email was sent."
+            if action == "reset_password"
+            else (
+                "Supabase Auth accepted the invitation request. Email delivery is not "
+                "confirmed; the recipient must use the setup link before signing in."
+            )
+            if action == "create"
+            else "User access was updated."
+        )
+        common.show_feedback(page, message)
+        render()
+
+    def on_create_user(values: dict[str, str]) -> None:
+        run_user_access_action("create", **values)
+
+    def on_set_user_active(user_id: str, is_active: bool) -> None:
+        run_user_access_action(
+            "set_active",
+            user_id=user_id,
+            is_active=is_active,
+        )
+
+    def on_assign_user_role(user_id: str, role_key: str) -> None:
+        run_user_access_action("assign_role", user_id=user_id, role=role_key)
+
+    def on_revoke_user_role(user_id: str, role_key: str) -> None:
+        run_user_access_action("revoke_role", user_id=user_id, role=role_key)
+
+    def on_reset_user_password(user_id: str) -> None:
+        run_user_access_action("reset_password", user_id=user_id)
+
+    def on_retry_admin_data(_event: ft.ControlEvent) -> None:
+        try:
+            refresh_buyers()
+        except Exception:
+            pass
         render()
 
     def on_open_settings(_event: ft.ControlEvent | None = None) -> None:
@@ -833,6 +990,11 @@ def main(
         render()
 
     def on_save_edit_buyer(_event: ft.ControlEvent) -> None:
+        require_sensitive_admin_auth(
+            lambda: perform_save_edit_buyer(None)
+        )
+
+    def perform_save_edit_buyer(_event: ft.ControlEvent | None) -> None:
         buyer = current_buyer["value"]
         if buyer is None:
             common.show_feedback(page, "No buyer is selected.")
@@ -919,6 +1081,11 @@ def main(
         common.show_feedback(page, message)
 
     def on_deactivate_buyer(_event: ft.ControlEvent) -> None:
+        require_sensitive_admin_auth(
+            lambda: perform_deactivate_buyer(None)
+        )
+
+    def perform_deactivate_buyer(_event: ft.ControlEvent | None) -> None:
         buyer = current_buyer["value"]
         if buyer is None:
             common.show_feedback(page, "No buyer is selected.")
@@ -1005,6 +1172,11 @@ def main(
         )
 
     def update_buyer_verification(status: str, reason: str = "") -> None:
+        require_sensitive_admin_auth(
+            lambda: perform_buyer_verification_update(status, reason)
+        )
+
+    def perform_buyer_verification_update(status: str, reason: str = "") -> None:
         buyer = current_buyer["value"]
         if status not in {"Verified", "Rejected"}:
             common.show_feedback(page, "Select a valid verification status.")
@@ -1140,6 +1312,13 @@ def main(
         )
 
     def on_retry_buyer_geocoding(_event: ft.ControlEvent) -> None:
+        require_sensitive_admin_auth(
+            lambda: perform_retry_buyer_geocoding(None)
+        )
+
+    def perform_retry_buyer_geocoding(
+        _event: ft.ControlEvent | None,
+    ) -> None:
         buyer = current_buyer["value"]
         if buyer is None:
             common.show_feedback(page, "No buyer is selected.")
@@ -1151,11 +1330,12 @@ def main(
             )
             return
         if live_buyer_mode:
-            if common.supabase is None:
+            if not isinstance(buyer_repository, SupabaseBuyerRepository):
                 common.show_feedback(page, "Supabase client not available.")
                 return
+            supabase = buyer_repository.supabase
             try:
-                result = common.supabase.functions.invoke(
+                result = supabase.functions.invoke(
                     "admin-retry-buyer-geocoding",
                     {"body": {"buyer_profile_id": buyer.buyer_profile_id}, "responseType": "json"},
                 )
@@ -1398,6 +1578,11 @@ def main(
         return True
 
     def on_approve(_event: ft.ControlEvent) -> None:
+        require_sensitive_admin_auth(
+            lambda: perform_approve(None)
+        )
+
+    def perform_approve(_event: ft.ControlEvent | None) -> None:
         if live_buyer_mode:
             if not pending_offers():
                 return
@@ -1448,6 +1633,11 @@ def main(
         common.show_feedback(page, "Offer approved in this frontend preview.")
 
     def on_return(_event: ft.ControlEvent) -> None:
+        require_sensitive_admin_auth(
+            lambda: perform_return(None)
+        )
+
+    def perform_return(_event: ft.ControlEvent | None) -> None:
         if live_buyer_mode:
             if not pending_offers():
                 return
@@ -1522,37 +1712,40 @@ def main(
                 return
             close_dialog(_dialog_event)
 
-            if live_buyer_mode:
-                if not review_live_offer(rejected_offer, "Rejected", reason):
-                    return
-            elif rejected_offer.buyer_identifier:
-                record = offer_preview.set_offer_status(
-                    rejected_offer.buyer_identifier,
-                    offer_preview.REJECTED,
-                    reason,
-                )
-                sync_buyer_offer_view(record)
-            else:
-                sample_pending_offers.remove(rejected_offer)
+            def reject_after_authentication() -> None:
+                if live_buyer_mode:
+                    if not review_live_offer(rejected_offer, "Rejected", reason):
+                        return
+                elif rejected_offer.buyer_identifier:
+                    record = offer_preview.set_offer_status(
+                        rejected_offer.buyer_identifier,
+                        offer_preview.REJECTED,
+                        reason,
+                    )
+                    sync_buyer_offer_view(record)
+                else:
+                    sample_pending_offers.remove(rejected_offer)
 
-            return_view = (
-                offer_detail_return_view["name"]
-                if selected_pending_offer["value"] is not None
-                else None
-            )
-            selected_pending_offer["value"] = None
-            if return_view is not None:
-                current_view["name"] = return_view
-            activities.insert(
-                0,
-                AdminActivity(
-                    "Offer rejected",
-                    f"{rejected_offer.buyer_name}'s offer was rejected.",
-                    "Just now",
-                ),
-            )
-            render()
-            common.show_feedback(page, "Offer rejected.")
+                return_view = (
+                    offer_detail_return_view["name"]
+                    if selected_pending_offer["value"] is not None
+                    else None
+                )
+                selected_pending_offer["value"] = None
+                if return_view is not None:
+                    current_view["name"] = return_view
+                activities.insert(
+                    0,
+                    AdminActivity(
+                        "Offer rejected",
+                        f"{rejected_offer.buyer_name}'s offer was rejected.",
+                        "Just now",
+                    ),
+                )
+                render()
+                common.show_feedback(page, "Offer rejected.")
+
+            require_sensitive_admin_auth(reject_after_authentication)
 
         page.show_dialog(
             ft.AlertDialog(
@@ -1570,6 +1763,59 @@ def main(
         width = page.width or FRAME_WIDTH
         height = page.height or FRAME_HEIGHT
         view = current_view["name"]
+        if buyer_load_failed:
+            root.content = ft.Container(
+                expand=True,
+                alignment=ft.Alignment.CENTER,
+                content=ft.Column(
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    controls=[
+                        ft.Text(
+                            "Admin buyer data could not be loaded.",
+                            size=20,
+                            weight=ft.FontWeight.W_600,
+                        ),
+                        ft.Text(
+                            "The dashboard is unavailable until the query succeeds. "
+                            "Your records have not been treated as an empty result."
+                        ),
+                        ft.Button(
+                            "Retry",
+                            on_click=on_retry_admin_data,
+                        ),
+                    ],
+                ),
+            )
+            page.update()
+            return
+        if (
+            live_buyer_mode
+            and view in {"offer_management", "pending_submissions", "offers"}
+            and not ensure_live_offers_loaded()
+        ):
+            root.content = ft.Container(
+                expand=True,
+                alignment=ft.Alignment.CENTER,
+                content=ft.Column(
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    controls=[
+                        ft.Text(
+                            "Admin offer data could not be loaded.",
+                            size=20,
+                            weight=ft.FontWeight.W_600,
+                        ),
+                        ft.Text(
+                            "The offer query failed; no empty offer list is being shown."
+                        ),
+                        ft.Button("Retry", on_click=on_refresh_offers),
+                        ft.TextButton("Back to dashboard", on_click=on_dashboard),
+                    ],
+                ),
+            )
+            page.update()
+            return
         if view == "login":
             if width < MOBILE_BREAKPOINT:
                 scale = min(
@@ -1597,6 +1843,31 @@ def main(
                     on_sign_in,
                 )
                 layout = common.desktop_background(width, height, screen)
+        elif view == "user_management":
+            screen = user_management_screen.screen(
+                width,
+                height,
+                users=user_access_records,
+                error=user_access_error["value"],
+                on_back=on_dashboard,
+                on_refresh=on_refresh_user_access,
+                on_create=on_create_user,
+                on_set_active=on_set_user_active,
+                on_assign_role=on_assign_user_role,
+                on_revoke_role=on_revoke_user_role,
+                on_reset_password=on_reset_user_password,
+                page=page,
+            )
+            layout = (
+                common.mobile_background(
+                    width,
+                    height,
+                    min(width / FRAME_WIDTH, height / FRAME_HEIGHT, common.MAX_SCALE),
+                    screen,
+                )
+                if width < MOBILE_BREAKPOINT
+                else common.desktop_background(width, height, screen)
+            )
         elif view == "offer_management":
             if width < MOBILE_BREAKPOINT:
                 scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, common.MAX_SCALE)
@@ -1866,6 +2137,8 @@ def main(
                     on_offers=on_offers_navigation,
                     on_view_all_buyers=on_view_all_buyers,
                     on_view_all_offers=on_offers_navigation,
+                    on_manage_users=on_open_user_management,
+                    show_manage_users=live_buyer_mode,
                 )
                 layout = common.mobile_background(width, height, scale, screen)
             else:

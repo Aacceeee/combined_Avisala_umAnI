@@ -1,4 +1,4 @@
-"""In-memory identities used only to preview the public auth workflow."""
+"""In-memory sample identities used to preview portal data without signing in."""
 
 from dataclasses import dataclass
 
@@ -28,9 +28,23 @@ class PreviewAccount:
 
 
 ACCOUNTS: dict[str, PreviewAccount] = {
-    "farmer.preview": PreviewAccount("farmer", "farmer.preview", full_name="Preview Farmer"),
-    "buyer.preview": PreviewAccount("buyer", "buyer.preview", business_name="Preview Buyer", business_type="Rice Trader", verification_status=VERIFIED),
-    "admin.preview": PreviewAccount("admin", "admin.preview", full_name="System Administrator"),
+    "farmer.preview": PreviewAccount(
+        "farmer",
+        "farmer.preview",
+        full_name="Preview Farmer",
+    ),
+    "buyer.preview": PreviewAccount(
+        "buyer",
+        "buyer.preview",
+        business_name="Preview Buyer",
+        business_type="Rice Trader",
+        verification_status=VERIFIED,
+    ),
+    "admin.preview": PreviewAccount(
+        "admin",
+        "admin.preview",
+        full_name="System Administrator",
+    ),
 }
 
 REGISTERED_BUYERS: list[PreviewAccount] = []
@@ -56,9 +70,12 @@ def set_buyer_active(identifier: str, active: bool) -> bool:
 def find_account(identifier: str) -> PreviewAccount | None:
     normalized = identifier.strip().casefold()
     return next(
-        (account for account in ACCOUNTS.values()
-         if account.identifier.casefold() == normalized
-         or account.username.casefold() == normalized
-         or account.email.casefold() == normalized),
+        (
+            account
+            for account in ACCOUNTS.values()
+            if account.identifier.casefold() == normalized
+            or account.username.casefold() == normalized
+            or account.email.casefold() == normalized
+        ),
         None,
     )
