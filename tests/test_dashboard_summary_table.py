@@ -6,8 +6,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "farmer_por
 
 import flet as ft
 
-from admin_portal.data import AdminBuyer
+from admin_portal.data import AdminActivity, AdminBuyer
 from admin_portal.dashboard import (
+    mobile_screen,
+    _stat_card,
     _summary_table_desktop,
     _summary_table_mobile,
 )
@@ -32,6 +34,53 @@ def _buyer(
         offer_price=offer_price,
         offer_submitted=offer_submitted,
     )
+
+
+def test_compact_stat_cards_have_equal_dimensions_with_optional_view_all() -> None:
+    callback = lambda _event: None
+    cards = [
+        _stat_card(1, "Verified Buyers", 12, compact=True, on_view_all=callback),
+        _stat_card(1, "Pending Verification", 2, compact=True),
+        _stat_card(1, "Active Verified Offers", 24, compact=True, on_view_all=callback),
+        _stat_card(1, "Inactive Buyers", 1, compact=True),
+    ]
+
+    assert {card.height for card in cards} == {76}
+    assert all(card.expand is True for card in cards)
+
+
+def test_mobile_recent_activity_cards_stretch_to_equal_width() -> None:
+    screen = mobile_screen(
+        1,
+        activities=[
+            AdminActivity("New offer submitted", "Buyer submitted a new offer.", "3 hours ago"),
+            AdminActivity("Offer verified", "Offer verified by the administrator.", "3 hours ago"),
+        ],
+    )
+
+    def find_recent_activity(control):
+        if (
+            isinstance(control, ft.Column)
+            and any(
+                isinstance(child, ft.Text) and child.value == "Recent Activity"
+                for child in control.controls
+            )
+        ):
+            return control
+        content = getattr(control, "content", None)
+        if content is not None:
+            found = find_recent_activity(content)
+            if found is not None:
+                return found
+        for child in getattr(control, "controls", ()) or ():
+            found = find_recent_activity(child)
+            if found is not None:
+                return found
+        return None
+
+    section = find_recent_activity(screen)
+    assert section is not None
+    assert section.horizontal_alignment == ft.CrossAxisAlignment.STRETCH
 
 
 def _find_datatable(control):
