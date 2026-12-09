@@ -37,7 +37,9 @@ def _buyer(
 
 
 def test_compact_stat_cards_have_equal_dimensions_with_optional_view_all() -> None:
-    callback = lambda _event: None
+    def callback(_event) -> None:
+        pass
+
     cards = [
         _stat_card(1, "Verified Buyers", 12, compact=True, on_view_all=callback),
         _stat_card(1, "Pending Verification", 2, compact=True),
