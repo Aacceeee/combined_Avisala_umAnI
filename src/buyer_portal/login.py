@@ -614,6 +614,16 @@ def main(
         "requirements": requirements,
     }
     nav_state = {"view": initial_view}
+    language_state = {"language": "English"}
+    notification_state = {
+        "offer_updates": True,
+        "account_updates": True,
+    }
+    password_state = {
+        "current": "",
+        "new": "",
+        "confirm": "",
+    }
     operation_state = {"processing": False}
 
     root = ft.Stack(expand=True, clip_behavior=ft.ClipBehavior.NONE)
@@ -660,7 +670,158 @@ def main(
         nav_state["view"] = "settings"
         render()
 
+    def on_about(_event: ft.ControlEvent) -> None:
+        nav_state["view"] = "about"
+        render()
+
+    def on_about_back(_event: ft.ControlEvent) -> None:
+        nav_state["view"] = "settings"
+        render()
+
+    def on_settings_detail_back(_event: ft.ControlEvent) -> None:
+        nav_state["view"] = "settings"
+        render()
+
+    def on_language_select(language: str) -> Callable[[ft.ControlEvent], None]:
+        def select(_event: ft.ControlEvent) -> None:
+            language_state["language"] = language
+            render()
+
+        return select
+
+    def on_notification_change(
+        preference: str,
+        event: ft.ControlEvent,
+    ) -> None:
+        notification_state[preference] = bool(event.control.value)
+        render()
+
+    def on_password_field_change(
+        field: str,
+        event: ft.ControlEvent,
+    ) -> None:
+        password_state[field] = event.control.value or ""
+
+    def on_submit_password_change(_event: ft.ControlEvent) -> None:
+        current_password = password_state["current"]
+        new_password = password_state["new"]
+        confirm_password = password_state["confirm"]
+        if not current_password:
+            common.show_feedback(page, "Enter your current password.")
+            return
+        ok, error = validation.password(new_password, "New password")
+        if not ok:
+            common.show_feedback(page, error or "Enter a valid new password.")
+            return
+        ok, error = validation.confirm_password(new_password, confirm_password)
+        if not ok:
+            common.show_feedback(page, error or "Confirm your new password.")
+            return
+        if new_password == current_password:
+            common.show_feedback(
+                page,
+                "Your new password must be different from your current password.",
+            )
+            return
+        if operation_state["processing"]:
+            return
+
+        operation_state["processing"] = True
+        if supabase is not None:
+            try:
+                auth_user_response = supabase.auth.get_user()
+                auth_user = getattr(auth_user_response, "user", None)
+                user_id = getattr(auth_user, "id", None)
+                email = getattr(auth_user, "email", None)
+                if (
+                    not isinstance(user_id, str)
+                    or not user_id
+                    or (buyer_identifier and user_id != buyer_identifier)
+                ):
+                    raise RuntimeError("The authenticated buyer could not be verified.")
+                if not isinstance(email, str) or not email:
+                    raise RuntimeError("The authenticated buyer has no email address.")
+
+                verified_response = supabase.auth.sign_in_with_password(
+                    {"email": email, "password": current_password}
+                )
+                verified_user = getattr(verified_response, "user", None)
+                if getattr(verified_user, "id", None) != user_id:
+                    operation_state["processing"] = False
+                    common.show_feedback(page, "Your current password is incorrect.")
+                    return
+                update_response = supabase.auth.update_user(
+                    {"password": new_password}
+                )
+                updated_user = getattr(update_response, "user", None)
+                if getattr(updated_user, "id", None) != user_id:
+                    raise RuntimeError("The password update was not confirmed.")
+            except Exception as error:
+                operation_state["processing"] = False
+                error_code = getattr(error, "code", None)
+                error_message = str(getattr(error, "message", error)).casefold()
+                if (
+                    error_code in ("invalid_credentials", "invalid_login_credentials")
+                    or "invalid login credentials" in error_message
+                ):
+                    common.show_feedback(page, "Your current password is incorrect.")
+                else:
+                    error_handling.handle_unexpected_error(
+                        error,
+                        "changing buyer password",
+                        page=page,
+                        user_message=(
+                            "We couldn't verify or update your password. Check your "
+                            "connection and try again."
+                        ),
+                    )
+                return
+        else:
+            operation_state["processing"] = False
+            common.show_feedback(
+                page,
+                "Password changes are unavailable for preview accounts.",
+            )
+            return
+
+        operation_state["processing"] = False
+        password_state.update({"current": "", "new": "", "confirm": ""})
+        nav_state["view"] = "settings"
+        render()
+        common.show_feedback(page, "Your password was updated.")
+
     def on_settings_preview(label: str) -> Callable[[ft.ControlEvent], None]:
+        if label == "About umAnI":
+            return on_about
+        if label == "Language":
+
+            def open_language(_event: ft.ControlEvent) -> None:
+                nav_state["view"] = "language"
+                render()
+
+            return open_language
+        if label == "Notifications":
+
+            def open_notifications(_event: ft.ControlEvent) -> None:
+                nav_state["view"] = "notifications"
+                render()
+
+            return open_notifications
+        if label == "Change Password":
+
+            def open_change_password(_event: ft.ControlEvent) -> None:
+                nav_state["view"] = "change_password"
+                render()
+
+            return open_change_password
+        if label == "Help & Support":
+
+            def open_help(_event: ft.ControlEvent) -> None:
+                nav_state["view"] = "help"
+                render()
+
+            return open_help
+
         def show_preview(_event: ft.ControlEvent) -> None:
             common.show_feedback(
                 page,
@@ -1027,11 +1188,28 @@ def main(
         width = page.width or FRAME_WIDTH
         height = page.height or FRAME_HEIGHT
 
+        if nav_state["view"] != "change_password":
+            password_state.update({"current": "", "new": "", "confirm": ""})
+
         if nav_state["view"] != "login":
             page.bgcolor = "#337302"
+            allowed_pending_views = {
+                "dashboard",
+                "profile",
+                "profile_edit",
+                "settings",
+                "about",
+                "language",
+                "notifications",
+                "change_password",
+                "help",
+            }
             if width < MOBILE_BREAKPOINT:
                 scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, common.MAX_SCALE)
-                if buyer.verification_status != "Verified" and nav_state["view"] not in {"dashboard", "profile", "profile_edit", "settings"}:
+                if (
+                    buyer.verification_status != "Verified"
+                    and nav_state["view"] not in allowed_pending_views
+                ):
                     screen = buyer_dashboard.pending_verification_mobile(
                         scale, buyer, on_logout=on_logout, on_dashboard=on_dashboard,
                     )
@@ -1079,6 +1257,79 @@ def main(
                         on_settings=on_settings,
                         on_logout=on_logout,
                         on_preview=on_settings_preview,
+                        language=language_state["language"],
+                    )
+                elif nav_state["view"] == "about":
+                    screen = buyer_settings.about_mobile_screen(
+                        scale,
+                        on_back=on_about_back,
+                        on_dashboard=on_dashboard,
+                        on_offers=on_offers,
+                        on_profile=on_profile,
+                        on_settings=on_settings,
+                    )
+                elif nav_state["view"] == "language":
+                    screen = buyer_settings.language_screen(
+                        width,
+                        height,
+                        language=language_state["language"],
+                        on_select=on_language_select,
+                        on_back=on_settings_detail_back,
+                        on_dashboard=on_dashboard,
+                        on_offers=on_offers,
+                        on_profile=on_profile,
+                        on_settings=on_settings,
+                    )
+                elif nav_state["view"] == "notifications":
+                    screen = buyer_settings.notifications_screen(
+                        width,
+                        height,
+                        offer_updates=notification_state["offer_updates"],
+                        account_updates=notification_state["account_updates"],
+                        on_offer_updates=lambda event: on_notification_change(
+                            "offer_updates", event
+                        ),
+                        on_account_updates=lambda event: on_notification_change(
+                            "account_updates", event
+                        ),
+                        on_back=on_settings_detail_back,
+                        on_dashboard=on_dashboard,
+                        on_offers=on_offers,
+                        on_profile=on_profile,
+                        on_settings=on_settings,
+                    )
+                elif nav_state["view"] == "change_password":
+                    screen = buyer_settings.change_password_screen(
+                        width,
+                        height,
+                        current_password=password_state["current"],
+                        new_password=password_state["new"],
+                        confirm_password=password_state["confirm"],
+                        on_current_change=lambda event: on_password_field_change(
+                            "current", event
+                        ),
+                        on_new_change=lambda event: on_password_field_change(
+                            "new", event
+                        ),
+                        on_confirm_change=lambda event: on_password_field_change(
+                            "confirm", event
+                        ),
+                        on_submit=on_submit_password_change,
+                        on_back=on_settings_detail_back,
+                        on_dashboard=on_dashboard,
+                        on_offers=on_offers,
+                        on_profile=on_profile,
+                        on_settings=on_settings,
+                    )
+                elif nav_state["view"] == "help":
+                    screen = buyer_settings.help_screen(
+                        width,
+                        height,
+                        on_back=on_settings_detail_back,
+                        on_dashboard=on_dashboard,
+                        on_offers=on_offers,
+                        on_profile=on_profile,
+                        on_settings=on_settings,
                     )
                 else:
                     screen = buyer_dashboard.mobile_screen(
@@ -1092,7 +1343,10 @@ def main(
                     )
                 layout = common.mobile_background(width, height, scale, screen)
             else:
-                if buyer.verification_status != "Verified" and nav_state["view"] not in {"dashboard", "profile", "profile_edit", "settings"}:
+                if (
+                    buyer.verification_status != "Verified"
+                    and nav_state["view"] not in allowed_pending_views
+                ):
                     screen = buyer_dashboard.pending_verification_desktop(
                         width, height, buyer, on_logout=on_logout, on_dashboard=on_dashboard,
                     )
@@ -1144,6 +1398,80 @@ def main(
                         on_settings=on_settings,
                         on_logout=on_logout,
                         on_preview=on_settings_preview,
+                        language=language_state["language"],
+                    )
+                elif nav_state["view"] == "about":
+                    screen = buyer_settings.about_desktop_screen(
+                        width,
+                        height,
+                        on_back=on_about_back,
+                        on_dashboard=on_dashboard,
+                        on_offers=on_offers,
+                        on_profile=on_profile,
+                        on_settings=on_settings,
+                    )
+                elif nav_state["view"] == "language":
+                    screen = buyer_settings.language_screen(
+                        width,
+                        height,
+                        language=language_state["language"],
+                        on_select=on_language_select,
+                        on_back=on_settings_detail_back,
+                        on_dashboard=on_dashboard,
+                        on_offers=on_offers,
+                        on_profile=on_profile,
+                        on_settings=on_settings,
+                    )
+                elif nav_state["view"] == "notifications":
+                    screen = buyer_settings.notifications_screen(
+                        width,
+                        height,
+                        offer_updates=notification_state["offer_updates"],
+                        account_updates=notification_state["account_updates"],
+                        on_offer_updates=lambda event: on_notification_change(
+                            "offer_updates", event
+                        ),
+                        on_account_updates=lambda event: on_notification_change(
+                            "account_updates", event
+                        ),
+                        on_back=on_settings_detail_back,
+                        on_dashboard=on_dashboard,
+                        on_offers=on_offers,
+                        on_profile=on_profile,
+                        on_settings=on_settings,
+                    )
+                elif nav_state["view"] == "change_password":
+                    screen = buyer_settings.change_password_screen(
+                        width,
+                        height,
+                        current_password=password_state["current"],
+                        new_password=password_state["new"],
+                        confirm_password=password_state["confirm"],
+                        on_current_change=lambda event: on_password_field_change(
+                            "current", event
+                        ),
+                        on_new_change=lambda event: on_password_field_change(
+                            "new", event
+                        ),
+                        on_confirm_change=lambda event: on_password_field_change(
+                            "confirm", event
+                        ),
+                        on_submit=on_submit_password_change,
+                        on_back=on_settings_detail_back,
+                        on_dashboard=on_dashboard,
+                        on_offers=on_offers,
+                        on_profile=on_profile,
+                        on_settings=on_settings,
+                    )
+                elif nav_state["view"] == "help":
+                    screen = buyer_settings.help_screen(
+                        width,
+                        height,
+                        on_back=on_settings_detail_back,
+                        on_dashboard=on_dashboard,
+                        on_offers=on_offers,
+                        on_profile=on_profile,
+                        on_settings=on_settings,
                     )
                 else:
                     screen = buyer_dashboard.desktop_screen(

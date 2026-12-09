@@ -473,7 +473,7 @@ def buyer_desktop_navigation(
         ("Settings", ft.Icons.SETTINGS, on_settings),
     ]
     return ft.Container(
-        width=350 * scale,
+        width=400 * scale,
         height=54 * scale,
         bgcolor=NAV_SURFACE,
         border=ft.Border.all(scale, NAV_BORDER),
@@ -487,7 +487,12 @@ def buyer_desktop_navigation(
             controls=[
                 ft.Container(
                     on_click=handler,
-                    width=(94 if label == "Dashboard" else 77) * scale,
+                    width={
+                        "Dashboard": 108,
+                        "Offers": 84,
+                        "Profile": 82,
+                        "Settings": 95,
+                    }[label] * scale,
                     height=42 * scale,
                     border_radius=16 * scale,
                     bgcolor=NAV_ACTIVE if label == active else None,
@@ -556,13 +561,22 @@ def buyer_desktop_header(
                 ),
             ],
         )
+    centered_brand = ft.Column(
+        spacing=4 * scale,
+        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        controls=[brand, badge],
+    )
     return ft.Row(
-        spacing=16 * scale,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
         controls=[
-            brand,
-            badge,
-            ft.Container(expand=True),
-            navigation,
+            ft.Container(
+                expand=1,
+            ),
+            centered_brand,
+            ft.Container(
+                expand=1,
+                alignment=ft.Alignment.CENTER_RIGHT,
+                content=navigation,
+            ),
         ],
     )

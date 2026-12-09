@@ -214,35 +214,94 @@ def evaluate_judgment_set(
     )
 
 
-def can_confirm_preferences(state: AssistantFormState) -> bool:
-    _, _, criteria_ok = evaluate_judgment_set(
-        state.criteria_judgments,
+def _confirmation_judgments(
+    state: AssistantFormState,
+) -> tuple[
+    dict[tuple[str, str], float | None],
+    dict[tuple[str, str], float | None],
+] | None:
+    if state.interview_state is not None and state.interview_state.answers:
+        if (
+            not state.interview_state.is_complete()
+            or not state.interview_state.completed
+        ):
+            return None
+        return (
+            {
+                pair: float(value)
+                for pair, value in state.interview_state.get_criteria_judgments().items()
+            },
+            {
+                pair: float(value)
+                for pair, value in state.interview_state.get_payment_judgments().items()
+            },
+        )
+
+    if state.gemini_result is not None:
+        criteria, payment, _, _ = _prepare_ahp_from_ai_preferences(state)
+        if criteria is None or payment is None:
+            return None
+        return criteria, payment
+
+    return state.criteria_judgments, state.payment_method_judgments
+
+
+def _preference_consistency_issues(state: AssistantFormState) -> tuple[str, ...]:
+    judgments = _confirmation_judgments(state)
+    if judgments is None:
+        return ()
+
+    criteria_judgments, payment_judgments = judgments
+    _, criteria_message, criteria_ok = evaluate_judgment_set(
+        criteria_judgments,
         ahp.build_criteria_matrix,
         ahp.CRITERIA_ORDER,
     )
-    _, _, payment_ok = evaluate_judgment_set(
-        state.payment_method_judgments,
+    _, payment_message, payment_ok = evaluate_judgment_set(
+        payment_judgments,
         ahp.build_payment_method_matrix,
         ahp.PAYMENT_METHOD_ORDER,
     )
-    return criteria_ok and payment_ok
+    issues = []
+    if not criteria_ok:
+        issues.append(f"Criteria comparisons: {criteria_message}")
+    if not payment_ok:
+        issues.append(f"Payment-method comparisons: {payment_message}")
+    return tuple(issues)
+
+
+def can_confirm_preferences(state: AssistantFormState) -> bool:
+    judgments = _confirmation_judgments(state)
+    if judgments is None:
+        return False
+    criteria_result, _, _ = evaluate_judgment_set(
+        judgments[0],
+        ahp.build_criteria_matrix,
+        ahp.CRITERIA_ORDER,
+    )
+    payment_result, _, _ = evaluate_judgment_set(
+        judgments[1],
+        ahp.build_payment_method_matrix,
+        ahp.PAYMENT_METHOD_ORDER,
+    )
+    return criteria_result is not None and payment_result is not None
 
 
 def build_confirmed_preferences(state: AssistantFormState) -> ConfirmedAHPPreferences:
-    criteria_result, criteria_message, criteria_ok = evaluate_judgment_set(
+    criteria_result, criteria_message, _ = evaluate_judgment_set(
         state.criteria_judgments,
         ahp.build_criteria_matrix,
         ahp.CRITERIA_ORDER,
     )
-    if not criteria_ok or criteria_result is None:
+    if criteria_result is None:
         raise ValueError(f"Criteria comparisons: {criteria_message}")
 
-    payment_result, payment_message, payment_ok = evaluate_judgment_set(
+    payment_result, payment_message, _ = evaluate_judgment_set(
         state.payment_method_judgments,
         ahp.build_payment_method_matrix,
         ahp.PAYMENT_METHOD_ORDER,
     )
-    if not payment_ok or payment_result is None:
+    if payment_result is None:
         raise ValueError(f"Payment-method comparisons: {payment_message}")
 
     return ConfirmedAHPPreferences(
@@ -1654,6 +1713,28 @@ def preference_confirmation_card(
     # AI preferences banner - farmer-friendly
     ai_banner = []
     interview_warning_controls: list[ft.Control] = []
+    consistency_issues = _preference_consistency_issues(form_state)
+    consistency_warning_controls: list[ft.Control] = []
+    if consistency_issues:
+        consistency_warning_controls = [
+            ft.Container(
+                bgcolor="#FFF3E0",
+                border_radius=12 * scale,
+                padding=ft.Padding.symmetric(
+                    horizontal=10 * scale,
+                    vertical=7 * scale,
+                ),
+                content=ft.Text(
+                    "You can continue to view buyers, but a definitive ranking "
+                    "requires both preference sets to pass the consistency "
+                    "check (CR <= 0.10). "
+                    + " ".join(consistency_issues),
+                    size=10 * scale,
+                    color="#8A3B00",
+                    font_family="Inter",
+                ),
+            )
+        ]
     if interview_ready and form_state.interview_warning:
         interview_warning_controls = [
             ft.Container(
@@ -1698,7 +1779,9 @@ def preference_confirmation_card(
                             ],
                         ),
                         ft.Text(
-                            "Review the three categories below. If everything looks correct, tap Confirm Preferences.",
+                            "Review the three categories below. Confirm Preferences "
+                            "continues to the buyer list; a definitive ranking "
+                            "requires both consistency checks to pass.",
                             size=10 * scale,
                             color="#355333",
                             font_family="Inter",
@@ -1791,6 +1874,7 @@ def preference_confirmation_card(
                 ),
                 *ai_banner,
                 *interview_warning_controls,
+                *consistency_warning_controls,
                 *message_preview,
                 *extracted_controls,
             ],
@@ -2905,12 +2989,7 @@ def mobile_review(
 ) -> ft.Stack:
     form_state = state or AssistantFormState()
     # Check if preferences are ready for confirmation (interview or AI flow)
-    ready = False
-    if form_state.interview_state is not None and form_state.interview_state.completed:
-        ready = True
-    elif form_state.gemini_result is not None:
-        ai_criteria_judgments, ai_payment_judgments, _, _ = _prepare_ahp_from_ai_preferences(form_state)
-        ready = ai_criteria_judgments is not None and ai_payment_judgments is not None
+    ready = can_confirm_preferences(form_state)
     return ft.Stack(
         width=FRAME_WIDTH * scale,
         height=FRAME_HEIGHT * scale,
@@ -3344,12 +3423,7 @@ def desktop_review(
 ) -> ft.Control:
     form_state = state or AssistantFormState()
     # Check if preferences are ready for confirmation (interview or AI flow)
-    ready = False
-    if form_state.interview_state is not None and form_state.interview_state.completed:
-        ready = True
-    elif form_state.gemini_result is not None:
-        ai_criteria_judgments, ai_payment_judgments, _, _ = _prepare_ahp_from_ai_preferences(form_state)
-        ready = ai_criteria_judgments is not None and ai_payment_judgments is not None
+    ready = can_confirm_preferences(form_state)
     scale = clamp(min(width / 1360, height / 900), 0.65, 1.12)
     side_margin = clamp(width * 0.05, 28, 84)
     content_width = width - 2 * side_margin
@@ -4595,8 +4669,6 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
                 for pair, value in payment_judgments.items():
                     state.payment_method_judgments[pair] = float(value)
 
-                # Interview validation already confirmed template match
-                state.interview_state.mark_confirmed()
             else:
                 # Fallback: Prepare AHP inputs from AI-extracted preferences
                 if state.gemini_result is not None:
@@ -4653,6 +4725,8 @@ def main(page: ft.Page, *, on_exit=None, on_complete=None, on_home=None,
                         state.payment_method_judgments[pair] = value
 
             confirmed = build_confirmed_preferences(state)
+            if state.interview_state is not None and state.interview_state.answers:
+                state.interview_state.mark_confirmed()
         except ValueError as error:
             show_feedback(page, str(error))
             return

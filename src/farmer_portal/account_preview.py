@@ -68,9 +68,12 @@ def set_buyer_active(identifier: str, active: bool) -> bool:
 def find_account(identifier: str) -> PreviewAccount | None:
     normalized = identifier.strip().casefold()
     return next(
-        (account for account in ACCOUNTS.values()
-         if account.identifier.casefold() == normalized
-         or account.username.casefold() == normalized
-         or account.email.casefold() == normalized),
+        (
+            account
+            for account in ACCOUNTS.values()
+            if account.identifier.casefold() == normalized
+            or account.username.casefold() == normalized
+            or account.email.casefold() == normalized
+        ),
         None,
     )

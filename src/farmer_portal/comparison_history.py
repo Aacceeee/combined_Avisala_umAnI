@@ -1121,7 +1121,7 @@ def main(
         if state["view"] in ("buyer", "contact") and current_buyer is None:
             state["view"] = "details"
 
-        if width < MOBILE_BREAKPOINT:
+        if width < MOBILE_BREAKPOINT and height >= width:
             scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, 1.15)
             screen_width = FRAME_WIDTH * scale
             screen_height = FRAME_HEIGHT * scale

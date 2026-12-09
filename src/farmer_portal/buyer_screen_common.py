@@ -7,6 +7,19 @@ from . import farmer_dashboard as dashboard
 FRAME_WIDTH = 393
 FRAME_HEIGHT = 852
 BACKGROUND_ASSET = dashboard.BACKGROUND_ASSET
+LANDSCAPE_PANEL_WIDTH_RATIO = 0.69
+
+
+def desktop_panel_width(
+    width: float,
+    height: float,
+    content_width: float,
+    scale: float,
+) -> float:
+    panel_width = 1160 * scale
+    if width > height:
+        panel_width = max(panel_width, width * LANDSCAPE_PANEL_WIDTH_RATIO)
+    return min(content_width, panel_width)
 
 
 def mobile_background(

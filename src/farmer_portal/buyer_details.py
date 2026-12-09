@@ -152,6 +152,7 @@ def _buyer_profile_card(
     buyer: Buyer,
     *,
     desktop: bool,
+    allow_wrapping: bool = False,
 ) -> ft.Container:
     image_size = (108 if desktop else 70) * scale
     supplemental_content: list[ft.Control] = []
@@ -167,7 +168,11 @@ def _buyer_profile_card(
                 color="#545954",
                 font_family="Inter",
                 text_align=ft.TextAlign.CENTER,
-                max_lines=2 if desktop else 1,
+                max_lines=(
+                    None
+                    if allow_wrapping
+                    else (2 if desktop else 1)
+                ),
             )
         )
     elif buyer.business_type:
@@ -188,7 +193,8 @@ def _buyer_profile_card(
                         font_family="Inter",
                         weight=ft.FontWeight.W_700,
                         text_align=ft.TextAlign.RIGHT,
-                        no_wrap=True,
+                        expand=allow_wrapping,
+                        no_wrap=not allow_wrapping,
                     ),
                 ],
             )
@@ -222,8 +228,12 @@ def _buyer_profile_card(
                                     color="#043108",
                                     font_family="Inter",
                                     weight=ft.FontWeight.W_800,
-                                    max_lines=1,
-                                    overflow=ft.TextOverflow.ELLIPSIS,
+                                    max_lines=None if allow_wrapping else 1,
+                                    overflow=(
+                                        None
+                                        if allow_wrapping
+                                        else ft.TextOverflow.ELLIPSIS
+                                    ),
                                 ),
                                 ft.Container(
                                     bgcolor="#A2E66C",
@@ -268,7 +278,10 @@ def _buyer_profile_card(
                                             size=(14 if desktop else 12) * scale,
                                             color="#31562C",
                                             font_family="Inter",
-                                            max_lines=2,
+                                            expand=allow_wrapping,
+                                            max_lines=(
+                                                None if allow_wrapping else 2
+                                            ),
                                         ),
                                     ],
                                 ),
@@ -287,6 +300,7 @@ def _offer_card(
     buyer: Buyer,
     *,
     compact: bool = False,
+    allow_wrapping: bool = False,
 ) -> ft.Container:
     return ft.Container(
         bgcolor="#D9D9D9",
@@ -323,7 +337,7 @@ def _offer_card(
                                     color="#043108",
                                     font_family="Inter",
                                     weight=ft.FontWeight.W_800,
-                                    max_lines=1,
+                                    max_lines=None if allow_wrapping else 1,
                                 ),
                             ],
                         ),
@@ -353,7 +367,7 @@ def _offer_card(
                                     font_family="Inter",
                                     weight=ft.FontWeight.W_800,
                                     text_align=ft.TextAlign.CENTER,
-                                    max_lines=1,
+                                    max_lines=None if allow_wrapping else 1,
                                 ),
                             ],
                         ),
@@ -369,6 +383,7 @@ def _payment_requirements_card(
     buyer: Buyer,
     *,
     compact: bool = False,
+    allow_wrapping: bool = False,
 ) -> ft.Container:
     sections: list[ft.Control] = [
         _detail_heading(
@@ -396,7 +411,9 @@ def _payment_requirements_card(
                 size=(10 if compact else 12) * scale,
                 color="#545954",
                 font_family="Inter",
-                max_lines=1 if compact else 3,
+                max_lines=(
+                    1 if compact else (None if allow_wrapping else 3)
+                ),
             )
         )
     if buyer.requirements:
@@ -535,6 +552,7 @@ def _status_card(
     buyer: Buyer,
     *,
     compact: bool = False,
+    allow_wrapping: bool = False,
 ) -> ft.Container:
     return ft.Container(
         bgcolor="#D9D9D9",
@@ -589,7 +607,7 @@ def _status_card(
                                                 color="#265304",
                                                 font_family="Inter",
                                                 weight=ft.FontWeight.W_700,
-                                                no_wrap=True,
+                                                no_wrap=not allow_wrapping,
                                             ),
                                         ],
                                     ),
@@ -610,8 +628,12 @@ def _status_card(
                                             * scale,
                                             color="#545954",
                                             font_family="Inter",
-                                            no_wrap=True,
-                                            overflow=ft.TextOverflow.ELLIPSIS,
+                                            no_wrap=not allow_wrapping,
+                                            overflow=(
+                                                None
+                                                if allow_wrapping
+                                                else ft.TextOverflow.ELLIPSIS
+                                            ),
                                         ),
                                     ]
                                     if buyer.last_confirmed
@@ -796,7 +818,14 @@ def desktop_screen(
     on_settings: Callable[[ft.ControlEvent], None] | None = None,
     on_home: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Stack:
-    scale = assistant.clamp(min(width / 1366, height / 900), 0.72, 1.12)
+    raw_scale = min(width / 1366, height / 900)
+    scale = assistant.clamp(
+        raw_scale,
+        0.45 if width > height else 0.72,
+        1.12,
+    )
+    compact_landscape = width > height and width < 1000
+    landscape = width > height
     side_margin = assistant.clamp(width * 0.05, 28, 84)
     content_width = width - 2 * side_margin
     header = assistant.desktop_header(
@@ -804,27 +833,48 @@ def desktop_screen(
         on_back,
         on_home=on_home,
         on_settings=on_settings,
-        width=width,
+        width=1000 if compact_landscape else width,
     )
-    header_height = (138 if width < 1000 else 78) * scale
+    header_height = (138 if width < 1000 and not compact_landscape else 78) * scale
     panel_top_min = 20 * scale + header_height + 20 * scale
     available_height = max(260 * scale, height - panel_top_min - 16 * scale)
-    panel_width = min(content_width, 1160 * scale)
-    panel_height = min(620 * scale, available_height)
+    panel_width = screen_common.desktop_panel_width(
+        width,
+        height,
+        content_width,
+        scale,
+    )
+    panel_height_scale = (
+        700
+        if width >= 1000 and width > height and height < 800
+        else 620
+    )
+    panel_height = min(panel_height_scale * scale, available_height)
     panel_top = max((height - panel_height) / 2, panel_top_min)
     panel_top = min(
         panel_top,
         max(panel_top_min, height - panel_height - 16 * scale),
     )
-    content = ft.Column(
-        expand=True,
-        spacing=12 * scale,
-        scroll=ft.ScrollMode.AUTO,
-        controls=[
-            ft.Row(
+    details_width = panel_width - 56 * scale
+    detail_column_width = (details_width - 12 * scale) / 2
+    detail_sections = [
+        ft.Container(
+            width=details_width,
+            content=ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 controls=[
+                    *(
+                        [
+                            ft.Icon(
+                                ft.Icons.GROUPS,
+                                size=20 * scale,
+                                color="#FFFFFF",
+                            )
+                        ]
+                        if compact_landscape
+                        else []
+                    ),
                     ft.Column(
                         spacing=3 * scale,
                         controls=[
@@ -854,40 +904,94 @@ def desktop_screen(
                     ),
                 ],
             ),
-            _buyer_profile_card(scale, buyer, desktop=True),
-            ft.Row(
+        ),
+        ft.Container(
+            width=details_width,
+            content=_buyer_profile_card(
+                scale,
+                buyer,
+                desktop=True,
+                allow_wrapping=landscape,
+            ),
+        ),
+        ft.Container(
+            width=details_width,
+            content=ft.Row(
+                width=details_width,
                 spacing=12 * scale,
-                vertical_alignment=ft.CrossAxisAlignment.STRETCH,
                 controls=[
                     ft.Container(
-                        expand=1,
-                        content=_offer_card(scale, buyer),
+                        width=detail_column_width,
+                        content=_offer_card(
+                            scale,
+                            buyer,
+                            allow_wrapping=landscape,
+                        ),
                     ),
                     ft.Container(
-                        expand=1,
-                        content=_payment_requirements_card(scale, buyer),
+                        width=detail_column_width,
+                        content=_payment_requirements_card(
+                            scale,
+                            buyer,
+                            allow_wrapping=landscape,
+                        ),
                     ),
                 ],
             ),
-            ft.Row(
+        ),
+        ft.Container(
+            width=details_width,
+            content=ft.Row(
+                width=details_width,
                 spacing=12 * scale,
-                vertical_alignment=ft.CrossAxisAlignment.STRETCH,
                 controls=[
                     *(
                         [
                             ft.Container(
-                                expand=1,
+                                width=detail_column_width,
                                 content=_distance_card(scale, buyer),
+                            )
+                        ]
+                        if buyer.distance
+                        else [
+                            ft.Container(
+                                width=details_width,
+                                content=_status_card(
+                                    scale,
+                                    buyer,
+                                    allow_wrapping=landscape,
+                                ),
+                            )
+                        ]
+                    ),
+                    *(
+                        [
+                            ft.Container(
+                                width=detail_column_width,
+                                content=_status_card(
+                                    scale,
+                                    buyer,
+                                    allow_wrapping=landscape,
+                                ),
                             )
                         ]
                         if buyer.distance
                         else []
                     ),
-                    ft.Container(
-                        expand=1,
-                        content=_status_card(scale, buyer),
-                    ),
                 ],
+            ),
+        ),
+    ]
+    content = ft.Column(
+        expand=True,
+        spacing=8 * scale,
+        controls=[
+            ft.Column(
+                expand=True,
+                spacing=8 * scale,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                scroll=ft.ScrollMode.AUTO,
+                controls=detail_sections,
             ),
             ft.Container(
                 alignment=ft.Alignment.CENTER,
@@ -979,7 +1083,7 @@ def main(page: ft.Page) -> None:
     def render(_event: ft.ControlEvent | None = None) -> None:
         width = page.width or screen_common.FRAME_WIDTH
         height = page.height or screen_common.FRAME_HEIGHT
-        if width < MOBILE_BREAKPOINT:
+        if width < MOBILE_BREAKPOINT and height >= width:
             scale = min(
                 width / screen_common.FRAME_WIDTH,
                 height / screen_common.FRAME_HEIGHT,

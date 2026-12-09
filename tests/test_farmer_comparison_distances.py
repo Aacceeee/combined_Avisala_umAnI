@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import flet as ft
 import pytest
 
+from farmer_portal import ahp
 from farmer_portal import comparison_records
 from farmer_portal import buyer_details
 from farmer_portal import comparison_results
@@ -166,6 +167,149 @@ def test_sample_buyer_distance_display_is_preserved() -> None:
     )
 
     assert "Pili, Camarines Sur · 2.4 km" in _texts(page.controls[0])
+
+
+def test_landscape_comparison_results_route_uses_responsive_desktop_screen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page = FakePage(650)
+    page.height = 390
+    expected_screen = ft.Container()
+    captured = {}
+
+    def desktop_screen(width, height, *_args, **_kwargs):
+        captured.update(width=width, height=height)
+        return expected_screen
+
+    def unexpected_mobile_screen(*_args, **_kwargs):
+        raise AssertionError("Landscape must not use the fixed portrait canvas.")
+
+    monkeypatch.setattr(comparison_results, "desktop_screen", desktop_screen)
+    monkeypatch.setattr(comparison_results, "mobile_screen", unexpected_mobile_screen)
+
+    comparison_results.main(page, eligible_buyers=())
+
+    assert captured == {"width": 650, "height": 390}
+    assert page.controls[0].content.controls[-1] is expected_screen
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "card_height", "panel_content_height"),
+    [
+        (1366, 382, 344, 522),
+        (1366, 697, 344, 522),
+        (650, 390, 102, 391),
+    ],
+)
+def test_landscape_incomplete_results_panel_fits_cards_and_action_row(
+    width: int,
+    height: int,
+    card_height: int,
+    panel_content_height: int,
+) -> None:
+    buyers = (
+        _buyer(),
+        replace(
+            _buyer(latitude=1, longitude=1),
+            name="Another Buyer",
+            buyer_profile_id="another-profile-id",
+            offer_id="another-offer-id",
+        ),
+    )
+    evaluations = tuple(
+        ahp.BuyerEvaluation(
+            buyer_id=buyer.buyer_profile_id or "",
+            offered_price=buyer.price,
+            distance=buyer.distance,
+            payment_method=buyer.payment,
+        )
+        for buyer in buyers
+    )
+    result = ahp.ComparisonResult(
+        status="incomplete",
+        buyers=evaluations,
+    )
+    buyers_by_id = {
+        buyer.buyer_profile_id or "": buyer
+        for buyer in buyers
+    }
+    screen = comparison_results.desktop_screen(
+        width,
+        height,
+        lambda _buyer: lambda _event: None,
+        lambda _event: None,
+        lambda _event: None,
+        buyers=buyers,
+        sample_data=False,
+        comparison_result=result,
+        buyers_by_id=buyers_by_id,
+        save_label="Complete to Save",
+    )
+    panel, action_row = screen.controls[1:]
+    scale = max(0.45, min(width / 1366, height / 900))
+    result_rows = panel.content.controls[1]
+    cards = (
+        result_rows.controls[0].controls
+        if width >= comparison_results.DESKTOP_GRID_BREAKPOINT
+        else result_rows.controls
+    )
+
+    assert "Comparison incomplete" in _texts(panel)
+    assert panel.content.scroll == ft.ScrollMode.AUTO
+    assert len(cards) == len(buyers)
+    assert all(card.height == pytest.approx(card_height * scale) for card in cards)
+    assert panel.height >= panel_content_height * scale
+    assert panel.top < (height - panel.height) / 2
+    assert action_row.top + 50 * scale <= height - 16 * scale
+
+
+def test_incomplete_ranking_can_open_selected_buyer_details() -> None:
+    page = FakePage()
+    buyer = _buyer()
+    another_buyer = replace(
+        _buyer(latitude=1, longitude=1),
+        name="Another Buyer",
+        buyer_profile_id="another-profile-id",
+        offer_id="another-offer-id",
+    )
+    comparison_results.main(
+        page,
+        eligible_buyers=(buyer, another_buyer),
+        farmer_location=LocationResult(
+            location_text=None,
+            latitude=0,
+            longitude=0,
+            source="gps",
+        ),
+        criteria_judgments={
+            ("offered_price", "distance"): 3,
+            ("offered_price", "payment_conditions"): 5,
+            ("distance", "payment_conditions"): 3,
+        },
+        payment_method_judgments={
+            ("cash_upon_weighing", "bank_transfer"): 1 / 3,
+            ("cash_upon_weighing", "cash_on_delivery"): 1 / 3,
+            ("bank_transfer", "cash_on_delivery"): 3,
+        },
+    )
+
+    assert "Comparison incomplete" in _texts(page.controls[0])
+    details_button = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and control.on_click is not None
+        and isinstance(control.content, ft.Row)
+        and any(
+            isinstance(child, ft.Text) and child.value == "View Full\nDetails"
+            for child in control.content.controls
+        )
+    )
+    details_button.on_click(None)
+
+    text_values = _texts(page.controls[0])
+    assert "Buyer Details" in text_values
+    assert len({buyer.name, another_buyer.name} & text_values) == 1
 
 
 def test_completed_comparison_is_saved_and_confirmed_to_farmer(
