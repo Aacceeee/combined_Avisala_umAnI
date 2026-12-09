@@ -1015,6 +1015,23 @@ def main(
 
         def confirm_delete(_event: ft.ControlEvent) -> None:
             close_dialog(_event)
+            if supabase is not None:
+                try:
+                    comparison_records.delete_comparison_record(
+                        supabase,
+                        record.id,
+                    )
+                except Exception as error:
+                    logging.getLogger(__name__).warning(
+                        "Comparison deletion failed (%s).",
+                        type(error).__name__,
+                    )
+                    show_feedback(
+                        page,
+                        "The comparison could not be deleted. Check your account permissions and try again.",
+                    )
+                    return
+
             current_records = state["records"]
             if isinstance(current_records, tuple):
                 state["records"] = tuple(

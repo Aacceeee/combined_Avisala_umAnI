@@ -82,7 +82,8 @@ class FakeSupabase:
         self.auth = SimpleNamespace(
             sign_in_with_password=lambda _credentials: SimpleNamespace(
                 user=SimpleNamespace(id="farmer-user-id", email="farmer@example.com")
-            )
+            ),
+            sign_out=lambda _options=None: None,
         )
         self.saved_location = saved_location
         self.functions = FakeFunctions(
@@ -90,6 +91,25 @@ class FakeSupabase:
             error=function_error,
         )
         self.table_names = []
+
+    def rpc(self, name, arguments=None):
+        class Query:
+            def execute(inner_self):
+                if name == "login_lock_status":
+                    return SimpleNamespace(
+                        data=[{"is_locked": False, "retry_after_seconds": 0}]
+                    )
+                if name == "clear_login_lockout":
+                    return SimpleNamespace(data=True)
+                if name == "record_login_success":
+                    return SimpleNamespace(data=None)
+                if name == "current_user_access_status":
+                    raise NotImplementedError
+                if name == "revoke_current_auth_session":
+                    return SimpleNamespace(data=True)
+                return SimpleNamespace(data=None)
+
+        return Query()
 
     def table(self, table_name: str):
         self.table_names.append(table_name)

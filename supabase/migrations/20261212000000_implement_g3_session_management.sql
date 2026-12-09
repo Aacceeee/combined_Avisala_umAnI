@@ -2,9 +2,12 @@ DO $$
 BEGIN
     IF to_regclass('public.user_roles') IS NULL
        OR to_regprocedure('public.current_user_access_status()') IS NULL
-       OR to_regprocedure('public.has_active_account()') IS NULL THEN
+       OR to_regprocedure('public.has_active_account()') IS NULL
+       OR to_regclass('public.audit_events') IS NULL
+       OR to_regprocedure('public.record_login_success()') IS NULL
+       OR to_regprocedure('public.record_login_failure(text)') IS NULL THEN
         RAISE EXCEPTION
-            'Apply the G1-G4 and G5-G7 RBAC migrations before this migration.';
+            'Apply the complete G1-G4 and G5-G7 migrations before this migration.';
     END IF;
 END
 $$;

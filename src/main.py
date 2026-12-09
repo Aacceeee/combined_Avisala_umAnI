@@ -602,6 +602,7 @@ def main(
     from buyer_portal import login as buyer_app
     from buyer_portal import common as buyer_common
     from buyer_portal.dashboard import BuyerAccount, PurchasingOffer
+    from buyer_portal import resource_service as buyer_resource_service
     from farmer_portal import login as shared_login
     from farmer_portal import register as farmer_register
     from buyer_portal import register as buyer_register
@@ -1091,15 +1092,9 @@ def main(
             return
 
         try:
-            buyer_profile_response = (
-                supabase.table("buyer_profiles")
-                .select(
-                    "id,user_id,business_name,business_type,address,contact_number,"
-                    "verification_status,rejection_reason,is_active,geocoding_status"
-                )
-                .eq("user_id", authenticated.user_id)
-                .maybe_single()
-                .execute()
+            buyer_profile = buyer_resource_service.load_own_profile(
+                supabase,
+                authenticated.user_id,
             )
         except Exception:
             try:
@@ -1113,11 +1108,6 @@ def main(
             render()
             return
 
-        buyer_profile = (
-            buyer_profile_response.data
-            if buyer_profile_response is not None
-            else None
-        )
         if buyer_profile is None:
             try:
                 logout_user(supabase)
@@ -1239,22 +1229,9 @@ def main(
         offer_load_failed = False
         if supabase is not None:
             try:
-                offer_response = (
-                    supabase.table("buyer_offers")
-                    .select(
-                        "id,buying_price_per_kg,max_accepted_quantity_kg,"
-                        "payment_method,requirements,verification_status,updated_at,"
-                        "status_note"
-                    )
-                    .eq("buyer_id", buyer_profile_id)
-                    .eq("is_current", True)
-                    .maybe_single()
-                    .execute()
-                )
-                offer_data = (
-                    offer_response.data
-                    if offer_response is not None
-                    else None
+                offer_data = buyer_resource_service.load_current_offer(
+                    supabase,
+                    buyer_profile_id,
                 )
             except Exception:
                 logger.exception(
@@ -1525,7 +1502,6 @@ def main(
                         "business_name": values["business_name"].strip(),
                         "business_type": values["business_type"].strip(),
                         "address": values["address"].strip(),
-                        "contact_number": normalized_phone,
                     },
                 },
             })
@@ -1597,6 +1573,17 @@ def main(
         # attempt geocoding immediately. The same client holds the signup session.
         # Use getattr to safely handle missing session attribute (AuthResponse guarantees it, but be defensive).
         session = getattr(response, "session", None)
+        if profile_created and session is not None:
+            if os.getenv("UMANI_ENCRYPTION_SERVICE_URL", "").strip():
+                try:
+                    from encryption_client import update_own_contact_number
+
+                    update_own_contact_number(supabase, normalized_phone)
+                except Exception:
+                    logger.exception(
+                        "Buyer signup succeeded but the contact number could not be encrypted."
+                    )
+                    return
         if profile_created and session is not None:
             try:
                 result = supabase.functions.invoke(

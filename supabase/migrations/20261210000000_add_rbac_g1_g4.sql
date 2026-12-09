@@ -14,12 +14,12 @@ BEGIN
 
     IF NOT EXISTS (
         SELECT 1
-        FROM information_schema.columns
-        WHERE table_schema = 'public'
-          AND table_name = 'profiles'
-          AND column_name IN ('id', 'role')
-        GROUP BY table_schema, table_name
-        HAVING count(DISTINCT column_name) = 2
+        FROM information_schema.columns AS cols
+        WHERE cols.table_schema = 'public'
+          AND cols.table_name = 'profiles'
+          AND cols.column_name IN ('id', 'role')
+        GROUP BY cols.table_schema, cols.table_name
+        HAVING count(DISTINCT cols.column_name) = 2
     ) THEN
         RAISE EXCEPTION
             'public.profiles must contain id and role columns before applying RBAC.';
@@ -27,12 +27,12 @@ BEGIN
 
     IF NOT EXISTS (
         SELECT 1
-        FROM information_schema.columns
-        WHERE table_schema = 'public'
-          AND table_name = 'buyer_profiles'
-          AND column_name IN ('user_id', 'is_active')
-        GROUP BY table_schema, table_name
-        HAVING count(DISTINCT column_name) = 2
+        FROM information_schema.columns AS cols
+        WHERE cols.table_schema = 'public'
+          AND cols.table_name = 'buyer_profiles'
+          AND cols.column_name IN ('user_id', 'is_active')
+        GROUP BY cols.table_schema, cols.table_name
+        HAVING count(DISTINCT cols.column_name) = 2
     ) THEN
         RAISE EXCEPTION
             'public.buyer_profiles must contain user_id and is_active columns before applying RBAC.';
@@ -40,11 +40,11 @@ BEGIN
 
     IF EXISTS (
         SELECT 1
-        FROM information_schema.columns
-        WHERE table_schema = 'public'
-          AND table_name = 'profiles'
-          AND column_name = 'is_active'
-          AND data_type <> 'boolean'
+        FROM information_schema.columns AS cols
+        WHERE cols.table_schema = 'public'
+          AND cols.table_name = 'profiles'
+          AND cols.column_name = 'is_active'
+          AND cols.data_type <> 'boolean'
     ) THEN
         RAISE EXCEPTION
             'public.profiles.is_active must be boolean when present.';
@@ -114,7 +114,7 @@ ALTER TABLE public.user_roles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.role_permissions ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.roles, public.permissions,
     public.user_roles, public.role_permissions
-FROM anon, authenticated;
+FROM PUBLIC, anon, authenticated;
 
 INSERT INTO public.roles (role_key, display_name, description)
 VALUES
@@ -230,6 +230,34 @@ CREATE TRIGGER profiles_sync_rbac_role
 AFTER INSERT OR UPDATE OR DELETE ON public.profiles
 FOR EACH ROW
 EXECUTE FUNCTION public.sync_profile_role_to_user_roles();
+
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM public.profiles p
+        LEFT JOIN auth.users account ON account.id = p.id
+        WHERE account.id IS NULL
+    ) THEN
+        RAISE EXCEPTION
+            'Every existing profile must reference an auth.users account before RBAC backfill.';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+        FROM public.profiles p
+        WHERE p.role IS NULL
+           OR NOT EXISTS (
+                SELECT 1
+                FROM public.roles r
+                WHERE r.role_key = lower(p.role::text)
+           )
+    ) THEN
+        RAISE EXCEPTION
+            'Every existing profile role must match a seeded RBAC role before backfill.';
+    END IF;
+END
+$$;
 
 INSERT INTO public.user_roles (user_id, role_key, assignment_source)
 SELECT p.id, lower(p.role::text), 'profile'
@@ -623,9 +651,8 @@ CREATE TABLE IF NOT EXISTS public.audit_logs (
 );
 
 ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.audit_logs FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON TABLE public.audit_logs TO authenticated;
-REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.audit_logs
-FROM authenticated, anon;
 
 DROP POLICY IF EXISTS audit_logs_auditor_read ON public.audit_logs;
 CREATE POLICY audit_logs_auditor_read
@@ -634,6 +661,53 @@ CREATE POLICY audit_logs_auditor_read
     FOR SELECT
     TO authenticated
     USING (public.has_permission('audit.logs.read'));
+
+CREATE OR REPLACE FUNCTION public.redact_legacy_audit_json(value jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql
+IMMUTABLE
+STRICT
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+    result jsonb;
+BEGIN
+    IF jsonb_typeof(value) = 'object' THEN
+        SELECT COALESCE(
+            jsonb_object_agg(
+                entry.key,
+                CASE
+                    WHEN lower(entry.key) IN (
+                        'password', 'password_hash', 'password_digest',
+                        'access_token', 'refresh_token', 'id_token', 'token',
+                        'credential', 'credentials', 'secret', 'api_key',
+                        'apikey', 'authorization', 'otp', 'recovery_token',
+                        'confirmation_token', 'invitation_token',
+                        'contact_number', 'phone_number', 'phone',
+                        'address', 'location', 'latitude', 'longitude',
+                        'email', 'email_address', 'rejection_reason',
+                        'status_note', 'session_id'
+                    ) THEN '[REDACTED]'
+                    ELSE public.redact_legacy_audit_json(entry.value)
+                END
+            ),
+            '{}'::jsonb
+        )
+        INTO result
+        FROM jsonb_each(value) AS entry;
+        RETURN result;
+    ELSIF jsonb_typeof(value) = 'array' THEN
+        SELECT COALESCE(
+            jsonb_agg(public.redact_legacy_audit_json(item.value)),
+            '[]'::jsonb
+        )
+        INTO result
+        FROM jsonb_array_elements(value) AS item(value);
+        RETURN result;
+    END IF;
+    RETURN value;
+END;
+$$;
 
 CREATE OR REPLACE FUNCTION public.capture_umani_audit_log()
 RETURNS trigger
@@ -647,12 +721,16 @@ DECLARE
     row_id text;
 BEGIN
     IF TG_OP IN ('UPDATE', 'DELETE') THEN
-        previous_row := to_jsonb(OLD)
-            - ARRAY['password', 'password_hash', 'access_token', 'refresh_token'];
+        previous_row := public.redact_legacy_audit_json(
+            to_jsonb(OLD)
+                - ARRAY['password', 'password_hash', 'access_token', 'refresh_token']
+        );
     END IF;
     IF TG_OP IN ('INSERT', 'UPDATE') THEN
-        current_row := to_jsonb(NEW)
-            - ARRAY['password', 'password_hash', 'access_token', 'refresh_token'];
+        current_row := public.redact_legacy_audit_json(
+            to_jsonb(NEW)
+                - ARRAY['password', 'password_hash', 'access_token', 'refresh_token']
+        );
     END IF;
 
     row_id := COALESCE(
@@ -747,8 +825,6 @@ BEGIN
             RETURN QUERY
             SELECT jsonb_build_object(
                 'user_id', fp.user_id,
-                'phone_number', fp.phone_number,
-                'location', fp.location,
                 'created_at', fp.created_at
             )
             FROM public.farmer_profiles fp;
@@ -759,10 +835,7 @@ BEGIN
                 'user_id', bp.user_id,
                 'business_name', bp.business_name,
                 'business_type', bp.business_type,
-                'address', bp.address,
-                'contact_number', bp.contact_number,
                 'verification_status', bp.verification_status,
-                'rejection_reason', bp.rejection_reason,
                 'is_active', bp.is_active,
                 'geocoding_status', bp.geocoding_status
             )
@@ -772,12 +845,7 @@ BEGIN
             SELECT jsonb_build_object(
                 'id', bo.id,
                 'buyer_id', bo.buyer_id,
-                'buying_price_per_kg', bo.buying_price_per_kg,
-                'max_accepted_quantity_kg', bo.max_accepted_quantity_kg,
-                'payment_method', bo.payment_method,
-                'requirements', bo.requirements,
                 'verification_status', bo.verification_status,
-                'status_note', bo.status_note,
                 'is_current', bo.is_current,
                 'submitted_at', bo.submitted_at,
                 'updated_at', bo.updated_at
@@ -790,14 +858,9 @@ BEGIN
                 'farmer_id', c.farmer_id,
                 'crop', c.crop,
                 'quantity_kg', c.quantity_kg,
-                'location', c.location,
                 'created_at', c.created_at,
                 'top_buyer_id', c.top_buyer_id,
-                'top_buyer_name', c.top_buyer_name,
-                'distance_km', c.distance_km,
-                'origin_latitude', c.origin_latitude,
-                'origin_longitude', c.origin_longitude,
-                'buyer_results', c.buyer_results
+                'top_buyer_name', c.top_buyer_name
             )
             FROM public.comparisons c;
         WHEN 'comparison_results' THEN
@@ -812,7 +875,23 @@ BEGIN
             FROM public.comparison_results cr;
         WHEN 'audit_logs' THEN
             RETURN QUERY
-            SELECT to_jsonb(al)
+            SELECT jsonb_set(
+                jsonb_set(
+                    to_jsonb(al),
+                    '{old_values}',
+                    COALESCE(
+                        public.redact_legacy_audit_json(al.old_values),
+                        'null'::jsonb
+                    ),
+                    TRUE
+                ),
+                '{new_values}',
+                COALESCE(
+                    public.redact_legacy_audit_json(al.new_values),
+                    'null'::jsonb
+                ),
+                TRUE
+            )
             FROM public.audit_logs al;
     END CASE;
 END;

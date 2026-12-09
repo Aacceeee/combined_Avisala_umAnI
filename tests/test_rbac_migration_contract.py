@@ -30,6 +30,20 @@ USER_ACCESS_VERIFICATION_MIGRATION = (
     / "migrations"
     / "20261214000000_add_buyer_verification_to_user_access.sql"
 )
+S4S5_MIGRATION = (
+    Path(__file__).resolve().parents[1]
+    / "supabase"
+    / "migrations"
+    / "20261215000000_implement_s4_s5_resource_crud.sql"
+)
+BUYER_PERMISSION_HOTFIX = (
+    Path(__file__).resolve().parents[1]
+    / "production_buyer_permission_hotfix.sql"
+)
+ACCOUNT_LOGIN_LOCKOUT = (
+    Path(__file__).resolve().parents[1]
+    / "production_account_login_lockout.sql"
+)
 
 
 def test_migration_seeds_four_roles_and_at_least_twelve_permissions() -> None:
@@ -74,6 +88,117 @@ def test_auditor_role_has_only_read_permissions_and_database_write_guards() -> N
     assert "rbac_auditor_no_update" in sql
     assert "rbac_auditor_no_delete" in sql
     assert "public.enforce_rbac_mutation()" in sql
+
+
+def test_auditor_record_projection_omits_unapproved_confidential_fields() -> None:
+    sql = MIGRATION.read_text(encoding="utf-8")
+    reader = _function_definition(sql, "auditor_read_records")
+
+    assert "SECURITY DEFINER" in reader
+    assert "public.has_active_account()" in reader
+    assert "public.has_permission(required_permission)" in reader
+    assert "public.redact_legacy_audit_json(al.old_values)" in reader
+    assert "public.redact_legacy_audit_json(al.new_values)" in reader
+
+    confidential_fields = {
+        "'phone_number'",
+        "'location'",
+        "'address'",
+        "'contact_number'",
+        "'rejection_reason'",
+        "'buying_price_per_kg'",
+        "'max_accepted_quantity_kg'",
+        "'payment_method'",
+        "'requirements'",
+        "'status_note'",
+        "'distance_km'",
+        "'origin_latitude'",
+        "'origin_longitude'",
+        "'buyer_results'",
+    }
+    assert confidential_fields.isdisjoint(
+        re.findall(r"'[^']+'", reader)
+    )
+
+    assert "'business_name', bp.business_name" in reader
+    assert "'verification_status', bp.verification_status" in reader
+    assert "'submitted_at', bo.submitted_at" in reader
+    assert "'quantity_kg', c.quantity_kg" in reader
+    assert "'rank', cr.rank" in reader
+
+
+def test_g1_rbac_backfill_fails_closed_for_unmapped_existing_profiles() -> None:
+    sql = MIGRATION.read_text(encoding="utf-8")
+
+    assert "LEFT JOIN auth.users account ON account.id = p.id" in sql
+    assert "WHERE account.id IS NULL" in sql
+    assert "Every existing profile role must match a seeded RBAC role" in sql
+    assert "FROM PUBLIC, anon, authenticated;" in sql
+    assert (
+        "REVOKE ALL ON TABLE public.audit_logs "
+        "FROM PUBLIC, anon, authenticated;" in sql
+    )
+
+
+def test_g1_preflight_qualifies_information_schema_columns() -> None:
+    sql = MIGRATION.read_text(encoding="utf-8")
+    preflight = sql.split("ALTER TABLE public.profiles", 1)[0]
+
+    assert preflight.count(
+        "FROM information_schema.columns AS cols"
+    ) == 3
+    assert "GROUP BY cols.table_schema, cols.table_name" in preflight
+    assert re.search(
+        r"(?m)^\s*(?:WHERE|AND|GROUP BY)\s+"
+        r"(?:table_schema|table_name|column_name)\b",
+        preflight,
+    ) is None
+
+
+def test_buyer_permission_hotfix_bridges_key_formats_and_keeps_admin_reauth() -> None:
+    sql = BUYER_PERMISSION_HOTFIX.read_text(encoding="utf-8")
+    function = _function_definition(sql, "has_permission")
+
+    assert "buyer.offer:create_own" in function
+    assert "buyer.offer.submit_own" in function
+    assert "strpos(target_permission_key, ':')" in function
+    assert re.search(r"\|\|\s*'\.'\s*\|\|", function)
+    assert "public.has_active_account()" in function
+    assert "public.has_recent_password_authentication()" in function
+    assert "'admin.roles.assign'" in function
+    assert (
+        "REVOKE ALL ON FUNCTION public.has_permission(text) FROM PUBLIC, anon;"
+        in sql
+    )
+    assert (
+        "GRANT EXECUTE ON FUNCTION public.has_permission(text) TO authenticated;"
+        in sql
+    )
+
+
+def test_account_login_lockout_is_time_bounded_and_blocks_database_access() -> None:
+    sql = ACCOUNT_LOGIN_LOCKOUT.read_text(encoding="utf-8")
+    failure_function = _function_definition(sql, "record_login_failure_and_lock")
+    lock_status_function = _function_definition(sql, "login_lock_status")
+    clear_function = _function_definition(sql, "clear_login_lockout")
+    access_status_function = _function_definition(sql, "current_user_access_status")
+
+    assert "failed_attempts BETWEEN 1 AND 5" in sql
+    assert "interval '15 minutes'" in failure_function
+    assert "existing.failed_attempts + 1 >= 5" in failure_function
+    assert (
+        "PERFORM public.record_login_failure_and_lock(target_identifier);"
+        in _function_definition(sql, "record_login_failure")
+    )
+    assert "lockout.locked_until > statement_timestamp()" in lock_status_function
+    assert "public.account_login_lockouts" in clear_function
+    assert "DELETE FROM public.account_login_lockouts" in clear_function
+    assert "lockout.locked_until > statement_timestamp()" in access_status_function
+    assert "ALTER TABLE public.account_login_lockouts ENABLE ROW LEVEL SECURITY" in sql
+    assert (
+        "REVOKE ALL ON TABLE public.account_login_lockouts\n"
+        "    FROM PUBLIC, anon, authenticated, service_role;" in sql
+    )
 
 
 def _migration_text() -> str:
@@ -293,6 +418,52 @@ def test_admin_read_and_farmer_comparison_delete_policies_are_preserved() -> Non
     assert "before_row ->> 'farmer_id' = auth.uid()::text" in sql
 
 
+def test_g5_admin_policies_are_safe_to_reapply() -> None:
+    sql = G5_MIGRATION.read_text(encoding="utf-8")
+    policies = (
+        ("rbac_admin_profiles_access", "public.profiles"),
+        ("rbac_admin_farmer_profiles_access", "public.farmer_profiles"),
+        ("rbac_admin_buyer_profiles_access", "public.buyer_profiles"),
+        ("rbac_admin_buyer_offers_access", "public.buyer_offers"),
+        ("rbac_admin_comparison_results_access", "public.comparison_results"),
+        ("rbac_admin_comparisons_access", "public.comparisons"),
+    )
+
+    for policy, table in policies:
+        drop = f"DROP POLICY IF EXISTS {policy} ON {table}"
+        if table == "public.comparison_results":
+            drop = f"DROP POLICY IF EXISTS {policy}"
+        assert drop in sql
+        assert sql.index(drop) < sql.index(f"CREATE POLICY {policy}")
+
+
+def test_g5_exposes_sensitive_rpcs_only_to_authenticated_role() -> None:
+    sql = G5_MIGRATION.read_text(encoding="utf-8")
+    signatures = (
+        ("admin_list_buyers", "()"),
+        ("admin_review_buyer", "(uuid, text, text)"),
+        ("admin_set_buyer_active", "(uuid, boolean)"),
+        ("admin_review_offer", "(uuid, text, text)"),
+        ("submit_buyer_offer", "(numeric, numeric, text, text)"),
+    )
+
+    for name, signature in signatures:
+        revoke = f"REVOKE ALL ON FUNCTION public.{name}{signature}"
+        grant = f"GRANT EXECUTE ON FUNCTION public.{name}{signature} TO authenticated"
+        assert revoke in sql
+        assert sql.index(revoke) < sql.index(grant)
+
+
+def test_g5_and_g3_order_guards_require_prior_migrations() -> None:
+    g5_sql = G5_MIGRATION.read_text(encoding="utf-8")
+    g3_sql = G3_MIGRATION.read_text(encoding="utf-8")
+
+    assert "to_regprocedure('public.has_role(text)')" in g5_sql
+    assert "to_regprocedure('public.current_user_access_status()')" in g5_sql
+    assert "to_regprocedure('public.record_login_success()')" in g3_sql
+    assert "to_regprocedure('public.record_login_failure(text)')" in g3_sql
+
+
 def test_user_management_guards_self_escalation_and_last_active_admin() -> None:
     sql = G5_MIGRATION.read_text(encoding="utf-8")
     for name, permission in (
@@ -382,6 +553,9 @@ def test_audit_schema_redacts_credentials_and_records_all_protected_tables() -> 
         "'refresh_token'",
         "'credential'",
         "'secret'",
+        "'contact_number'",
+        "'rejection_reason'",
+        "'email'",
     ):
         assert protected_key in audit
     assert "record_login_success" in sql
@@ -398,6 +572,97 @@ def test_audit_schema_redacts_credentials_and_records_all_protected_tables() -> 
         "user_roles",
     ):
         assert f"'{table}'" in sql
+
+
+def test_s4_migration_uses_resource_action_keys_and_preserves_legacy_callers() -> None:
+    sql = S4S5_MIGRATION.read_text(encoding="utf-8")
+    permission_check = _function_definition(sql, "has_permission")
+    assert "strpos(canonical_permission, ':') = 0" in permission_check
+    assert "strpos(canonical_permission, '.') > 0" in permission_check
+    assert re.search(r"\|\|\s*':'\s*\|\|", permission_check)
+
+    expected_grants = {
+        ("farmer", "farmer.comparison:update_own"),
+        ("buyer", "buyer.profile:delete_own"),
+        ("buyer", "buyer.offer:create_own"),
+        ("buyer", "buyer.offer:update_own"),
+        ("buyer", "buyer.offer:delete_own"),
+    }
+    role_grants = sql.split("INSERT INTO public.role_permissions")[2].split(
+        "ON CONFLICT", 1
+    )[0]
+    grants = set(
+        re.findall(
+            r"\(\s*'([^']+)'\s*,\s*'([^']+)'\s*\)",
+            role_grants,
+        )
+    )
+    assert grants == expected_grants
+
+
+def test_s4_requires_g1_g5_g3_and_restricts_direct_offer_rpcs() -> None:
+    sql = S4S5_MIGRATION.read_text(encoding="utf-8")
+
+    for prerequisite in (
+        "public.audit_events",
+        "public.revoked_auth_sessions",
+        "public.record_login_success()",
+        "public.record_login_failure(text)",
+        "public.revoke_current_auth_session()",
+    ):
+        assert prerequisite in sql
+
+    for function, signature in (
+        ("submit_buyer_offer", "(numeric, numeric, text, text)"),
+        ("admin_review_offer", "(uuid, text, text)"),
+    ):
+        assert (
+            f"REVOKE ALL ON FUNCTION public.{function}{signature}\n"
+            "    FROM PUBLIC, anon;" in sql
+        )
+
+
+def test_s5_resource_mutations_are_owned_and_non_destructive_where_required() -> None:
+    sql = S4S5_MIGRATION.read_text(encoding="utf-8")
+    update_comparison = _function_definition(sql, "update_farmer_comparison")
+    delete_comparison = _function_definition(sql, "delete_farmer_comparison")
+    deactivate_buyer = _function_definition(sql, "deactivate_own_buyer_profile")
+    archive_offer = _function_definition(sql, "archive_buyer_offer")
+    submit_offer = _function_definition(sql, "submit_buyer_offer")
+    review_offer = _function_definition(sql, "admin_review_offer")
+
+    assert "WHERE id = target_comparison_id" in update_comparison
+    assert "AND farmer_id = auth.uid()" in update_comparison
+    assert "farmer.comparison:update_own" in update_comparison
+    assert "AND farmer_id = auth.uid()" in delete_comparison
+    assert "farmer.comparison:delete_own" in delete_comparison
+    assert "SET is_active = FALSE" in deactivate_buyer
+    assert "buyer.profile:delete_own" in deactivate_buyer
+    assert "SET archived_at = statement_timestamp()" in archive_offer
+    assert "AND offer.is_current IS TRUE" in archive_offer
+    assert "buyer.offer:delete_own" in archive_offer
+    assert "buyer.offer:create_own" in submit_offer
+    assert "buyer.offer:update_own" in submit_offer
+    assert "NOT EXISTS (" in review_offer
+    assert "profile.user_id = auth.uid()" in review_offer
+    assert "pg_trigger_depth() > 1" in sql
+    assert "archived_at IS NULL" in sql
+    assert "public.has_role('auditor')" in sql
+
+
+def test_permission_denial_edge_endpoint_accepts_canonical_keys_only_for_known_resources() -> None:
+    endpoint = (
+        Path(__file__).resolve().parents[1]
+        / "supabase"
+        / "functions"
+        / "audit-permission-denial"
+        / "index.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "KNOWN_LEGACY_PERMISSIONS" in endpoint
+    assert "toLegacyPermission(permission)" in endpoint
+    assert 'permission.lastIndexOf(":")' in endpoint
+    assert "buyer.profile.update_own" in endpoint
 
 
 def test_protected_edge_functions_use_the_central_permission_gate() -> None:

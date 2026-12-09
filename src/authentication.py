@@ -8,6 +8,9 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 INVALID_CREDENTIALS_MESSAGE = "The email or password is incorrect."
+LOCKOUT_CHECK_ERROR_MESSAGE = (
+    "Unable to verify sign-in protection. Please try again."
+)
 
 
 class AuthenticationError(RuntimeError):
@@ -43,11 +46,84 @@ def _sign_out_after_rejection(supabase: Any) -> None:
         )
 
 
-def _record_auth_event(supabase: Any, event: str, values: dict[str, str]) -> None:
+def _record_auth_event(supabase: Any, event: str, values: dict[str, str]) -> bool:
     try:
         supabase.rpc(event, values).execute()
     except Exception:
         logger.exception("Could not persist the authentication audit event %s.", event)
+        return False
+    return True
+
+
+def _login_lock_status(supabase: Any, email: str) -> tuple[bool, int]:
+    try:
+        response = supabase.rpc(
+            "login_lock_status",
+            {"target_identifier": email},
+        ).execute()
+    except Exception as error:
+        logger.exception("Could not verify the account login lockout status.")
+        raise AuthenticationError(LOCKOUT_CHECK_ERROR_MESSAGE) from error
+
+    rows = getattr(response, "data", None)
+    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+        raise AuthenticationError(LOCKOUT_CHECK_ERROR_MESSAGE)
+
+    is_locked = rows[0].get("is_locked")
+    retry_after_seconds = rows[0].get("retry_after_seconds")
+    if (
+        not isinstance(is_locked, bool)
+        or not isinstance(retry_after_seconds, int)
+        or isinstance(retry_after_seconds, bool)
+        or retry_after_seconds < 0
+    ):
+        raise AuthenticationError(LOCKOUT_CHECK_ERROR_MESSAGE)
+    return is_locked, retry_after_seconds
+
+
+def _lockout_message(retry_after_seconds: int) -> str:
+    minutes = max(1, (retry_after_seconds + 59) // 60)
+    unit = "minute" if minutes == 1 else "minutes"
+    return (
+        "Too many incorrect sign-in attempts. "
+        f"Please wait {minutes} {unit} before trying again."
+    )
+
+
+def _record_failed_login(
+    supabase: Any,
+    email: str,
+    fallback_message: str,
+) -> None:
+    if not _record_auth_event(
+        supabase,
+        "record_login_failure_and_lock",
+        {"target_identifier": email},
+    ):
+        raise AuthenticationError(LOCKOUT_CHECK_ERROR_MESSAGE)
+
+    is_locked, retry_after_seconds = _login_lock_status(supabase, email)
+    if is_locked:
+        raise AuthenticationError(_lockout_message(retry_after_seconds))
+    raise AuthenticationError(fallback_message)
+
+
+def _clear_successful_login_lockout(supabase: Any, email: str) -> None:
+    try:
+        response = supabase.rpc("clear_login_lockout").execute()
+    except Exception as error:
+        logger.exception("Could not clear the successful account login lockout.")
+        _sign_out_after_rejection(supabase)
+        raise AuthenticationError(LOCKOUT_CHECK_ERROR_MESSAGE) from error
+
+    if getattr(response, "data", None) is True:
+        return
+
+    _sign_out_after_rejection(supabase)
+    is_locked, retry_after_seconds = _login_lock_status(supabase, email)
+    if is_locked:
+        raise AuthenticationError(_lockout_message(retry_after_seconds))
+    raise AuthenticationError(LOCKOUT_CHECK_ERROR_MESSAGE)
 
 
 def _legacy_account_status(
@@ -141,30 +217,43 @@ def authenticate_user(
     email: str,
     password: str,
 ) -> AuthenticatedAccount:
+    normalized_email = email.strip()
+    is_locked, retry_after_seconds = _login_lock_status(
+        supabase,
+        normalized_email,
+    )
+    if is_locked:
+        raise AuthenticationError(_lockout_message(retry_after_seconds))
+
     try:
         response = supabase.auth.sign_in_with_password(
-            {"email": email.strip(), "password": password}
+            {"email": normalized_email, "password": password}
         )
     except Exception as error:
         if _invalid_credentials(error):
-            _record_auth_event(
+            _record_failed_login(
                 supabase,
-                "record_login_failure",
-                {"target_identifier": email.strip()},
+                normalized_email,
+                _user_message(error),
             )
         raise AuthenticationError(_user_message(error)) from error
 
     user = getattr(response, "user", None)
     user_id = getattr(user, "id", None)
     if not isinstance(user_id, str) or not user_id:
-        _record_auth_event(
+        _record_failed_login(
             supabase,
-            "record_login_failure",
-            {"target_identifier": email.strip()},
+            normalized_email,
+            INVALID_CREDENTIALS_MESSAGE,
         )
         raise AuthenticationError(INVALID_CREDENTIALS_MESSAGE)
 
-    _record_auth_event(supabase, "record_login_success", {})
+    _clear_successful_login_lockout(supabase, normalized_email)
+    if not _record_auth_event(supabase, "record_login_success", {}):
+        _sign_out_after_rejection(supabase)
+        raise AuthenticationError(
+            "Unable to complete sign-in because the security audit could not be recorded."
+        )
     try:
         role, active = _account_status(supabase, user_id)
     except AuthenticationError:

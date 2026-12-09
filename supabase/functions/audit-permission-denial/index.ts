@@ -14,7 +14,25 @@ const response = (
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const KNOWN_PERMISSIONS = new Set([
+const KNOWN_LEGACY_PERMISSIONS = new Set([
+  "farmer.profile.create_own",
+  "farmer.profile.read_own",
+  "farmer.profile.update_own",
+  "farmer.comparison.create_own",
+  "farmer.comparison.read_own",
+  "farmer.comparison.update_own",
+  "farmer.comparison.delete_own",
+  "marketplace.buyer.read",
+  "marketplace.offer.read",
+  "buyer.profile.create_own",
+  "buyer.profile.read_own",
+  "buyer.profile.update_own",
+  "buyer.profile.delete_own",
+  "buyer.offer.read_own",
+  "buyer.offer.submit_own",
+  "buyer.offer.create_own",
+  "buyer.offer.update_own",
+  "buyer.offer.delete_own",
   "admin.buyer_records.read",
   "admin.buyer_records.update",
   "admin.buyer_accounts.activate",
@@ -24,6 +42,7 @@ const KNOWN_PERMISSIONS = new Set([
   "admin.users.read",
   "admin.users.create",
   "admin.users.set_active",
+  "admin.users.reset_password",
   "admin.roles.assign",
   "admin.roles.revoke",
   "admin.user_profiles.read",
@@ -34,10 +53,14 @@ const KNOWN_PERMISSIONS = new Set([
   "audit.buyer_offers.read",
   "audit.comparisons.read",
   "audit.logs.read",
-  "buyer.offer.submit_own",
-  "buyer.profile.update_own",
-  "farmer.profile.update_own",
 ]);
+
+const toLegacyPermission = (permission: string): string => {
+  const separator = permission.lastIndexOf(":");
+  return separator < 0
+    ? permission
+    : `${permission.slice(0, separator)}.${permission.slice(separator + 1)}`;
+};
 
 export default {
   fetch: withSupabase({ auth: "user" }, async (req, ctx) => {
@@ -63,7 +86,7 @@ export default {
       );
     }
     const permission = payload.permission;
-    if (!KNOWN_PERMISSIONS.has(permission)) {
+    if (!KNOWN_LEGACY_PERMISSIONS.has(toLegacyPermission(permission))) {
       return response(
         {
           status: "failed",

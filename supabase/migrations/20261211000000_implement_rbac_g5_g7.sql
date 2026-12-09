@@ -4,9 +4,13 @@ BEGIN
        OR to_regclass('public.permissions') IS NULL
        OR to_regclass('public.user_roles') IS NULL
        OR to_regclass('public.role_permissions') IS NULL
-       OR to_regclass('public.audit_logs') IS NULL THEN
+       OR to_regclass('public.audit_logs') IS NULL
+       OR to_regprocedure('public.has_role(text)') IS NULL
+       OR to_regprocedure('public.has_permission(text)') IS NULL
+       OR to_regprocedure('public.has_active_account()') IS NULL
+       OR to_regprocedure('public.current_user_access_status()') IS NULL THEN
         RAISE EXCEPTION
-            'Apply the G1-G4 RBAC migration before this migration.';
+            'Apply the complete G1-G4 RBAC migration before this migration.';
     END IF;
 END
 $$;
@@ -379,6 +383,7 @@ CREATE POLICY rbac_profiles_read
         OR public.has_permission('admin.user_profiles.read')
     );
 
+DROP POLICY IF EXISTS rbac_admin_profiles_access ON public.profiles;
 CREATE POLICY rbac_admin_profiles_access
     ON public.profiles
     AS PERMISSIVE
@@ -386,6 +391,7 @@ CREATE POLICY rbac_admin_profiles_access
     TO authenticated
     USING (public.has_permission('admin.user_profiles.read'));
 
+DROP POLICY IF EXISTS rbac_admin_farmer_profiles_access ON public.farmer_profiles;
 CREATE POLICY rbac_admin_farmer_profiles_access
     ON public.farmer_profiles
     AS PERMISSIVE
@@ -393,6 +399,7 @@ CREATE POLICY rbac_admin_farmer_profiles_access
     TO authenticated
     USING (public.has_permission('admin.farmer_records.read'));
 
+DROP POLICY IF EXISTS rbac_admin_buyer_profiles_access ON public.buyer_profiles;
 CREATE POLICY rbac_admin_buyer_profiles_access
     ON public.buyer_profiles
     AS PERMISSIVE
@@ -400,6 +407,7 @@ CREATE POLICY rbac_admin_buyer_profiles_access
     TO authenticated
     USING (public.has_permission('admin.buyer_records.read'));
 
+DROP POLICY IF EXISTS rbac_admin_buyer_offers_access ON public.buyer_offers;
 CREATE POLICY rbac_admin_buyer_offers_access
     ON public.buyer_offers
     AS PERMISSIVE
@@ -407,6 +415,8 @@ CREATE POLICY rbac_admin_buyer_offers_access
     TO authenticated
     USING (public.has_permission('admin.buyer_offers.read'));
 
+DROP POLICY IF EXISTS rbac_admin_comparison_results_access
+    ON public.comparison_results;
 CREATE POLICY rbac_admin_comparison_results_access
     ON public.comparison_results
     AS PERMISSIVE
@@ -439,6 +449,7 @@ CREATE POLICY rbac_comparison_read_permission
         OR public.has_permission('admin.comparisons.read')
     );
 
+DROP POLICY IF EXISTS rbac_admin_comparisons_access ON public.comparisons;
 CREATE POLICY rbac_admin_comparisons_access
     ON public.comparisons
     AS PERMISSIVE
@@ -1033,6 +1044,25 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION public.admin_list_buyers() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.admin_review_buyer(uuid, text, text)
+    FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.admin_set_buyer_active(uuid, boolean)
+    FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.admin_review_offer(uuid, text, text)
+    FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.submit_buyer_offer(numeric, numeric, text, text)
+    FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.admin_list_user_access() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.admin_set_initial_user_role(uuid, text)
+    FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.admin_set_user_active(uuid, boolean)
+    FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.admin_assign_user_role(uuid, text)
+    FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.admin_revoke_user_role(uuid, text)
+    FROM PUBLIC, anon;
+
 GRANT EXECUTE ON FUNCTION public.admin_list_buyers() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_review_buyer(uuid, text, text) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_set_buyer_active(uuid, boolean) TO authenticated;
@@ -1043,11 +1073,6 @@ GRANT EXECUTE ON FUNCTION public.admin_set_initial_user_role(uuid, text) TO auth
 GRANT EXECUTE ON FUNCTION public.admin_set_user_active(uuid, boolean) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_assign_user_role(uuid, text) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_revoke_user_role(uuid, text) TO authenticated;
-REVOKE ALL ON FUNCTION public.admin_list_user_access() FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.admin_set_initial_user_role(uuid, text) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.admin_set_user_active(uuid, boolean) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.admin_assign_user_role(uuid, text) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.admin_revoke_user_role(uuid, text) FROM PUBLIC, anon;
 
 CREATE TABLE IF NOT EXISTS public.audit_events (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -1104,7 +1129,19 @@ BEGIN
             'otp',
             'recovery_token',
             'confirmation_token',
-            'invitation_token'
+            'invitation_token',
+            'contact_number',
+            'phone_number',
+            'phone',
+            'address',
+            'location',
+            'latitude',
+            'longitude',
+            'email',
+            'email_address',
+            'rejection_reason',
+            'status_note',
+            'session_id'
         );
         RETURN result;
     ELSIF jsonb_typeof(value) = 'array' THEN
@@ -1118,6 +1155,23 @@ BEGIN
     END IF;
     RETURN value;
 END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.mask_audit_identifier(value text)
+RETURNS text
+LANGUAGE sql
+IMMUTABLE
+STRICT
+SET search_path = ''
+AS $$
+    SELECT CASE
+        WHEN btrim(value) = '' THEN '[invalid identifier]'
+        WHEN strpos(lower(value), '@') > 1 THEN
+            substr(lower(btrim(value)), 1, 1)
+            || '***@'
+            || substr(lower(btrim(value)), strpos(lower(btrim(value)), '@') + 1)
+        ELSE '[identifier]'
+    END;
 $$;
 
 CREATE OR REPLACE FUNCTION public.record_audit_event(
@@ -1232,7 +1286,7 @@ BEGIN
         'auth.users',
         NULL,
         'failure',
-        normalized_identifier,
+        public.mask_audit_identifier(normalized_identifier),
         jsonb_build_object('source', 'client_reported')
     );
 END;

@@ -64,6 +64,20 @@ class FakeSupabase:
         self.client_flow_types.append(flow_type)
         return self
 
+    def rpc(self, function_name: str, _arguments=None):
+        if function_name == "has_permission":
+            result = True
+        elif function_name == "revoke_current_auth_session":
+            result = True
+        else:
+            raise AssertionError(f"Unexpected RPC {function_name!r}")
+
+        class FakeRpcQuery:
+            def execute(inner_self):
+                return SimpleNamespace(data=result)
+
+        return FakeRpcQuery()
+
     def table(self, name: str) -> InactiveBuyerQuery:
         assert name == "buyer_profiles"
         return InactiveBuyerQuery()

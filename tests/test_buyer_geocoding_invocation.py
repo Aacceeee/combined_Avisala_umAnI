@@ -86,6 +86,18 @@ class FakeSupabase:
         self.query = FakeQuery(data=updated_data, error=update_error)
         self.functions = FakeFunctions(error=function_error)
         self.table_names = []
+        self.permission_calls = []
+
+    def rpc(self, function_name, arguments=None):
+        if function_name == "has_permission":
+            self.permission_calls.append((function_name, arguments))
+
+            class PermissionQuery:
+                def execute(inner_self):
+                    return SimpleNamespace(data=True)
+
+            return PermissionQuery()
+        raise AssertionError(f"Unexpected RPC {function_name!r}")
 
     def table(self, name):
         self.table_names.append(name)

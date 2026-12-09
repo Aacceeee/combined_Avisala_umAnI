@@ -3,11 +3,17 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from decimal import Decimal, InvalidOperation
 import logging
+import os
 
 from httpx import HTTPError
 from postgrest.exceptions import APIError
 from supabase import Client
 
+from audit_logging import require_permission
+from encryption_client import (
+    EncryptionServiceUnavailable,
+    get_authorized_contact_number,
+)
 from .buyer_details import Buyer
 from .distance import haversine_km, validate_coordinates
 
@@ -40,6 +46,17 @@ class SupabaseFarmerBuyerRepository:
                 f"{table_name} returned an invalid response."
             )
         return records
+
+    def _authorized_contact_number(self, buyer_profile_id: str) -> str:
+        if not os.getenv("UMANI_ENCRYPTION_SERVICE_URL", "").strip():
+            return ""
+        try:
+            return get_authorized_contact_number(
+                self._supabase,
+                buyer_profile_id,
+            )
+        except (EncryptionServiceUnavailable, ValueError):
+            return ""
 
     @staticmethod
     def _decimal(value: object, field_name: str) -> Decimal:
@@ -74,11 +91,13 @@ class SupabaseFarmerBuyerRepository:
         harvest_quantity_kg: object,
     ) -> tuple[Buyer, ...]:
         harvest_quantity = self._harvest_quantity(harvest_quantity_kg)
+        require_permission(self._supabase, "marketplace.buyer:read")
+        require_permission(self._supabase, "marketplace.offer:read")
         profiles = self._execute(
             "buyer profiles",
             self._supabase.table("buyer_profiles")
             .select(
-                "id,business_name,business_type,address,contact_number,"
+                "id,business_name,business_type,address,"
                 "verification_status,is_active,latitude,longitude,"
                 "geocoding_status"
             )
@@ -170,7 +189,7 @@ class SupabaseFarmerBuyerRepository:
                     description="",
                     status=str(offer["verification_status"]),
                     last_confirmed="",
-                    phone_number=str(profile.get("contact_number") or ""),
+                    phone_number=self._authorized_contact_number(str(profile["id"])),
                     verified=True,
                     buyer_profile_id=str(profile["id"]),
                     offer_id=str(offer_id),
@@ -251,13 +270,15 @@ class SupabaseFarmerBuyerRepository:
         if not entries:
             return {}
 
+        require_permission(self._supabase, "marketplace.buyer:read")
+        require_permission(self._supabase, "marketplace.offer:read")
         buyer_ids = sorted({entry["buyer_id"] for entry in entries})
         offer_ids = sorted({entry["offer_id"] for entry in entries})
         profiles = self._execute(
             "buyer profiles",
             self._supabase.table("buyer_profiles")
             .select(
-                "id,business_name,business_type,address,contact_number,"
+                "id,business_name,business_type,address,"
                 "verification_status,is_active,latitude,longitude,"
                 "geocoding_status"
             )
@@ -350,7 +371,7 @@ class SupabaseFarmerBuyerRepository:
                 description="",
                 status=str(offer.get("verification_status") or ""),
                 last_confirmed="",
-                phone_number=str(profile.get("contact_number") or ""),
+                phone_number=self._authorized_contact_number(str(buyer_id)),
                 verified=True,
                 buyer_profile_id=buyer_id,
                 offer_id=offer_id,

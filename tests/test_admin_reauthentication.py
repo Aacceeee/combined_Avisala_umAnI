@@ -53,11 +53,14 @@ class FakeSupabase:
 
     def rpc(self, name, parameters=None):
         self.rpc_calls.append((name, parameters))
-        data = (
-            [{"role_key": self.role, "is_active": True}]
-            if name == "current_user_access_status"
-            else None
-        )
+        if name == "login_lock_status":
+            data = [{"is_locked": False, "retry_after_seconds": 0}]
+        elif name == "clear_login_lockout":
+            data = True
+        elif name == "current_user_access_status":
+            data = [{"role_key": self.role, "is_active": True}]
+        else:
+            data = None
         return FakeQuery(data)
 
 

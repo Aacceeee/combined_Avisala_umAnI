@@ -110,7 +110,10 @@ class FakeSupabase:
         result_rows: list[dict[str, object]] | None = None,
         profiles: list[dict[str, object]] | None = None,
         offers: list[dict[str, object]] | None = None,
+        permission_allowed: bool = True,
     ) -> None:
+        self.permission_allowed = permission_allowed
+        self.rpc_calls: list[tuple[str, dict[str, object] | None]] = []
         self.auth = SimpleNamespace(
             get_user=lambda: SimpleNamespace(
                 user=SimpleNamespace(id=user_id)
@@ -132,6 +135,22 @@ class FakeSupabase:
             "buyer_profiles": self.profile_query,
             "buyer_offers": self.offer_query,
         }[table_name]
+
+    def rpc(self, function_name: str, arguments=None):
+        self.rpc_calls.append((function_name, arguments))
+        permission_allowed = self.permission_allowed
+
+        class FakeRpcQuery:
+            def execute(inner_self):
+                if function_name == "has_permission":
+                    return SimpleNamespace(data=permission_allowed)
+                if function_name == "update_farmer_comparison":
+                    return SimpleNamespace(
+                        data=arguments["target_comparison_id"]
+                    )
+                return SimpleNamespace(data=None)
+
+        return FakeRpcQuery()
 
 
 def _row(record_id: str, farmer_id: str, quantity: int) -> dict[str, object]:
@@ -160,7 +179,7 @@ def _buyer_result() -> comparison_records.ComparisonBuyerRecord:
         description="Verified local buyer.",
         status="Verified",
         last_confirmed="",
-        phone_number="09170000001",
+        phone_number="",
         business_type="Rice trader",
         requirements="Dry palay.",
         rank=1,
@@ -316,7 +335,7 @@ def test_comparison_save_persists_buyer_and_distance_snapshot() -> None:
             "description": "Verified local buyer.",
             "status": "Verified",
             "last_confirmed": "",
-            "phone_number": "09170000001",
+            "phone_number": "",
             "business_type": "Rice trader",
             "requirements": "Dry palay.",
             "rank": 1,
@@ -360,3 +379,55 @@ def test_failed_comparison_insert_does_not_return_a_saved_record() -> None:
             origin_longitude=None,
             buyer_results=(_buyer_result(),),
         )
+
+
+def test_comparison_update_checks_permission_and_uses_owned_record_rpc() -> None:
+    client = FakeSupabase("farmer-id")
+
+    comparison_records.update_comparison_record(
+        client,
+        "comparison-id",
+        quantity_kg="1250",
+        location="Pili, Camarines Sur",
+    )
+
+    assert client.rpc_calls == [
+        (
+            "has_permission",
+            {"target_permission_key": "farmer.comparison:update_own"},
+        ),
+        (
+            "update_farmer_comparison",
+            {
+                "target_comparison_id": "comparison-id",
+                "new_quantity_kg": "1250",
+                "new_location": "Pili, Camarines Sur",
+            },
+        ),
+    ]
+
+
+def test_comparison_delete_checks_permission_and_uses_cascade_rpc() -> None:
+    client = FakeSupabase("farmer-id")
+
+    comparison_records.delete_comparison_record(client, "comparison-id")
+
+    assert client.rpc_calls == [
+        (
+            "has_permission",
+            {"target_permission_key": "farmer.comparison:delete_own"},
+        ),
+        (
+            "delete_farmer_comparison",
+            {"target_comparison_id": "comparison-id"},
+        ),
+    ]
+
+
+def test_comparison_service_fails_closed_when_permission_is_denied() -> None:
+    client = FakeSupabase("farmer-id", permission_allowed=False)
+
+    with pytest.raises(PermissionError, match="not permitted"):
+        comparison_records.delete_comparison_record(client, "comparison-id")
+
+    assert [name for name, _ in client.rpc_calls] == ["has_permission"]
