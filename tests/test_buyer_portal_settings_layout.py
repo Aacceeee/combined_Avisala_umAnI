@@ -80,6 +80,35 @@ def test_desktop_settings_panel_fits_content_below_taller_header() -> None:
     }.issubset(_texts(panel))
 
 
+def test_settings_version_label_centers_across_available_width() -> None:
+    content = settings._content(1, _callback, lambda _label: _callback)
+    version = next(
+        control
+        for control in _walk(content)
+        if isinstance(control, ft.Text) and control.value == "umAnI Version 1.0.0"
+    )
+
+    assert content.horizontal_alignment == ft.CrossAxisAlignment.STRETCH
+    assert version.text_align == ft.TextAlign.CENTER
+
+
+def test_buyer_about_screen_includes_project_team_details() -> None:
+    content = settings._about_content(1, _callback)
+    expected = {
+        "Project Team",
+        "Team umAnI",
+        "Member 1",
+        "Member 2",
+        "Member 3",
+        "member1@example.com",
+        "member2@example.com",
+        "member3@example.com",
+    }
+
+    assert expected.issubset(_texts(content))
+    assert content.scroll == ft.ScrollMode.AUTO
+
+
 def test_about_umani_row_invokes_its_preview_callback() -> None:
     selected: list[str] = []
 

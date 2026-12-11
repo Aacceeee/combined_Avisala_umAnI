@@ -7,6 +7,14 @@ from app_metadata import __version__ as APP_VERSION
 from buyer_portal import common
 
 
+TEAM_NAME = "Team umAnI"
+TEAM_MEMBERS = (
+    ("Member 1", "BS Information Technology", "Section A", "member1@example.com"),
+    ("Member 2", "BS Information Technology", "Section A", "member2@example.com"),
+    ("Member 3", "BS Information Technology", "Section A", "member3@example.com"),
+)
+
+
 def _row(
     scale: float,
     icon: ft.Icons,
@@ -139,6 +147,7 @@ def _content(
         expand=True,
         spacing=8 * scale,
         scroll=ft.ScrollMode.AUTO,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         controls=[
             ft.Row(
                 spacing=10 * scale,
@@ -419,6 +428,47 @@ def _about_content(
     scale: float,
     on_back: Callable[[ft.ControlEvent], None],
 ) -> ft.Column:
+    team_rows: list[ft.Control] = [
+        ft.Text(
+            TEAM_NAME,
+            size=16 * scale,
+            color="#103B13",
+            font_family="Inter",
+            weight=ft.FontWeight.W_700,
+        ),
+    ]
+    for name, program, section, email in TEAM_MEMBERS:
+        team_rows.extend(
+            [
+                ft.Divider(height=1 * scale, color="#BDBDBD"),
+                ft.Column(
+                    spacing=3 * scale,
+                    controls=[
+                        ft.Text(
+                            name,
+                            size=14 * scale,
+                            color="#103B13",
+                            font_family="Inter",
+                            weight=ft.FontWeight.W_700,
+                        ),
+                        ft.Text(
+                            f"{program} - {section}",
+                            size=12 * scale,
+                            color="#454545",
+                            font_family="Inter",
+                        ),
+                        ft.Text(
+                            email,
+                            size=12 * scale,
+                            color="#454545",
+                            font_family="Inter",
+                            selectable=True,
+                        ),
+                    ],
+                ),
+            ]
+        )
+
     return ft.Column(
         expand=True,
         spacing=12 * scale,
@@ -500,6 +550,26 @@ def _about_content(
                     ],
                 ),
             ),
+            ft.Text(
+                "Project Team",
+                size=16 * scale,
+                color="#FFFFFF",
+                font_family="Inter",
+                weight=ft.FontWeight.W_600,
+            ),
+            ft.Container(
+                padding=14 * scale,
+                bgcolor="#D9D9D9",
+                border_radius=24 * scale,
+                shadow=common.shadow(scale, blur=5),
+                content=ft.Column(spacing=8 * scale, controls=team_rows),
+            ),
+            ft.Text(
+                "Sample team details - replace these placeholders with your team's information.",
+                size=10 * scale,
+                color="#FFFFFF",
+                font_family="Inter",
+            ),
         ],
     )
 
@@ -575,7 +645,7 @@ def about_desktop_screen(
     panel_top = 20 * scale + header_height + 18 * scale
     panel_width = min(content_width, 850 * scale)
     available_height = max(0, height - panel_top - 18 * scale)
-    panel_height = min(360 * scale, available_height)
+    panel_height = min(600 * scale, available_height)
     return ft.Stack(
         width=width,
         height=height,

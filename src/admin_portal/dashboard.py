@@ -69,6 +69,8 @@ def _stat_card(
             )
         )
     return ft.Container(
+        expand=True if compact else None,
+        height=76 * scale if compact else None,
         bgcolor="#D9D9D9",
         border_radius=13 * scale,
         shadow=common.shadow(scale, blur=5, offset_y=4),
@@ -525,6 +527,7 @@ def mobile_screen(
                 padding=14 * scale,
                 content=ft.Column(
                     spacing=10 * scale,
+                    horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                     controls=[
                         ft.Text(
                             "Recent Activity",
@@ -680,7 +683,7 @@ def desktop_screen(
                         weight=ft.FontWeight.W_600,
                         style=common.text_shadow(scale),
                     ),
-                    ft.Column(
+                    ft.Row(
                         spacing=10 * scale,
                         controls=[
                             _action_button(
@@ -713,6 +716,7 @@ def desktop_screen(
                 padding=(7 if compact_landscape else 14) * scale,
                 content=ft.Column(
                     spacing=(5 if compact_landscape else 10) * scale,
+                    horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                     controls=[
                         ft.Text(
                             "Recent Activity",

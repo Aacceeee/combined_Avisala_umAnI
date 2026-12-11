@@ -947,6 +947,7 @@ def screen(
         expand=True,
         scroll=ft.ScrollMode.AUTO,
         spacing=14 * scale,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         controls=[heading, intro, invitation_panel, existing_section],
     )
     if is_mobile:

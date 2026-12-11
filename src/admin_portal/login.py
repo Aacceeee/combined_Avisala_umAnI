@@ -2236,6 +2236,8 @@ def main(
                     on_offers=on_offers_navigation,
                     on_view_all_buyers=on_view_all_buyers,
                     on_view_all_offers=on_offers_navigation,
+                    on_manage_users=on_open_user_management,
+                    show_manage_users=live_buyer_mode,
                 )
                 layout = common.desktop_background(width, height, screen)
         root.content = layout
