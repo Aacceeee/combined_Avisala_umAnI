@@ -157,7 +157,16 @@ def _records():
     }
 
 
-def test_maps_only_verified_current_offers_for_active_verified_buyers():
+def test_maps_only_verified_current_offers_for_active_verified_buyers(
+    monkeypatch,
+):
+    from farmer_portal import buyer_repository
+
+    monkeypatch.setattr(
+        buyer_repository,
+        "encryption_service_configured",
+        lambda: False,
+    )
     supabase = FakeSupabase(_records())
 
     buyers = SupabaseFarmerBuyerRepository(supabase).list_eligible_buyers(1500)
@@ -204,18 +213,75 @@ def test_maps_only_verified_current_offers_for_active_verified_buyers():
     assert ("in", "buyer_id", ("profile-1",)) in offer_query.operations
 
 
+def test_farmer_contact_uses_edge_client_without_render_url(monkeypatch):
+    from farmer_portal import buyer_repository
+
+    monkeypatch.delenv("UMANI_ENCRYPTION_SERVICE_URL", raising=False)
+    monkeypatch.setattr(
+        buyer_repository,
+        "encryption_service_configured",
+        lambda: True,
+    )
+    calls = []
+
+    def get_contact(supabase, buyer_profile_id):
+        calls.append((supabase, buyer_profile_id))
+        return "09170000001"
+
+    monkeypatch.setattr(
+        buyer_repository,
+        "get_authorized_contact_number",
+        get_contact,
+    )
+    supabase = FakeSupabase(_records())
+
+    [buyer] = SupabaseFarmerBuyerRepository(supabase).list_eligible_buyers(1500)
+
+    assert buyer.phone_number == "09170000001"
+    assert calls == [(supabase, "profile-1")]
+
+
+def test_farmer_comparison_continues_when_edge_contact_lookup_fails(
+    monkeypatch,
+):
+    from farmer_portal import buyer_repository
+
+    monkeypatch.setattr(
+        buyer_repository,
+        "encryption_service_configured",
+        lambda: True,
+    )
+
+    def unavailable(*_args):
+        from encryption_client import EncryptionServiceUnavailable
+
+        raise EncryptionServiceUnavailable("Edge Function unavailable.")
+
+    monkeypatch.setattr(
+        buyer_repository,
+        "get_authorized_contact_number",
+        unavailable,
+    )
+    supabase = FakeSupabase(_records())
+
+    [buyer] = SupabaseFarmerBuyerRepository(supabase).list_eligible_buyers(1500)
+
+    assert buyer.phone_number == ""
+    assert buyer.name == "Current Rice Buyer"
+
+
 @pytest.mark.parametrize(
     ("status", "latitude", "longitude", "expected"),
     [
-        ("pending", 14.6, 121.0, (None, None)),
-        ("failed", 14.6, 121.0, (None, None)),
+        ("pending", 14.6, 121.0, (14.6, 121.0)),
+        ("failed", 14.6, 121.0, (14.6, 121.0)),
         ("success", None, 121.0, (None, None)),
         ("success", 91.0, 121.0, (None, None)),
         ("success", 14.6, -181.0, (None, None)),
         ("success", 14.6, 121.0, (14.6, 121.0)),
     ],
 )
-def test_maps_only_successful_valid_buyer_coordinates(
+def test_maps_only_valid_buyer_coordinates(
     status, latitude, longitude, expected
 ):
     records = _records()

@@ -18,6 +18,12 @@ G5_MIGRATION = (
     / "migrations"
     / "20261211000000_implement_rbac_g5_g7.sql"
 )
+BUYER_GEOCODING_STATUS_MIGRATION = (
+    Path(__file__).resolve().parents[1]
+    / "supabase"
+    / "migrations"
+    / "20261224000000_return_buyer_geocoding_status.sql"
+)
 G3_MIGRATION = (
     Path(__file__).resolve().parents[1]
     / "supabase"
@@ -43,6 +49,12 @@ BUYER_PERMISSION_HOTFIX = (
 ACCOUNT_LOGIN_LOCKOUT = (
     Path(__file__).resolve().parents[1]
     / "production_account_login_lockout.sql"
+)
+AUDIT_REDACTION_FIX = (
+    Path(__file__).resolve().parents[1]
+    / "supabase"
+    / "migrations"
+    / "20261219000000_fix_legacy_audit_redaction_json.sql"
 )
 
 
@@ -125,6 +137,14 @@ def test_auditor_record_projection_omits_unapproved_confidential_fields() -> Non
     assert "'submitted_at', bo.submitted_at" in reader
     assert "'quantity_kg', c.quantity_kg" in reader
     assert "'rank', cr.rank" in reader
+
+
+def test_audit_redaction_fix_encodes_redaction_marker_as_json_string() -> None:
+    sql = AUDIT_REDACTION_FIX.read_text(encoding="utf-8")
+    function = _function_definition(sql, "redact_legacy_audit_json")
+
+    assert "THEN to_jsonb('[REDACTED]'::text)" in function
+    assert "THEN '[REDACTED]'" not in function
 
 
 def test_g1_rbac_backfill_fails_closed_for_unmapped_existing_profiles() -> None:
@@ -452,6 +472,16 @@ def test_g5_exposes_sensitive_rpcs_only_to_authenticated_role() -> None:
         grant = f"GRANT EXECUTE ON FUNCTION public.{name}{signature} TO authenticated"
         assert revoke in sql
         assert sql.index(revoke) < sql.index(grant)
+
+
+def test_admin_buyer_list_returns_saved_geocoding_status() -> None:
+    sql = BUYER_GEOCODING_STATUS_MIGRATION.read_text(encoding="utf-8")
+
+    assert "DROP FUNCTION public.admin_list_buyers();" in sql
+    assert "geocoding_status text" in sql
+    assert "bp.geocoding_status" in sql
+    assert "REVOKE ALL ON FUNCTION public.admin_list_buyers() FROM PUBLIC, anon" in sql
+    assert "GRANT EXECUTE ON FUNCTION public.admin_list_buyers() TO authenticated" in sql
 
 
 def test_g5_and_g3_order_guards_require_prior_migrations() -> None:

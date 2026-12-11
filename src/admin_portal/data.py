@@ -88,6 +88,16 @@ class AdminBuyer:
     geocoding_status: str = "pending"
 
 
+def count_active_verified_offers(buyers: Sequence[AdminBuyer]) -> int:
+    return sum(
+        buyer.active
+        and buyer.offer_submitted
+        and buyer.offer_status.casefold() == "verified"
+        and buyer.buyer_verification_status.casefold() == "verified"
+        for buyer in buyers
+    )
+
+
 def search_buyers(buyers: Sequence[AdminBuyer], query: str) -> list[AdminBuyer]:
     needle = query.strip().casefold()
     if not needle:

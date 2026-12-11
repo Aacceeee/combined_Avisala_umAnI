@@ -406,8 +406,15 @@ def main(page: ft.Page, *, on_home=None, on_logout=None, on_about=None) -> None:
 
     def on_action(label: str) -> Callable[[ft.ControlEvent], None]:
         def show_preview(_event: ft.ControlEvent) -> None:
-            if label == "Log Out" and logout_callback is not None:
-                logout_callback()
+            if label == "Log Out":
+                if logout_callback is not None:
+                    logout_callback()
+                else:
+                    screen_common.show_feedback(
+                        page,
+                        "To sign out, open the full Farmer app with "
+                        "`flet run src/main.py`.",
+                    )
                 return
             if label == "About umAnI" and about_callback is not None:
                 about_callback(_event)

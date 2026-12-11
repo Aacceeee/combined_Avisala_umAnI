@@ -290,6 +290,10 @@ def _buyer_cards(scale: float, buyer: AdminBuyer, *, compact: bool = False) -> l
             in {"pending", "pending verification"},
             inactive=buyer.buyer_verification_status.casefold() == "rejected",
         )),
+        line(
+            "Geocoding Status",
+            buyer.geocoding_status.replace("_", " ").title(),
+        ),
     ]
     has_submitted_offer = _has_submitted_offer(buyer)
     if has_submitted_offer:
@@ -351,7 +355,7 @@ def _buyer_cards(scale: float, buyer: AdminBuyer, *, compact: bool = False) -> l
             "Account Information",
             ft.Icons.VERIFIED_USER,
             account_rows,
-            height=76 if compact else 60,
+            height=98 if compact else 80,
             label_width=label_width,
             desktop_columns=(account_rows[:1], account_rows[1:]) if not compact else None,
         ),
@@ -410,6 +414,7 @@ def _actions(
     on_deactivate: Callable[[ft.ControlEvent], None] | None,
     on_approve_verification: Callable[[ft.ControlEvent], None] | None,
     on_reject_verification: Callable[[ft.ControlEvent], None] | None,
+    on_retry_geocoding: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Column:
     rows: list[ft.Control] = []
     if buyer.buyer_verification_status.casefold() in {"pending", "pending verification"}:
@@ -422,6 +427,21 @@ def _actions(
                                color="#FFD1D1", foreground="#B00000", on_click=on_reject_verification),
             ],
         ))
+    if buyer.geocoding_status.casefold() != "success":
+        rows.append(
+            ft.Row(
+                controls=[
+                    _action_button(
+                        scale,
+                        "Retry Geocoding",
+                        ft.Icons.REFRESH,
+                        color="#B7E99B",
+                        foreground="#173D12",
+                        on_click=on_retry_geocoding,
+                    )
+                ]
+            )
+        )
     rows.append(ft.Row(
         spacing=7 * scale,
         controls=[
@@ -459,6 +479,7 @@ def mobile_screen(
     on_deactivate: Callable[[ft.ControlEvent], None] | None = None,
     on_approve_verification: Callable[[ft.ControlEvent], None] | None = None,
     on_reject_verification: Callable[[ft.ControlEvent], None] | None = None,
+    on_retry_geocoding: Callable[[ft.ControlEvent], None] | None = None,
     on_dashboard: Callable[[ft.ControlEvent], None] | None = None,
     on_buyers: Callable[[ft.ControlEvent], None] | None = None,
     on_offers: Callable[[ft.ControlEvent], None] | None = None,
@@ -466,10 +487,14 @@ def mobile_screen(
     cards = _buyer_cards(scale, buyer, compact=True)
     offer_card_height = 180 if _has_submitted_offer(buyer) else 112
     actions_top = 418 + offer_card_height + 9
-    action_row_count = 2 if buyer.buyer_verification_status.casefold() in {
-        "pending",
-        "pending verification",
-    } else 1
+    action_row_count = (
+        1
+        + int(
+            buyer.buyer_verification_status.casefold()
+            in {"pending", "pending verification"}
+        )
+        + int(buyer.geocoding_status.casefold() != "success")
+    )
     content_height = max(
         618,
         actions_top + action_row_count * 34 + (action_row_count - 1) * 6 + 12,
@@ -530,6 +555,7 @@ def mobile_screen(
                                             on_deactivate,
                                             on_approve_verification,
                                             on_reject_verification,
+                                            on_retry_geocoding,
                                         ),
                                     ),
                                 ],
@@ -563,6 +589,7 @@ def desktop_screen(
     on_deactivate: Callable[[ft.ControlEvent], None] | None = None,
     on_approve_verification: Callable[[ft.ControlEvent], None] | None = None,
     on_reject_verification: Callable[[ft.ControlEvent], None] | None = None,
+    on_retry_geocoding: Callable[[ft.ControlEvent], None] | None = None,
     on_dashboard: Callable[[ft.ControlEvent], None] | None = None,
     on_buyers: Callable[[ft.ControlEvent], None] | None = None,
     on_offers: Callable[[ft.ControlEvent], None] | None = None,
@@ -601,7 +628,8 @@ def desktop_screen(
                 _buyer_summary(scale, buyer),
                 *_buyer_cards(scale, buyer),
                 _actions(scale, buyer, on_edit, on_deactivate,
-                         on_approve_verification, on_reject_verification),
+                         on_approve_verification, on_reject_verification,
+                         on_retry_geocoding),
             ],
         ),
     )

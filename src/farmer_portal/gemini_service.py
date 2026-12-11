@@ -7,12 +7,16 @@ import os
 import hashlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Literal
 
 from supabase import Client
 
 from dotenv import load_dotenv
 load_dotenv()
+_staging_env_file = Path(__file__).resolve().parents[2] / ".env.staging"
+if os.getenv("SUPABASE_ENVIRONMENT", "").strip().lower() in {"", "staging"}:
+    load_dotenv(_staging_env_file, override=False)
 
 from .gemini_cache import GeminiCache
 
@@ -46,7 +50,13 @@ def _conversation_cache_key(
         parts.append(f"hist:{hashlib.sha256(history_str.encode('utf-8')).hexdigest()[:16]}")
     return "|".join(parts)
 
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+def _configured_gemini_api_key() -> str | None:
+    if os.getenv("SUPABASE_ENVIRONMENT", "").strip().lower() == "staging":
+        return os.getenv("GEMINI_STAGING_API_KEY")
+    return os.getenv("GEMINI_API_KEY")
+
+
+GEMINI_API_KEY = _configured_gemini_api_key()
 GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 

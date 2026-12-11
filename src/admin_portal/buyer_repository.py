@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from decimal import Decimal, InvalidOperation
-import os
 from typing import Protocol
 
 from supabase import Client
@@ -12,6 +11,7 @@ from audit_logging import record_permission_denial
 from admin_portal.data import AdminBuyer, PendingOffer
 from encryption_client import (
     EncryptionServiceUnavailable,
+    encryption_service_configured,
     get_authorized_contact_number,
     update_authorized_contact_number,
 )
@@ -371,8 +371,8 @@ class SupabaseBuyerRepository:
             _map_admin_buyer(record)
             for record in self._list_admin_buyer_records()
         ]
-        if not os.getenv("UMANI_ENCRYPTION_SERVICE_URL", "").strip():
-            return buyers
+        if not encryption_service_configured():
+            return [replace(buyer, contact_number="") for buyer in buyers]
 
         authorized_buyers = []
         for buyer in buyers:
@@ -477,7 +477,8 @@ class SupabaseBuyerRepository:
         if not buyer_profile_id or updated.buyer_profile_id != buyer_profile_id:
             raise ValueError("A buyer profile ID is required to update buyer details.")
 
-        if os.getenv("UMANI_ENCRYPTION_SERVICE_URL", "").strip():
+        contact_service_available = encryption_service_configured()
+        if contact_service_available:
             try:
                 update_authorized_contact_number(
                     self._supabase,
@@ -488,6 +489,10 @@ class SupabaseBuyerRepository:
                 raise RuntimeError(
                     "The buyer contact number could not be encrypted."
                 ) from error
+        elif updated.contact_number.strip() != previous.contact_number.strip():
+            raise RuntimeError(
+                "Secure contact storage is not configured; the buyer contact number was not changed."
+            )
 
         values = {
             "business_name": updated.business_name.strip(),
@@ -495,8 +500,6 @@ class SupabaseBuyerRepository:
             "address": updated.address.strip(),
             "email": updated.email.strip(),
         }
-        if not os.getenv("UMANI_ENCRYPTION_SERVICE_URL", "").strip():
-            values["contact_number"] = updated.contact_number.strip()
         if not all(values.values()):
             raise ValueError("Complete all required buyer information.")
         email_parts = values["email"].rsplit("@", 1)

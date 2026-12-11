@@ -684,7 +684,7 @@ def conversation_messages(
                 shadow=shadow(scale),
                 content=ft.Text(
                     user_content,
-                    size=12 * scale,
+                    size=15 * scale,
                     color="#173C15",
                     font_family="Inter",
                 ),
@@ -724,7 +724,7 @@ def conversation_messages(
                 assistant_bubble_content.append(
                     ft.Text(
                         assistant_content,
-                        size=12 * scale,
+                        size=15 * scale,
                         color="#173C15",
                         font_family="Inter",
                         italic=is_thinking,
@@ -813,7 +813,7 @@ def conversation_messages(
                             ),
                             ft.Text(
                                 assistant_content,
-                                size=12 * scale,
+                                size=15 * scale,
                                 color="#173C15",
                                 font_family="Inter",
                             ),

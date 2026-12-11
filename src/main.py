@@ -1,7 +1,7 @@
+import asyncio
 import logging
 import math
 import os
-import time
 from decimal import Decimal
 import flet as ft
 from logging.handlers import RotatingFileHandler
@@ -76,6 +76,7 @@ def _parse_farmer_geocoding_response(
     Literal["success", "needs_review", "failed"],
     float | None,
     float | None,
+    str,
 ]:
     if not isinstance(response, dict):
         raise ValueError("The geocoding response must be an object.")
@@ -87,7 +88,7 @@ def _parse_farmer_geocoding_response(
     if status in ("needs_review", "failed"):
         if set(response) != {"status", "message"}:
             raise ValueError("The geocoding response body is invalid.")
-        return status, None, None
+        return status, None, None, message
     if status != "success":
         raise ValueError("The geocoding response has an unsupported status.")
     if set(response) != {"status", "message", "latitude", "longitude"}:
@@ -114,7 +115,7 @@ def _parse_farmer_geocoding_response(
         or not -180 <= longitude_value <= 180
     ):
         raise ValueError("The geocoding coordinates are invalid.")
-    return status, latitude_value, longitude_value
+    return status, latitude_value, longitude_value, message
 
 
 def _invoke_farmer_geocoding(
@@ -124,6 +125,7 @@ def _invoke_farmer_geocoding(
     Literal["success", "needs_review", "failed"],
     float | None,
     float | None,
+    str,
 ]:
     response = supabase.functions.invoke(
         "geocode-farmer-location",
@@ -595,7 +597,7 @@ def main(
     if farmer_portal_dir not in sys.path:
         sys.path.insert(0, farmer_portal_dir)
 
-    import re
+
     import validation
     from admin_portal import login as admin_app
     from admin_portal.buyer_repository import SupabaseBuyerRepository
@@ -636,10 +638,12 @@ def main(
         "password": "",
         "password_visible": False,
         "farmer_values": {key: "" for key in ("full_name", "email", "username", "password", "confirm_password")},
-        "buyer_values": {key: "" for key in ("business_name", "business_type", "address", "full_name", "contact_number", "email", "username", "password", "confirm_password")},
+        "buyer_values": {key: "" for key in ("business_name", "business_type", "address", "full_name", "email", "username", "password", "confirm_password")},
         "message": notice,
         "field_errors": {},
         "buyer_processing": False,
+        "registration_notice": None,
+        "logout_dialog_open": False,
         "farmer_supabase": None,
         "auth_client": None,
         "recovery_callback_available": False,
@@ -670,6 +674,59 @@ def main(
     page.add(root)
 
     def return_to_shared_login() -> None:
+        if state["logout_dialog_open"]:
+            return
+        state["logout_dialog_open"] = True
+
+        def close_logout_dialog(_event: ft.ControlEvent | None = None) -> None:
+            state["logout_dialog_open"] = False
+            page.pop_dialog()
+
+        def confirm_logout(_event: ft.ControlEvent | None = None) -> None:
+            close_logout_dialog()
+            finish_logout()
+
+        page.show_dialog(
+            ft.AlertDialog(
+                modal=True,
+                bgcolor="#F4F4EA",
+                title=ft.Row(
+                    spacing=10,
+                    controls=[
+                        ft.Icon(ft.Icons.LOGOUT, color="#347500", size=22),
+                        ft.Text(
+                            "Sign out?",
+                            color="#173D12",
+                            font_family="Inter",
+                            weight=ft.FontWeight.W_700,
+                        ),
+                    ],
+                ),
+                content=ft.Text(
+                    "You'll return to the shared sign-in screen.",
+                    color="#4F6047",
+                    font_family="Inter",
+                ),
+                actions=[
+                    ft.TextButton(
+                        "Stay",
+                        on_click=close_logout_dialog,
+                        style=ft.ButtonStyle(color="#31562C"),
+                    ),
+                    ft.FilledButton(
+                        "Sign out",
+                        on_click=confirm_logout,
+                        style=ft.ButtonStyle(
+                            bgcolor="#245B15",
+                            color="#FFFFFF",
+                        ),
+                    ),
+                ],
+                actions_alignment=ft.MainAxisAlignment.END,
+            )
+        )
+
+    def finish_logout() -> None:
         notice_text = ""
         auth_client = state.get("auth_client")
         if auth_client is not None:
@@ -823,7 +880,12 @@ def main(
                     return
 
                 try:
-                    status, latitude, longitude = _invoke_farmer_geocoding(
+                    (
+                        status,
+                        latitude,
+                        longitude,
+                        geocoding_message,
+                    ) = _invoke_farmer_geocoding(
                         supabase,
                         payload,
                     )
@@ -885,8 +947,8 @@ def main(
 
                 state["farmer_location"] = location.LocationResult(
                     location_text=location_result.location_text,
-                    latitude=latitude,
-                    longitude=longitude,
+                    latitude=latitude if status == "success" else None,
+                    longitude=longitude if status == "success" else None,
                     source="manual",
                 )
                 launch_farmer_screen("ai_assistant")
@@ -905,6 +967,7 @@ def main(
                         page,
                         title="Location needs review",
                         message=(
+                            f"{geocoding_message} "
                             "Your location couldn't be verified confidently. "
                             "The comparison will continue, but distance may "
                             "be unavailable."
@@ -916,6 +979,7 @@ def main(
                         page,
                         title="Location not verified",
                         message=(
+                            f"{geocoding_message} "
                             "Your location couldn't be verified. The "
                             "comparison will continue, but distance may be "
                             "unavailable."
@@ -1384,15 +1448,21 @@ def main(
     def valid_credentials(
         values: dict[str, str], *, check_preview_duplicates: bool = True
     ) -> str | None:
-        if not all(values.get(key, "").strip() for key in values):
-            return "Complete all required fields."
-        email = values.get("email", "")
-        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
-            return "Enter a valid email address."
-        if values.get("password", "") != values.get("confirm_password", ""):
-            return "The passwords do not match."
-        if len(values.get("password", "")) < 8:
-            return "Use a password with at least 8 characters."
+        checks = (
+            validation.person_name(values.get("full_name", ""), "Full name"),
+            validation.email(values.get("email", ""), "Email address"),
+            validation.username(values.get("username", ""), "Username"),
+            validation.password(values.get("password", ""), "Password"),
+            validation.confirm_password(
+                values.get("password", ""),
+                values.get("confirm_password", ""),
+                "Confirm password",
+            ),
+        )
+        for valid, message in checks:
+            if not valid:
+                return message or "Check the account details."
+
         if check_preview_duplicates:
             if account_preview.find_account(values.get("username", "")):
                 return "That username is already in use."
@@ -1406,6 +1476,7 @@ def main(
         if error:
             state["message"] = error
             render()
+            buyer_common.show_feedback(page, error)
             return
 
         try:
@@ -1423,9 +1494,33 @@ def main(
                     },
                 },
             })
-        except Exception:
-            state["message"] = "We couldn't create your account right now. Please try again."
+        except Exception as error:
+            logger.exception("Farmer signup failed during Supabase Auth signup.")
+            error_message = str(getattr(error, "message", error)).casefold()
+            error_code = getattr(error, "code", None)
+            if (
+                error_code in ("user_already_exists", "email_exists")
+                or "already registered" in error_message
+                or (
+                    "email" in error_message
+                    and ("already exists" in error_message or "already in use" in error_message)
+                )
+            ):
+                message = (
+                    "That email address is already in use. Please sign in or use a "
+                    "different email address."
+                )
+            elif (
+                error_code == "23505"
+                and "username" in error_message
+                and ("duplicate" in error_message or "already exists" in error_message)
+            ):
+                message = "That username is already in use."
+            else:
+                message = "We couldn't create your account right now. Please try again."
+            state["message"] = message
             render()
+            buyer_common.show_feedback(page, message)
             return
 
         if response.user is None or not response.user.identities:
@@ -1434,17 +1529,26 @@ def main(
                 "please sign in or use a different email address."
             )
             render()
+            buyer_common.show_feedback(page, state["message"])
             return
 
         state["farmer_values"] = {key: "" for key in state["farmer_values"]}
         state["identifier"] = ""
         state["password"] = ""
         state["view"] = "login"
-        state["message"] = "Registration started. Check your email and confirm your account before signing in."
+        state["message"] = ""
         render()
+        show_registration_feedback(
+            (
+                "Registration started. Check your email and confirm your account, "
+                "then sign in."
+                if getattr(response, "session", None) is None
+                else "Account created. Sign in to continue."
+            )
+        )
 
     def on_register_buyer(_event: ft.ControlEvent) -> None:
-        values = state["buyer_values"]
+        values = dict(state["buyer_values"])
         field_errors: dict[str, str] = {}
         if state["buyer_processing"]:
             return
@@ -1458,7 +1562,6 @@ def main(
             )),
             ("address", validation.address(values.get("address", ""), "Address / location")),
             ("full_name", validation.person_name(values.get("full_name", ""), "Full name")),
-            ("contact_number", validation.philippine_mobile(values.get("contact_number", ""), "Contact number")),
             ("email", validation.email(values.get("email", "").strip().lower(), "Email address")),
             ("username", validation.username(values.get("username", ""), "Username")),
             ("password", validation.password(values.get("password", ""), "Password")),
@@ -1477,35 +1580,37 @@ def main(
             buyer_common.show_feedback(page, state["message"])
             return
 
-        normalized_phone = validation.normalize_philippine_mobile(
-            values["contact_number"]
-        )
-        normalized_email = values["email"].strip().lower()
         state["field_errors"] = {}
         state["message"] = ""
         state["buyer_processing"] = True
         render()
+        page.run_task(complete_buyer_registration, values)
 
+    async def complete_buyer_registration(values: dict[str, str]) -> None:
         try:
             from supabase_client import get_supabase_client
 
-            # Use a single client instance to preserve the signup session
-            supabase = get_supabase_client()
-            response = supabase.auth.sign_up({
-                "email": normalized_email,
-                "password": values["password"],
-                "options": {
-                    "data": {
-                        "role": "buyer",
-                        "username": values["username"].strip(),
-                        "full_name": values["full_name"].strip(),
-                        "business_name": values["business_name"].strip(),
-                        "business_type": values["business_type"].strip(),
-                        "address": values["address"].strip(),
+            def sign_up():
+                client = get_supabase_client()
+                auth_response = client.auth.sign_up({
+                    "email": values["email"].strip().lower(),
+                    "password": values["password"],
+                    "options": {
+                        "data": {
+                            "role": "buyer",
+                            "username": values["username"].strip(),
+                            "full_name": values["full_name"].strip(),
+                            "business_name": values["business_name"].strip(),
+                            "business_type": values["business_type"].strip(),
+                            "address": values["address"].strip(),
+                        },
                     },
-                },
-            })
+                })
+                return client, auth_response
+
+            supabase, response = await asyncio.to_thread(sign_up)
         except Exception as error:
+            logger.exception("Buyer signup failed during Supabase Auth signup.")
             error_message = str(getattr(error, "message", error)).casefold()
             error_code = getattr(error, "code", None)
             if (
@@ -1520,12 +1625,14 @@ def main(
                 state["field_errors"] = {"email": message}
             else:
                 message = "We couldn't create your account right now. Please try again."
+            state["buyer_processing"] = False
             state["message"] = message
             render()
             buyer_common.show_feedback(page, message)
             return
 
         if response.user is None or not response.user.identities:
+            state["buyer_processing"] = False
             message = (
                 "We couldn't create an account with that email. If you already registered, "
                 "please sign in or use a different email address."
@@ -1535,19 +1642,21 @@ def main(
             buyer_common.show_feedback(page, message)
             return
 
-        # Poll for buyer profile creation (triggered by database trigger)
-        # This ensures the profile exists before attempting geocoding
         user_id = response.user.id
         profile_created = False
         polling_errors: list[Exception] = []
-        for attempt in range(10):  # Max 10 attempts, ~5 seconds total
+        for attempt in range(10):
             try:
                 profile_check = (
-                    supabase.table("buyer_profiles")
-                    .select("id")
-                    .eq("user_id", user_id)
-                    .maybe_single()
-                    .execute()
+                    await asyncio.to_thread(
+                        lambda: (
+                            supabase.table("buyer_profiles")
+                            .select("id")
+                            .eq("user_id", user_id)
+                            .maybe_single()
+                            .execute()
+                        )
+                    )
                 )
                 if profile_check.data is not None:
                     profile_created = True
@@ -1560,7 +1669,8 @@ def main(
                     user_id,
                     e,
                 )
-            time.sleep(0.5)
+            if not profile_created and attempt < 9:
+                await asyncio.sleep(0.5)
 
         if polling_errors and not profile_created:
             logger.error(
@@ -1569,26 +1679,37 @@ def main(
                 polling_errors,
             )
 
+        if not profile_created:
+            logger.error(
+                "Buyer signup succeeded but the Buyer profile could not be confirmed for user_id=%s.",
+                user_id,
+            )
+            state["buyer_processing"] = False
+            state["buyer_values"] = {
+                key: "" for key in state["buyer_values"]
+            }
+            state["identifier"] = ""
+            state["password"] = ""
+            state["view"] = "login"
+            state["message"] = (
+                "Your account may have been created, but its Buyer profile could "
+                "not be confirmed. Please do not register again; contact support."
+            )
+            render()
+            buyer_common.show_feedback(page, state["message"])
+            return
+
         # If profile exists and we have an authenticated session (email confirmation OFF),
         # attempt geocoding immediately. The same client holds the signup session.
         # Use getattr to safely handle missing session attribute (AuthResponse guarantees it, but be defensive).
         session = getattr(response, "session", None)
         if profile_created and session is not None:
-            if os.getenv("UMANI_ENCRYPTION_SERVICE_URL", "").strip():
-                try:
-                    from encryption_client import update_own_contact_number
-
-                    update_own_contact_number(supabase, normalized_phone)
-                except Exception:
-                    logger.exception(
-                        "Buyer signup succeeded but the contact number could not be encrypted."
-                    )
-                    return
-        if profile_created and session is not None:
             try:
-                result = supabase.functions.invoke(
-                    "geocode-buyer-address",
-                    {"body": {}, "responseType": "json"},
+                result = await asyncio.to_thread(
+                    lambda: supabase.functions.invoke(
+                        "geocode-buyer-address",
+                        {"body": {}, "responseType": "json"},
+                    )
                 )
                 if not isinstance(result, dict):
                     logger.warning(
@@ -1634,12 +1755,21 @@ def main(
         state["buyer_values"] = {key: "" for key in state["buyer_values"]}
         state["identifier"] = ""
         state["password"] = ""
+        state["buyer_processing"] = False
         state["view"] = "login"
-        state["message"] = (
-            "Registration started. Check your email and confirm your account before signing in. "
-            "An administrator must verify your account before buyer offers are available."
-        )
+        if session is None:
+            message = (
+                "Registration started. Check your email and confirm your account, "
+                "then sign in. Buyer offers require administrator verification."
+            )
+        else:
+            message = (
+                "Account created. Sign in to continue. Buyer offers require "
+                "administrator verification."
+            )
+        state["message"] = ""
         render()
+        show_registration_feedback(message)
 
     def build_registration_choice(width: float, height: float) -> ft.Control:
         compact = width < 720
@@ -1668,6 +1798,98 @@ def main(
         state["view"] = name
         state["message"] = ""
         render()
+
+    def show_registration_feedback(message: str) -> None:
+        previous = state["registration_notice"]
+        if previous is not None and previous in page.overlay:
+            page.overlay.remove(previous)
+
+        page_width = float(getattr(page, "width", 0) or FRAME_WIDTH)
+        notice_width = min(440, max(280, page_width * 0.9))
+        notice = ft.Container(
+            top=18,
+            right=18 if page_width > 720 else (page_width - notice_width) / 2,
+            width=notice_width,
+            bgcolor="#F4F4EA",
+            border=ft.Border.all(1, "#D5E3C9"),
+            border_radius=16,
+            shadow=ft.BoxShadow(
+                blur_radius=16,
+                color=ft.Colors.with_opacity(0.2, "#10180D"),
+                offset=ft.Offset(0, 5),
+            ),
+            padding=ft.Padding.symmetric(horizontal=14, vertical=12),
+            content=ft.Row(
+                spacing=10,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Container(
+                        width=4,
+                        height=38,
+                        bgcolor="#347500",
+                        border_radius=4,
+                    ),
+                    ft.Container(
+                        width=34,
+                        height=34,
+                        alignment=ft.Alignment.CENTER,
+                        bgcolor="#E3EFD9",
+                        border_radius=11,
+                        content=ft.Icon(
+                            ft.Icons.CHECK_CIRCLE_OUTLINE,
+                            color="#347500",
+                            size=20,
+                        ),
+                    ),
+                    ft.Column(
+                        expand=True,
+                        spacing=2,
+                        controls=[
+                            ft.Text(
+                                "Registration complete",
+                                size=12,
+                                color="#173D12",
+                                font_family="Inter",
+                                weight=ft.FontWeight.W_700,
+                            ),
+                            ft.Text(
+                                message,
+                                size=12,
+                                color="#4F6047",
+                                font_family="Inter",
+                                max_lines=3,
+                                overflow=ft.TextOverflow.ELLIPSIS,
+                            ),
+                        ],
+                    ),
+                    ft.IconButton(
+                        icon=ft.Icons.CLOSE,
+                        icon_size=16,
+                        icon_color="#65705E",
+                        tooltip="Dismiss",
+                        on_click=lambda _event: remove_notice(),
+                    ),
+                ],
+            ),
+        )
+        state["registration_notice"] = notice
+
+        def remove_notice() -> None:
+            if state["registration_notice"] is not notice:
+                return
+            if notice in page.overlay:
+                page.overlay.remove(notice)
+            state["registration_notice"] = None
+            page.update()
+
+        page.overlay.append(notice)
+        page.update()
+
+        async def auto_dismiss() -> None:
+            await asyncio.sleep(4.5)
+            remove_notice()
+
+        page.run_task(auto_dismiss)
 
     def pending_verification(width: float, height: float) -> ft.Control:
         scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, 1.15) if width < 720 else max(0.72, min(width / 1100, height / 800, 1.1))
@@ -1756,7 +1978,19 @@ def main(
                     height=36 * scale, on_click=lambda _e: set_view("registration_choice"),
                     content=ft.Image(src="register/register_back.svg", fit=ft.BoxFit.CONTAIN)))
         elif state["view"] == "buyer_registration":
-            root.controls = [buyer_register.build_screen(width,height,state["buyer_values"],on_change=lambda key,event:on_registration_change("buyer_values",key,event),on_submit=on_register_buyer,on_back=lambda _e:set_view("registration_choice"),on_sign_in=lambda _e:set_view("login"), field_errors=state["field_errors"])]
+            root.controls = [buyer_register.build_screen(
+                width,
+                height,
+                state["buyer_values"],
+                on_change=lambda key, event: on_registration_change(
+                    "buyer_values", key, event
+                ),
+                on_submit=on_register_buyer,
+                on_back=lambda _e: set_view("registration_choice"),
+                on_sign_in=lambda _e: set_view("login"),
+                field_errors=state["field_errors"],
+                processing=state["buyer_processing"],
+            )]
         elif state["view"] == "buyer_pending":
             root.controls = [ft.Image(src=BACKGROUND_ASSET,width=width,height=height,fit=ft.BoxFit.COVER),ft.Container(width=width,height=height,bgcolor=ft.Colors.with_opacity(0.38,"#6F3A3A")),pending_verification(width,height)]
         page.update()

@@ -254,44 +254,48 @@ def _segments(
             else sum(offer.status == status for offer in offers)
         )
         segments.append(
-            ft.Container(
-                expand=segment_weight,
-                height=(38 if compact else 46) * scale,
-                bgcolor=common.ADMIN_LIME if active else None,
-                border_radius=20 * scale,
-                alignment=ft.Alignment.CENTER,
-                on_click=lambda _event, value=status: on_status_change(value),
-                content=ft.Row(
-                    tight=True,
-                    alignment=ft.MainAxisAlignment.CENTER,
-                    spacing=(4 if compact else 5) * scale,
-                    controls=[
-                        ft.Text(
-                            label,
-                            size=(11 if compact else 14) * scale,
-                            color=common.ADMIN_TEXT if active else common.ADMIN_SAGE,
-                            font_family="Inter",
-                            weight=ft.FontWeight.W_700 if active else ft.FontWeight.W_600,
-                            no_wrap=True,
-                        ),
-                        ft.Container(
-                            bgcolor=common.ADMIN_LIME_DARK if active else common.ADMIN_COUNT_BG,
-                            border_radius=12 * scale,
-                            padding=ft.Padding.symmetric(
-                                horizontal=(3 if compact else 6) * scale,
-                                vertical=3 * scale,
-                            ),
-                            content=ft.Text(
-                                str(count),
-                                size=(10 if compact else 12) * scale,
+            common.add_click_feedback(
+                ft.Container(
+                    expand=segment_weight,
+                    height=(38 if compact else 46) * scale,
+                    bgcolor=common.ADMIN_LIME if active else None,
+                    border_radius=20 * scale,
+                    alignment=ft.Alignment.CENTER,
+                    on_click=lambda _event, value=status: on_status_change(value),
+                    content=ft.Row(
+                        tight=True,
+                        alignment=ft.MainAxisAlignment.CENTER,
+                        spacing=(4 if compact else 5) * scale,
+                        controls=[
+                            ft.Text(
+                                label,
+                                size=(11 if compact else 14) * scale,
                                 color=common.ADMIN_TEXT if active else common.ADMIN_SAGE,
                                 font_family="Inter",
-                                weight=ft.FontWeight.W_700,
+                                weight=ft.FontWeight.W_700 if active else ft.FontWeight.W_600,
                                 no_wrap=True,
                             ),
-                        ),
-                    ],
+                            ft.Container(
+                                bgcolor=common.ADMIN_LIME_DARK if active else common.ADMIN_COUNT_BG,
+                                border_radius=12 * scale,
+                                padding=ft.Padding.symmetric(
+                                    horizontal=(3 if compact else 6) * scale,
+                                    vertical=3 * scale,
+                                ),
+                                content=ft.Text(
+                                    str(count),
+                                    size=(10 if compact else 12) * scale,
+                                    color=common.ADMIN_TEXT if active else common.ADMIN_SAGE,
+                                    font_family="Inter",
+                                    weight=ft.FontWeight.W_700,
+                                    no_wrap=True,
+                                ),
+                            ),
+                        ],
+                    ),
                 ),
+                hover_color="#D2F79B" if active else common.ADMIN_PANEL,
+                accent_color="#B7F05B",
             )
         )
     return ft.Container(
@@ -452,30 +456,34 @@ def _view_all_button(
     *,
     compact: bool,
 ) -> ft.Container:
-    return ft.Container(
-        visible=on_view_all is not None,
-        on_click=on_view_all,
-        border_radius=14 * scale,
-        padding=ft.Padding.symmetric(horizontal=6 * scale, vertical=4 * scale),
-        content=ft.Row(
-            tight=True,
-            spacing=2 * scale,
-            controls=[
-                ft.Text(
-                    "View All",
-                    size=(10 if compact else 12) * scale,
-                    color="#FFFFFF",
-                    font_family="Inter",
-                    weight=ft.FontWeight.W_700,
-                    no_wrap=True,
-                ),
-                ft.Icon(
-                    ft.Icons.CHEVRON_RIGHT,
-                    size=(15 if compact else 18) * scale,
-                    color="#FFFFFF",
-                ),
-            ],
+    return common.add_click_feedback(
+        ft.Container(
+            visible=on_view_all is not None,
+            on_click=on_view_all,
+            border_radius=14 * scale,
+            padding=ft.Padding.symmetric(horizontal=6 * scale, vertical=4 * scale),
+            content=ft.Row(
+                tight=True,
+                spacing=2 * scale,
+                controls=[
+                    ft.Text(
+                        "View All",
+                        size=(10 if compact else 12) * scale,
+                        color="#FFFFFF",
+                        font_family="Inter",
+                        weight=ft.FontWeight.W_700,
+                        no_wrap=True,
+                    ),
+                    ft.Icon(
+                        ft.Icons.CHEVRON_RIGHT,
+                        size=(15 if compact else 18) * scale,
+                        color="#FFFFFF",
+                    ),
+                ],
+            ),
         ),
+        hover_color="#3A5D1A",
+        accent_color="#B7F05B",
     )
 
 
@@ -495,26 +503,52 @@ def _layout_content(
     on_refresh: Callable[[ft.ControlEvent], None] | None,
     on_view_all: Callable[[ft.ControlEvent], None] | None,
 ) -> list[ft.Control]:
-    visible = _filtered_offers(offers, status=status, query=query, business_type=business_type)
     matching_status_count = len(
         _filtered_offers(offers, status=status, query="", business_type=business_type)
     )
-    cards: list[ft.Control] = [
-        _offer_card(
-            scale,
-            offer,
-            compact=compact,
-            on_select=on_select,
+
+    def build_cards(search_query: str) -> list[ft.Control]:
+        visible = _filtered_offers(
+            offers,
+            status=status,
+            query=search_query,
+            business_type=business_type,
         )
-        for offer in visible
-    ] or [
-        ft.Container(
-            bgcolor="#F1F1EC",
-            border_radius=18 * scale,
-            padding=14 * scale,
-            content=ft.Text("No offers match your search and filters.", size=12 * scale, color="#434543", font_family="Inter"),
-        )
-    ]
+        return [
+            _offer_card(
+                scale,
+                offer,
+                compact=compact,
+                on_select=on_select,
+            )
+            for offer in visible
+        ] or [
+            ft.Container(
+                bgcolor="#F1F1EC",
+                border_radius=18 * scale,
+                padding=14 * scale,
+                content=ft.Text(
+                    "No offers match your search and filters.",
+                    size=12 * scale,
+                    color="#434543",
+                    font_family="Inter",
+                ),
+            )
+        ]
+
+    offer_list = ft.Column(
+        expand=True,
+        spacing=7 * scale,
+        scroll=ft.ScrollMode.AUTO,
+        controls=build_cards(query),
+    )
+
+    def update_offer_results(event: ft.ControlEvent) -> None:
+        if on_search is not None:
+            on_search(event)
+        offer_list.controls = build_cards(event.control.value or "")
+        offer_list.update()
+
     return [
         ft.Row(
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -578,10 +612,10 @@ def _layout_content(
             status=status,
             offer_count=matching_status_count,
             business_type=business_type,
-            on_search=on_search,
+            on_search=update_offer_results,
             on_business_type=on_business_type,
         ),
-        ft.Column(expand=True, spacing=7 * scale, scroll=ft.ScrollMode.AUTO, controls=cards),
+        offer_list,
         _summary(scale, offers, compact=compact),
     ]
 

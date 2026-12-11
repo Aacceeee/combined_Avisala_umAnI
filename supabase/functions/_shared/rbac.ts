@@ -15,6 +15,7 @@ export type RbacContext = {
     email?: string;
     amr?: unknown;
   } | null;
+  jwtClaims?: unknown;
 };
 
 export type PermissionResult =
@@ -22,6 +23,12 @@ export type PermissionResult =
   | { status: "denied" }
   | { status: "unavailable" }
   | { status: "audit_error" };
+
+function containsAmrClaim(
+  claims: unknown,
+): claims is { amr: unknown } {
+  return typeof claims === "object" && claims !== null && "amr" in claims;
+}
 
 export function hasRecentPasswordAuthentication(
   userClaims: RbacContext["userClaims"],
@@ -57,7 +64,10 @@ export async function checkRecentPasswordAuthentication(
   if (!actorId) {
     return { status: "denied" };
   }
-  if (hasRecentPasswordAuthentication(ctx.userClaims)) {
+  const authenticationClaims = containsAmrClaim(ctx.jwtClaims)
+    ? ctx.jwtClaims
+    : ctx.userClaims;
+  if (hasRecentPasswordAuthentication(authenticationClaims)) {
     return { status: "allowed" };
   }
   if (
@@ -119,6 +129,22 @@ export async function checkPermission(
   }
   if (permission.data === true) {
     return { status: "allowed" };
+  }
+
+  const separator = permissionKey.lastIndexOf(":");
+  if (separator > 0) {
+    const legacyPermissionKey = `${permissionKey.slice(0, separator)}.${
+      permissionKey.slice(separator + 1)
+    }`;
+    const legacyPermission = await ctx.supabase.rpc("has_permission", {
+      target_permission_key: legacyPermissionKey,
+    });
+    if (legacyPermission.error) {
+      return { status: "unavailable" };
+    }
+    if (legacyPermission.data === true) {
+      return { status: "allowed" };
+    }
   }
 
   const audit = await ctx.supabaseAdmin.rpc("record_permission_denial", {

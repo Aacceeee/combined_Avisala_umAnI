@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 import flet as ft
 
+from app_metadata import __version__ as APP_VERSION
 from admin_portal import common
 
 
@@ -11,11 +12,6 @@ FRAME_WIDTH = common.FRAME_WIDTH
 FRAME_HEIGHT = common.FRAME_HEIGHT
 
 TEAM_NAME = "Team umAnI"
-TEAM_MEMBERS = (
-    ("Member 1", "BS Information Technology", "Section A", "member1@example.com"),
-    ("Member 2", "BS Information Technology", "Section A", "member2@example.com"),
-    ("Member 3", "BS Information Technology", "Section A", "member3@example.com"),
-)
 
 
 def _back_button(scale: float, handler) -> ft.Container:
@@ -141,7 +137,7 @@ def _body(scale: float, on_account_info, on_change_password, on_about, on_logout
             _section_label(scale, "Support & Information"),
             support,
             ft.Container(alignment=ft.Alignment.CENTER, padding=ft.Padding.only(top=3 * scale), content=logout),
-            ft.Text("umAnI Version 1.0.0", size=11 * scale, color="#FFFFFF", font_family="Inter",
+            ft.Text(f"umAnI Version {APP_VERSION}", size=11 * scale, color="#FFFFFF", font_family="Inter",
                     text_align=ft.TextAlign.CENTER, style=common.text_shadow(scale)),
         ],
     )
@@ -410,26 +406,6 @@ def about_screen(width: float, height: float, *, on_back, on_dashboard, on_buyer
         min(width / FRAME_WIDTH, height / FRAME_HEIGHT) if width < common.MOBILE_BREAKPOINT
         else min(width / 1366, height / 900), 0.72, 1.15,
     )
-    team_rows: list[ft.Control] = [
-        ft.Text(TEAM_NAME, size=16 * scale, color="#103B13",
-                font_family="Inter", weight=ft.FontWeight.W_700),
-    ]
-    for name, program, section, email in TEAM_MEMBERS:
-        team_rows.extend([
-            ft.Divider(height=1 * scale, color="#BDBDBD"),
-            ft.Column(
-                spacing=3 * scale,
-                controls=[
-                    ft.Text(name, size=14 * scale, color="#103B13",
-                            font_family="Inter", weight=ft.FontWeight.W_700),
-                    ft.Text(f"{program} - {section}", size=12 * scale,
-                            color="#454545", font_family="Inter"),
-                    ft.Text(email, size=12 * scale, color="#454545",
-                            font_family="Inter", selectable=True),
-                ],
-            ),
-        ])
-
     return _detail_frame(
         width, height, "About umAnI", "Application information and version",
         [
@@ -439,7 +415,7 @@ def about_screen(width: float, height: float, *, on_back, on_dashboard, on_buyer
                     ft.Column(spacing=2 * scale, controls=[
                         ft.Text("umAnI Admin Portal", size=17 * scale, color="#103B13",
                                 font_family="Inter", weight=ft.FontWeight.W_700),
-                        ft.Text("Version 1.0.0", size=13 * scale, color="#454545", font_family="Inter"),
+                        ft.Text(f"Version {APP_VERSION}", size=13 * scale, color="#454545", font_family="Inter"),
                     ]),
                 ]),
                 ft.Divider(height=1 * scale, color="#BDBDBD"),
@@ -449,10 +425,10 @@ def about_screen(width: float, height: float, *, on_back, on_dashboard, on_buyer
             ft.Text("Project Team", size=16 * scale, color="#FFFFFF",
                     font_family="Inter", weight=ft.FontWeight.W_600,
                     style=common.text_shadow(scale)),
-            _detail_card(scale, team_rows),
-            ft.Text("Sample team details - replace these placeholders with your team's information.",
-                    size=10 * scale, color="#FFFFFF", font_family="Inter",
-                    style=common.text_shadow(scale)),
+            _detail_card(scale, [
+                ft.Text(TEAM_NAME, size=16 * scale, color="#103B13",
+                        font_family="Inter", weight=ft.FontWeight.W_700),
+            ]),
         ],
         panel_height=600,
         on_back=on_back, on_dashboard=on_dashboard, on_buyers=on_buyers, on_offers=on_offers,

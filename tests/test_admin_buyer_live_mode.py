@@ -1,3 +1,5 @@
+import asyncio
+import logging
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,6 +11,7 @@ sys.path.insert(
 
 import flet as ft
 import pytest
+from supabase_functions.errors import FunctionsHttpError
 
 import account_preview
 import offer_preview
@@ -37,6 +40,7 @@ class FakePage:
         self.height = 900
         self.dialogs = []
         self.updates = 0
+        self.tasks = []
 
     def add(self, *_controls) -> None:
         pass
@@ -49,6 +53,13 @@ class FakePage:
 
     def pop_dialog(self) -> None:
         self.dialogs.pop()
+
+    def run_task(self, handler, *args, **kwargs) -> None:
+        self.tasks.append(handler(*args, **kwargs))
+
+    def run_pending_tasks(self) -> None:
+        while self.tasks:
+            asyncio.run(self.tasks.pop(0))
 
 
 class FakeRpcQuery:
@@ -96,6 +107,11 @@ class FakeSupabase:
         self.fail_offer_review = fail_offer_review
         self.list_calls = 0
         self.calls = []
+        self.auth = SimpleNamespace(
+            get_session=lambda: SimpleNamespace(
+                access_token="staging-admin-access-token"
+            )
+        )
 
     def rpc(self, name: str, params: dict | None = None) -> FakeRpcQuery:
         self.calls.append((name, params))
@@ -175,6 +191,25 @@ def captured_screens(monkeypatch):
     return captured
 
 
+def test_live_buyer_load_failure_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class FailingRepository(SupabaseBuyerRepository):
+        def list_buyers(self):
+            raise RuntimeError("private database detail")
+
+    page = FakePage()
+    with caplog.at_level(logging.ERROR, logger="admin_portal.login"):
+        login.main(
+            page,
+            initial_view="dashboard",
+            repository=FailingRepository(FakeSupabase(_rpc_record())),
+        )
+
+    assert "Could not load Admin buyer records." in caplog.text
+    assert "private database detail" in caplog.text
+
+
 def test_dashboard_view_all_opens_complete_buyer_and_offer_lists(
     monkeypatch, captured_screens
 ) -> None:
@@ -189,19 +224,22 @@ def test_dashboard_view_all_opens_complete_buyer_and_offer_lists(
             submitted_at="2026-12-03T10:00:00Z",
         )
     )
+    page = FakePage()
     login.main(
-        FakePage(),
+        page,
         initial_view="dashboard",
         repository=SupabaseBuyerRepository(database),
     )
     dashboard_actions = captured_screens["dashboard_args"][-1]
+    assert dashboard_actions["active_offer_count"] == 0
 
     dashboard_actions["on_view_all_buyers"](None)
     buyer_actions = captured_screens["buyer_list_args"][-1]
+    rendered_buyer_screens = len(captured_screens["buyer_lists"])
     buyer_actions["on_search"](
         SimpleNamespace(control=SimpleNamespace(value="no matching buyer"))
     )
-    assert captured_screens["buyer_lists"][-1][0] == []
+    assert len(captured_screens["buyer_lists"]) == rendered_buyer_screens
     captured_screens["buyer_list_args"][-1]["on_view_all"](None)
 
     assert captured_screens["buyer_lists"][-1][0][0].business_name == (
@@ -210,6 +248,7 @@ def test_dashboard_view_all_opens_complete_buyer_and_offer_lists(
     assert captured_screens["buyer_list_args"][-1]["query"] == ""
 
     dashboard_actions["on_view_all_offers"](None)
+    page.run_pending_tasks()
     [offer] = captured_screens["managed_offers"][-1][0]
     assert offer.offer_id == "current-offer-id"
     offer_actions = captured_screens["managed_offers"][-1][1]
@@ -223,6 +262,30 @@ def test_dashboard_view_all_opens_complete_buyer_and_offer_lists(
     assert filters["business_type"] == "All Types"
     [offer] = captured_screens["managed_offers"][-1][0]
     assert offer.offer_id == "current-offer-id"
+
+
+def test_live_dashboard_counts_only_active_verified_offers(
+    monkeypatch, captured_screens
+) -> None:
+    database = FakeSupabase(
+        _rpc_record(
+            offer_id="current-offer-id",
+            offer_status="Verified",
+            buying_price_per_kg=23.5,
+            max_accepted_quantity_kg=2500,
+            payment_method="Cash upon weighing",
+            requirements="Clean and dry palay",
+            verification_status="Verified",
+        )
+    )
+
+    login.main(
+        FakePage(),
+        initial_view="dashboard",
+        repository=SupabaseBuyerRepository(database),
+    )
+
+    assert captured_screens["dashboard_args"][-1]["active_offer_count"] == 1
 
 
 def _rpc_record(**overrides) -> dict:
@@ -309,6 +372,45 @@ def test_dashboard_view_all_controls_are_clickable(layout: str) -> None:
         link.on_click(None)
 
     assert sorted(called) == ["buyers", "offers"]
+
+
+def test_active_verified_offer_count_uses_live_buyer_offer_state() -> None:
+    buyers = [
+        AdminBuyer(
+            "Active verified buyer",
+            "Rice Mill",
+            True,
+            "Verified",
+            offer_submitted=True,
+            buyer_verification_status="Verified",
+        ),
+        AdminBuyer(
+            "Pending offer",
+            "Rice Mill",
+            True,
+            "Pending",
+            offer_submitted=True,
+            buyer_verification_status="Verified",
+        ),
+        AdminBuyer(
+            "Inactive buyer",
+            "Rice Mill",
+            False,
+            "Verified",
+            offer_submitted=True,
+            buyer_verification_status="Verified",
+        ),
+        AdminBuyer(
+            "Unverified buyer",
+            "Rice Mill",
+            True,
+            "Verified",
+            offer_submitted=True,
+            buyer_verification_status="Pending",
+        ),
+    ]
+
+    assert data.count_active_verified_offers(buyers) == 1
 
 
 @pytest.mark.parametrize("layout", ["mobile", "desktop"])
@@ -438,7 +540,6 @@ def test_user_management_invitation_fields_follow_selected_role(layout: str) -> 
         "Full Name",
         "Business Name",
         "Business Address",
-        "Contact Number",
     }
     buyer_fields = {
         control.label: control
@@ -524,7 +625,6 @@ def test_user_management_submits_only_buyer_profile_fields() -> None:
         "Full Name": "Pat Buyer",
         "Business Name": "Pili Rice Mill",
         "Business Address": "123 Main Street, Pili",
-        "Contact Number": "09123456789",
     }.items():
         fields[label].value = value
     next(
@@ -547,7 +647,6 @@ def test_user_management_submits_only_buyer_profile_fields() -> None:
             "business_name": "Pili Rice Mill",
             "business_type": "Rice Mill",
             "address": "123 Main Street, Pili",
-            "contact_number": "09123456789",
         }
     ]
 
@@ -806,7 +905,7 @@ def test_supplied_repository_is_used_without_sample_buyers(
         repository=repository,
     )
 
-    assert repository.calls == 2
+    assert repository.calls == 1
     assert captured_screens["buyer_lists"] == [([buyer], 1)]
 
 
@@ -837,6 +936,59 @@ def test_live_offer_without_timestamp_is_still_displayable() -> None:
     assert buyers._status_style(no_offer_buyer)[-1] == "No Offer"
 
 
+def _control_texts(control) -> set[str]:
+    return {
+        child.value
+        for child in _walk_controls(control)
+        if isinstance(child, ft.Text) and isinstance(child.value, str)
+    }
+
+
+def test_buyer_details_exposes_retry_geocoding_for_unresolved_location() -> None:
+    buyer = AdminBuyer(
+        "Location Pending Buyer",
+        "Rice Mill",
+        True,
+        "Verified",
+        buyer_profile_id="buyer-profile-id",
+        geocoding_status="needs_review",
+    )
+    retry_calls = []
+    screen = buyer_details.desktop_screen(
+        1366,
+        900,
+        buyer,
+        on_retry_geocoding=retry_calls.append,
+    )
+    retry_button = next(
+        control
+        for control in _walk_controls(screen)
+        if isinstance(control, ft.Container)
+        and control.on_click is not None
+        and "Retry Geocoding" in _control_texts(control)
+    )
+
+    retry_button.on_click(None)
+
+    assert retry_calls == [None]
+    assert "Needs Review" in _control_texts(screen)
+
+
+def test_buyer_details_hides_retry_geocoding_after_success() -> None:
+    buyer = AdminBuyer(
+        "Geocoded Buyer",
+        "Rice Mill",
+        True,
+        "Verified",
+        buyer_profile_id="buyer-profile-id",
+        geocoding_status="success",
+    )
+
+    screen = buyer_details.desktop_screen(1366, 900, buyer)
+
+    assert "Retry Geocoding" not in _control_texts(screen)
+
+
 def test_live_approval_calls_rpc_and_refreshes_buyer_list(
     monkeypatch, captured_screens
 ) -> None:
@@ -863,6 +1015,101 @@ def test_live_approval_calls_rpc_and_refreshes_buyer_list(
     updated = captured_screens["buyer_details"][-1]["buyer"]
     assert updated.buyer_verification_status == "Verified"
     assert updated.buyer_verification_reason == ""
+
+
+def test_admin_buyer_details_wires_retry_geocoding_action(
+    captured_screens,
+) -> None:
+    login.main(
+        FakePage(),
+        initial_view="buyer_details",
+        repository=SupabaseBuyerRepository(FakeSupabase(_rpc_record())),
+    )
+
+    assert callable(
+        captured_screens["buyer_details"][-1]["on_retry_geocoding"]
+    )
+
+
+def test_geocoding_retry_surfaces_safe_edge_function_failure_reason(
+    captured_screens,
+) -> None:
+    database = FakeSupabase(_rpc_record())
+
+    def fail_geocoding(*_args, **_kwargs):
+        raise FunctionsHttpError("Geocoding is not configured.", 500)
+
+    database.functions = SimpleNamespace(invoke=fail_geocoding)
+    page = FakePage()
+    login.main(
+        page,
+        initial_view="buyer_details",
+        repository=SupabaseBuyerRepository(database),
+    )
+
+    captured_screens["buyer_details"][-1]["on_retry_geocoding"](None)
+
+    assert _feedback_text(page) == "Geocoding is not configured."
+
+
+def test_geocoding_retry_sends_current_admin_session_token(
+    monkeypatch, captured_screens,
+) -> None:
+    database = FakeSupabase(_rpc_record())
+    invocations = []
+    def fail_geocoding(_name, options):
+        invocations.append(options)
+        raise FunctionsHttpError("No match.", 422)
+
+    database.functions = SimpleNamespace(invoke=fail_geocoding)
+    monkeypatch.setattr(
+        login.error_handling,
+        "handle_network_error",
+        lambda *_args, **_kwargs: None,
+    )
+    login.main(
+        FakePage(),
+        initial_view="buyer_details",
+        repository=SupabaseBuyerRepository(database),
+    )
+
+    captured_screens["buyer_details"][-1]["on_retry_geocoding"](None)
+
+    assert invocations[-1].get("headers") == {
+        "Authorization": "Bearer staging-admin-access-token"
+    }, invocations
+
+
+def test_geocoding_retry_reports_needs_review_and_refreshes_buyer(
+    monkeypatch, captured_screens,
+) -> None:
+    database = FakeSupabase(_rpc_record())
+    messages = []
+
+    def invoke(function_name, options):
+        if function_name == "admin-retry-buyer-geocoding":
+            return {
+                "status": "needs_review",
+                "message": "Multiple matches found; the address needs manual review.",
+            }
+        return {"status": "success", "contact_number": ""}
+
+    database.functions = SimpleNamespace(invoke=invoke)
+    monkeypatch.setattr(
+        common,
+        "show_feedback",
+        lambda _page, message: messages.append(message),
+    )
+    login.main(
+        FakePage(),
+        initial_view="buyer_details",
+        repository=SupabaseBuyerRepository(database),
+    )
+
+    captured_screens["buyer_details"][-1]["on_retry_geocoding"](None)
+
+    assert database.list_calls == 2
+    assert any("Geocoding needs review" in message for message in messages)
 
 
 def test_live_rejection_requires_and_sends_admin_entered_reason(
@@ -975,7 +1222,7 @@ def test_live_edit_opens_form_and_saves_buyer_details(
     assert updated_buyer.business_name == "Updated Rice Mill"
     assert updated_buyer.business_type == "Palay Trader"
     assert updated_buyer.address == "Updated address"
-    assert updated_buyer.contact_number == "+639987654321"
+    assert updated_buyer.contact_number == ""
     assert updated_buyer.email == "updated@example.com"
     assert "details updated" in _feedback_text(page)
 
@@ -1187,6 +1434,7 @@ def test_live_offer_management_uses_current_supabase_offers_without_samples(
     repository = SupabaseBuyerRepository(database)
     page = FakePage()
     login.main(page, initial_view="offer_management", repository=repository)
+    page.run_pending_tasks()
 
     [offer] = captured_screens["managed_offers"][-1][0]
     assert offer.offer_id == "current-offer-id"
@@ -1224,6 +1472,7 @@ def test_live_pending_offer_list_uses_only_current_pending_offers(
         initial_view="pending_submissions",
         repository=SupabaseBuyerRepository(database),
     )
+    page.run_pending_tasks()
 
     [offer] = captured_screens["pending_offers"][-1][0]
 
@@ -1265,9 +1514,11 @@ def test_live_offer_review_uses_offer_id_and_refreshes_records(
         initial_view="offers",
         repository=SupabaseBuyerRepository(database),
     )
+    page.run_pending_tasks()
     callbacks = captured_screens["offer_actions"][-1]
 
     callbacks[action](None)
+    page.run_pending_tasks()
 
     assert database.calls == [
         ("admin_list_buyers", None),
@@ -1281,17 +1532,20 @@ def test_live_offer_review_uses_offer_id_and_refreshes_records(
             },
         ),
         ("admin_list_buyers", None),
+        ("admin_list_buyers", None),
     ]
     assert database.record["offer_status"] == new_status
-    assert database.list_calls == 3
+    assert database.list_calls == 4
     assert captured_screens["offer_actions"][-1]["offers"] == []
     assert _feedback_text(page) == success_message
 
+    reload_page = FakePage()
     login.main(
-        FakePage(),
+        reload_page,
         initial_view="offer_management",
         repository=SupabaseBuyerRepository(database),
     )
+    reload_page.run_pending_tasks()
     [reloaded_offer] = captured_screens["managed_offers"][-1][0]
     assert reloaded_offer.offer_id == "current-offer-id"
     assert reloaded_offer.status == new_status
@@ -1318,6 +1572,7 @@ def test_failed_live_offer_review_keeps_pending_status_and_does_not_refresh(
         initial_view="offers",
         repository=SupabaseBuyerRepository(database),
     )
+    page.run_pending_tasks()
     original_screen = captured_screens["offer_actions"][-1]
 
     original_screen["on_approve"](None)
@@ -1356,6 +1611,7 @@ def test_managed_offer_opens_details_and_rejection_records_reason(
         initial_view="offer_management",
         repository=SupabaseBuyerRepository(database),
     )
+    page.run_pending_tasks()
     [managed_offer] = captured_screens["managed_offers"][-1][0]
     open_details = captured_screens["managed_offers"][-1][1]["on_select"]
     open_details(managed_offer)(None)
@@ -1369,8 +1625,9 @@ def test_managed_offer_opens_details_and_rejection_records_reason(
     rejection_dialog = page.dialogs[-1]
     rejection_dialog.content.value = "Delivery terms are incomplete."
     rejection_dialog.actions[1].on_click(None)
+    page.run_pending_tasks()
 
-    assert database.calls[-2:] == [
+    assert database.calls[-3:] == [
         (
             "admin_review_offer",
             {
@@ -1380,6 +1637,7 @@ def test_managed_offer_opens_details_and_rejection_records_reason(
             },
         ),
         ("admin_list_buyers", None),
+        ("admin_list_buyers", None),
     ]
     assert database.record["offer_status"] == "Rejected"
     assert database.record["status_note"] == "Delivery terms are incomplete."
@@ -1387,11 +1645,13 @@ def test_managed_offer_opens_details_and_rejection_records_reason(
     assert updated_offer.status == "Rejected"
     assert updated_offer.status_note == "Delivery terms are incomplete."
 
+    reload_page = FakePage()
     login.main(
-        FakePage(),
+        reload_page,
         initial_view="offer_management",
         repository=SupabaseBuyerRepository(database),
     )
+    reload_page.run_pending_tasks()
     [reloaded_offer] = captured_screens["managed_offers"][-1][0]
     assert reloaded_offer.status == "Rejected"
     assert reloaded_offer.status_note == "Delivery terms are incomplete."

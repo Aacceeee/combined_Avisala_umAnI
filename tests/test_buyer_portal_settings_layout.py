@@ -124,6 +124,8 @@ def test_about_settings_row_opens_about_screen_and_back_returns_to_settings(
     assert {
         "umAnI Buyer Portal",
         "Version 1.0.0",
+        "Project Team",
+        "Team umAnI",
         "Smarter Choices for Every Palay Harvest.",
         "Back to Settings",
     }.issubset(_texts(root))

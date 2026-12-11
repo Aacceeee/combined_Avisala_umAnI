@@ -22,6 +22,8 @@ class FakePage:
         self.width = width
         self.height = 852 if width < 720 else 900
         self.controls = []
+        self.dialogs = []
+        self.show_dialog = self.dialogs.append
 
     def add(self, *controls) -> None:
         self.controls.extend(controls)
@@ -138,7 +140,7 @@ def test_missing_farmer_coordinates_show_unavailable_not_zero(
     assert not any(value.endswith("0 km") for value in text_values)
 
 
-def test_unverified_buyer_coordinates_show_distance_unavailable() -> None:
+def test_unverified_buyer_coordinates_are_not_used_for_distance() -> None:
     [measured_buyer] = comparison_results._with_buyer_distances(
         (_buyer(geocoding_status="pending"),),
         LocationResult(
@@ -151,6 +153,21 @@ def test_unverified_buyer_coordinates_show_distance_unavailable() -> None:
 
     assert measured_buyer.distance_km is None
     assert measured_buyer.distance == "Distance unavailable"
+
+
+def test_missing_farmer_profile_failure_has_actionable_feedback() -> None:
+    class ForeignKeyError(Exception):
+        code = "23503"
+
+    error = RuntimeError("save failed")
+    error.__cause__ = ForeignKeyError(
+        "comparisons_farmer_id_fkey references farmer_profiles"
+    )
+
+    assert comparison_results._save_failure_message(error) == (
+        "Your farmer profile is missing from the database, so this "
+        "comparison cannot be saved. Please contact support."
+    )
 
 
 def test_sample_buyer_distance_display_is_preserved() -> None:
@@ -343,6 +360,7 @@ def test_completed_comparison_is_saved_and_confirmed_to_farmer(
         origin_latitude,
         origin_longitude,
         buyer_results,
+        comparison_status,
     ):
         save_calls.append(
             (
@@ -351,6 +369,7 @@ def test_completed_comparison_is_saved_and_confirmed_to_farmer(
                 origin_latitude,
                 origin_longitude,
                 buyer_results,
+                comparison_status,
             )
         )
         return comparison_records.ComparisonRecord(
@@ -397,11 +416,19 @@ def test_completed_comparison_is_saved_and_confirmed_to_farmer(
     )
 
     assert len(save_calls) == 1
-    quantity, location, latitude, longitude, buyer_results = save_calls[0]
+    (
+        quantity,
+        location,
+        latitude,
+        longitude,
+        buyer_results,
+        comparison_status,
+    ) = save_calls[0]
     assert quantity == Decimal("1250.50")
     assert location == "14.600000, 121.000000"
     assert latitude == 14.6
     assert longitude == 121.0
+    assert comparison_status == "ranked"
     buyer_distances = {
         item.buyer_id: item.distance_km for item in buyer_results
     }
@@ -428,6 +455,86 @@ def test_completed_comparison_is_saved_and_confirmed_to_farmer(
     )
     new_comparison_button.on_click(None)
     assert len(new_comparison_calls) == 1
+
+
+def test_incomplete_comparison_is_saved_without_claiming_a_top_buyer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page = FakePage()
+    dialogs = []
+    page.show_dialog = dialogs.append
+    buyer = _buyer()
+    another_buyer = replace(
+        _buyer(latitude=1, longitude=1),
+        name="Another Buyer",
+        buyer_profile_id="another-profile-id",
+        offer_id="another-offer-id",
+    )
+    saved_comparisons = []
+
+    class FakeBuyerRepository:
+        def __init__(self, _supabase) -> None:
+            pass
+
+        def list_eligible_buyers(self, _quantity):
+            return (buyer, another_buyer)
+
+    def save_record(_supabase, **kwargs):
+        saved_comparisons.append(kwargs)
+        return comparison_records.ComparisonRecord(
+            id="saved-incomplete-id",
+            crop="Palay",
+            quantity_kg=500,
+            location=kwargs["location"] or "Not provided",
+            compared_on=date(2026, 12, 8),
+            top_buyer="Ranking incomplete",
+        )
+
+    monkeypatch.setattr(
+        comparison_results.buyer_repository,
+        "SupabaseFarmerBuyerRepository",
+        FakeBuyerRepository,
+    )
+    monkeypatch.setattr(
+        comparison_results.comparison_records,
+        "save_comparison_record",
+        save_record,
+    )
+
+    comparison_results.main(
+        page,
+        supabase=object(),
+        farmer_location=LocationResult(
+            location_text=None,
+            latitude=0,
+            longitude=0,
+            source="gps",
+        ),
+        harvest_quantity_kg=500,
+        criteria_judgments={
+            ("offered_price", "distance"): 3,
+            ("offered_price", "payment_conditions"): 5,
+            ("distance", "payment_conditions"): 3,
+        },
+        payment_method_judgments={
+            ("cash_upon_weighing", "bank_transfer"): 1 / 3,
+            ("cash_upon_weighing", "cash_on_delivery"): 1 / 3,
+            ("bank_transfer", "cash_on_delivery"): 3,
+        },
+    )
+
+    assert len(saved_comparisons) == 1
+    assert saved_comparisons[0]["comparison_status"] == "incomplete"
+    assert all(
+        item.rank is None and item.score is None
+        for item in saved_comparisons[0]["buyer_results"]
+    )
+    assert "Saved to History" in _texts(page.controls[0])
+    assert dialogs
+    assert (
+        "Incomplete comparison saved to history. Rankings are unavailable."
+        in _texts(dialogs[-1])
+    )
 
 
 def test_failed_save_can_be_retried_without_claiming_success(

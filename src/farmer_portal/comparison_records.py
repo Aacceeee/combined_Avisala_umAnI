@@ -7,6 +7,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 import logging
 from math import isfinite
+from typing import Literal
 from weakref import WeakKeyDictionary
 
 from audit_logging import require_permission
@@ -438,8 +439,27 @@ def _load_related_buyer_results(
 
         top_buyer = next(
             (buyer for buyer in merged_results if buyer.rank == 1),
-            merged_results[0],
+            None,
         )
+        if top_buyer is None:
+            enriched_records.append(
+                replace(
+                    record,
+                    top_buyer=(
+                        "Ranking incomplete"
+                        if all(buyer.rank is None for buyer in merged_results)
+                        else record.top_buyer
+                    ),
+                    top_buyer_id=None,
+                    distance_km=(
+                        None
+                        if all(buyer.rank is None for buyer in merged_results)
+                        else record.distance_km
+                    ),
+                    buyer_results=tuple(merged_results),
+                )
+            )
+            continue
         enriched_records.append(
             replace(
                 record,
@@ -549,6 +569,7 @@ def save_comparison_record(
     origin_latitude: float | None,
     origin_longitude: float | None,
     buyer_results: tuple[ComparisonBuyerRecord, ...],
+    comparison_status: Literal["ranked", "single_buyer", "incomplete"] = "ranked",
 ) -> ComparisonRecord:
     if supabase is None:
         raise ComparisonRecordSaveError(
@@ -570,8 +591,10 @@ def save_comparison_record(
         raise ComparisonRecordSaveError("The comparison quantity is invalid.")
     if not buyer_results:
         raise ComparisonRecordSaveError(
-            "A completed comparison must include its ranked buyer results."
+            "A saved comparison must include its buyer results."
         )
+    if comparison_status not in {"ranked", "single_buyer", "incomplete"}:
+        raise ComparisonRecordSaveError("The comparison status is invalid.")
     if any(
         not item.buyer_id.strip()
         or not item.offer_id
@@ -583,7 +606,7 @@ def save_comparison_record(
         for item in buyer_results
     ):
         raise ComparisonRecordSaveError(
-            "A completed comparison contains invalid buyer results."
+            "The comparison contains invalid buyer results."
         )
     try:
         origin_latitude, origin_longitude = _origin_coordinates(
@@ -596,8 +619,17 @@ def save_comparison_record(
         ) from error
     top_buyer = next(
         (item for item in buyer_results if item.rank == 1),
-        buyer_results[0],
+        None,
     )
+    if comparison_status == "incomplete":
+        top_buyer_id = None
+        top_buyer_name = "Ranking incomplete"
+        top_buyer_distance = None
+    else:
+        top_buyer = top_buyer or buyer_results[0]
+        top_buyer_id = top_buyer.buyer_id
+        top_buyer_name = top_buyer.name
+        top_buyer_distance = top_buyer.distance_km
 
     payload = {
         "farmer_id": user_id,
@@ -606,9 +638,9 @@ def save_comparison_record(
         "location": location.strip() if location and location.strip() else None,
         "origin_latitude": origin_latitude,
         "origin_longitude": origin_longitude,
-        "distance_km": top_buyer.distance_km,
-        "top_buyer_id": top_buyer.buyer_id,
-        "top_buyer_name": top_buyer.name,
+        "distance_km": top_buyer_distance,
+        "top_buyer_id": top_buyer_id,
+        "top_buyer_name": top_buyer_name,
         "buyer_results": [
             {
                 "buyer_id": item.buyer_id,
@@ -633,21 +665,53 @@ def save_comparison_record(
             for item in buyer_results
         ],
     }
+    base_payload = {
+        "farmer_id": payload["farmer_id"],
+        "crop": payload["crop"],
+        "quantity_kg": payload["quantity_kg"],
+        "location": payload["location"],
+    }
     try:
-        response = (
-            supabase.table("comparisons")
-            .insert(payload)
-            .select(
-                "id,crop,quantity_kg,location,created_at,top_buyer_id,"
-                "top_buyer_name,distance_km,origin_latitude,origin_longitude,"
-                "buyer_results"
+        if _client_uses_legacy_comparison_schema(supabase):
+            response = (
+                supabase.table("comparisons")
+                .insert(base_payload)
+                .select("id,crop,quantity_kg,location,created_at")
+                .single()
+                .execute()
             )
-            .single()
-            .execute()
-        )
+        else:
+            try:
+                response = (
+                    supabase.table("comparisons")
+                    .insert(payload)
+                    .select(
+                        "id,crop,quantity_kg,location,created_at,top_buyer_id,"
+                        "top_buyer_name,distance_km,origin_latitude,"
+                        "origin_longitude,buyer_results"
+                    )
+                    .single()
+                    .execute()
+                )
+            except Exception as extended_error:
+                if not _is_missing_extended_comparison_column(extended_error):
+                    raise
+                _mark_legacy_comparison_schema(supabase)
+                logging.getLogger(__name__).warning(
+                    "Comparison snapshot columns are not deployed; saving "
+                    "the comparison header and linked buyer results (code=%s).",
+                    getattr(extended_error, "code", "unknown"),
+                )
+                response = (
+                    supabase.table("comparisons")
+                    .insert(base_payload)
+                    .select("id,crop,quantity_kg,location,created_at")
+                    .single()
+                    .execute()
+                )
     except Exception as error:
         raise ComparisonRecordSaveError(
-            "Unable to save the completed comparison."
+            "Unable to save the comparison."
         ) from error
 
     row = getattr(response, "data", None)
@@ -669,7 +733,9 @@ def save_comparison_record(
             "offer_id": item.offer_id,
             "rank": (
                 1
-                if item.rank is None and len(buyer_results) == 1
+                if comparison_status == "single_buyer"
+                and item.rank is None
+                and len(buyer_results) == 1
                 else item.rank
             ),
             "score": item.score,

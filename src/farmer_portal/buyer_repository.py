@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from decimal import Decimal, InvalidOperation
 import logging
-import os
 
 from httpx import HTTPError
 from postgrest.exceptions import APIError
@@ -12,6 +11,7 @@ from supabase import Client
 from audit_logging import require_permission
 from encryption_client import (
     EncryptionServiceUnavailable,
+    encryption_service_configured,
     get_authorized_contact_number,
 )
 from .buyer_details import Buyer
@@ -48,7 +48,7 @@ class SupabaseFarmerBuyerRepository:
         return records
 
     def _authorized_contact_number(self, buyer_profile_id: str) -> str:
-        if not os.getenv("UMANI_ENCRYPTION_SERVICE_URL", "").strip():
+        if not encryption_service_configured():
             return ""
         try:
             return get_authorized_contact_number(
@@ -56,6 +56,9 @@ class SupabaseFarmerBuyerRepository:
                 buyer_profile_id,
             )
         except (EncryptionServiceUnavailable, ValueError):
+            logging.getLogger(__name__).warning(
+                "Could not retrieve authorized Buyer contact; continuing without contact."
+            )
             return ""
 
     @staticmethod
@@ -169,14 +172,13 @@ class SupabaseFarmerBuyerRepository:
                 quantity_label = quantity_label.rstrip("0").rstrip(".")
             geocoding_status = profile.get("geocoding_status")
             latitude = longitude = None
-            if geocoding_status == "success":
-                try:
-                    latitude, longitude = validate_coordinates(
-                        profile.get("latitude"),
-                        profile.get("longitude"),
-                    )
-                except ValueError:
-                    pass
+            try:
+                latitude, longitude = validate_coordinates(
+                    profile.get("latitude"),
+                    profile.get("longitude"),
+                )
+            except ValueError:
+                pass
             buyers.append(
                 Buyer(
                     name=str(profile.get("business_name") or ""),
@@ -340,14 +342,13 @@ class SupabaseFarmerBuyerRepository:
 
             geocoding_status = profile.get("geocoding_status")
             latitude = longitude = None
-            if geocoding_status == "success":
-                try:
-                    latitude, longitude = validate_coordinates(
-                        profile.get("latitude"),
-                        profile.get("longitude"),
-                    )
-                except ValueError:
-                    pass
+            try:
+                latitude, longitude = validate_coordinates(
+                    profile.get("latitude"),
+                    profile.get("longitude"),
+                )
+            except ValueError:
+                pass
             distance_km = None
             origin = (origin_coordinates or {}).get(comparison_id)
             if origin is not None and latitude is not None and longitude is not None:

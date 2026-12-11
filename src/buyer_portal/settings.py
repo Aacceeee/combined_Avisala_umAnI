@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import flet as ft
+from app_metadata import __version__ as APP_VERSION
 from buyer_portal import common
 
 
@@ -274,7 +275,7 @@ def _content(
                 ),
             ),
             ft.Text(
-                "umAnI Version 1.0.0",
+                f"umAnI Version {APP_VERSION}",
                 size=10 * scale,
                 color="#FFFFFF",
                 font_family="Inter",
@@ -469,7 +470,21 @@ def _about_content(
                             weight=ft.FontWeight.W_700,
                         ),
                         ft.Text(
-                            "Version 1.0.0",
+                            f"Version {APP_VERSION}",
+                            size=12 * scale,
+                            color="#454545",
+                            font_family="Inter",
+                        ),
+                        ft.Divider(height=1 * scale, color="#BDBDBD"),
+                        ft.Text(
+                            "Project Team",
+                            size=14 * scale,
+                            color="#092F10",
+                            font_family="Inter",
+                            weight=ft.FontWeight.W_700,
+                        ),
+                        ft.Text(
+                            "Team umAnI",
                             size=12 * scale,
                             color="#454545",
                             font_family="Inter",

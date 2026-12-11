@@ -69,6 +69,31 @@ Deno.test("recent-auth check allows fresh credentials without recording a denial
   assertEqual(auditCalls, 0);
 });
 
+Deno.test("recent-auth check reads AMR from full JWT claims", async () => {
+  let auditCalls = 0;
+  const ctx: RbacContext = {
+    userClaims: {
+      id: "actor",
+      email: "admin@example.com",
+    },
+    jwtClaims: {
+      amr: [{ method: "password", timestamp: Date.now() / 1000 }],
+    },
+    supabase: { rpc: async () => ({ data: true, error: null }) },
+    supabaseAdmin: {
+      rpc: async () => {
+        auditCalls += 1;
+        return { data: null, error: null };
+      },
+    },
+  };
+
+  const result = await checkRecentPasswordAuthentication(ctx);
+
+  assertEqual(result.status, "allowed");
+  assertEqual(auditCalls, 0);
+});
+
 Deno.test("recent-auth check denies stale credentials and records the denial", async () => {
   const auditCalls: Array<[string, Record<string, unknown> | undefined]> = [];
   const ctx: RbacContext = {

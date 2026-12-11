@@ -1,6 +1,7 @@
 import "@supabase/functions-js/edge-runtime.d.ts";
 import { withSupabase } from "@supabase/server";
 import { checkPermission, recordAuditEvent } from "../_shared/rbac.ts";
+import { selectUniqueGeocodingMatch } from "../_shared/geocoding.ts";
 
 type GeocodingStatus = "success" | "failed" | "needs_review";
 type ProfileUpdateResult = "saved" | "address_changed" | "error";
@@ -296,11 +297,17 @@ export default {
     if (geoData.results.length === 0) {
       return failed("No usable match was found for the saved address.", 422);
     }
+    let result: unknown = geoData.results[0];
     if (geoData.results.length > 1) {
-      return needsReview();
+      result = selectUniqueGeocodingMatch(geoData.results, {
+        acceptedMatchType: ACCEPTED_MATCH_TYPE,
+        minimumConfidence: MIN_ACCEPTED_CONFIDENCE,
+      });
+      if (result === null) {
+        return needsReview();
+      }
     }
 
-    const result = geoData.results[0];
     if (!isRecord(result)) {
       return failed("The geocoding service returned an invalid result.", 502);
     }

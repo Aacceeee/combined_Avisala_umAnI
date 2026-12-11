@@ -25,6 +25,25 @@ from src.farmer_portal.preference_validation import (
 class TestGeminiIntegration:
     """Test that Gemini integration imports work correctly."""
 
+    def test_staging_gemini_key_does_not_fall_back_to_production_key(self, monkeypatch):
+        from src.farmer_portal.gemini_service import _configured_gemini_api_key
+
+        monkeypatch.setenv("SUPABASE_ENVIRONMENT", "staging")
+        monkeypatch.setenv("GEMINI_API_KEY", "production-key")
+        monkeypatch.delenv("GEMINI_STAGING_API_KEY", raising=False)
+        assert _configured_gemini_api_key() is None
+
+        monkeypatch.setenv("GEMINI_STAGING_API_KEY", "staging-key")
+        assert _configured_gemini_api_key() == "staging-key"
+
+    def test_non_staging_gemini_key_uses_generic_configuration(self, monkeypatch):
+        from src.farmer_portal.gemini_service import _configured_gemini_api_key
+
+        monkeypatch.setenv("SUPABASE_ENVIRONMENT", "production")
+        monkeypatch.setenv("GEMINI_API_KEY", "production-key")
+        monkeypatch.setenv("GEMINI_STAGING_API_KEY", "staging-key")
+        assert _configured_gemini_api_key() == "production-key"
+
     def test_gemini_result_to_parsed_preference_is_importable(self):
         """Ensure the conversion function is importable from gemini_service."""
         assert callable(gemini_result_to_parsed_preference)
@@ -240,6 +259,39 @@ class TestNaturalConversationalDisplay:
 
 class TestConversationHistoryRendering:
     """Test that full conversation history is rendered correctly."""
+
+    def test_user_and_assistant_message_text_is_readable(self):
+        import flet as ft
+
+        list_view = conversation_messages(
+            scale=1.0,
+            width=600,
+            conversation_history=[
+                {"role": "user", "content": "I prefer nearby buyers."},
+                {"role": "model", "content": "I will prioritize distance."},
+            ],
+        )
+
+        texts = []
+
+        def collect_texts(control):
+            if isinstance(control, ft.Text):
+                texts.append(control)
+            if getattr(control, "content", None) is not None:
+                collect_texts(control.content)
+            for child in getattr(control, "controls", []) or []:
+                collect_texts(child)
+
+        collect_texts(list_view)
+        message_sizes = {
+            text.value: text.size
+            for text in texts
+            if text.value in {"I prefer nearby buyers.", "I will prioritize distance."}
+        }
+        assert message_sizes == {
+            "I prefer nearby buyers.": 15,
+            "I will prioritize distance.": 15,
+        }
 
     def test_conversation_messages_renders_full_history(self):
         """conversation_messages should render all messages from history."""

@@ -301,9 +301,11 @@ def numeric_range(
     """Validate that a number falls within an optional range."""
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return False, f"Enter a valid number for {field_label.lower()}."
 
+    if not math.isfinite(number):
+        return False, f"Enter a valid number for {field_label.lower()}."
     if not allow_negative and number < 0:
         return False, f"{field_label} cannot be negative."
 

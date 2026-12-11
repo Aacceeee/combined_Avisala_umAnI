@@ -14,6 +14,7 @@ from typing import Literal
 import flet as ft
 
 from navigation_palette import (
+    add_click_feedback,
     NAV_ACTIVE,
     NAV_BORDER,
     NAV_MUTED,
@@ -415,40 +416,44 @@ def buyer_bottom_navigation(
             alignment=ft.MainAxisAlignment.SPACE_EVENLY,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
             controls=[
-                ft.Container(
-                    width=82 * scale,
-                    height=54 * scale,
-                    bgcolor=NAV_RAISED if label == active else None,
-                    border_radius=28 * scale,
-                    alignment=ft.Alignment.CENTER,
-                    on_click=handler,
-                    content=ft.Column(
-                        alignment=ft.MainAxisAlignment.CENTER,
-                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                        spacing=1 * scale,
-                        controls=[
-                            ft.Icon(
-                                icon,
-                                size=21 * scale,
-                                color=NAV_ACTIVE if label == active else NAV_MUTED,
-                            ),
-                            ft.Text(
-                                label,
-                                size=12 * scale,
-                                color=NAV_ACTIVE if label == active else NAV_MUTED,
-                                font_family="Inter",
-                                weight=ft.FontWeight.W_700
-                                if label == active
-                                else ft.FontWeight.W_600,
-                                no_wrap=True,
-                            ),
-                            ft.Container(
-                                width=54 * scale,
-                                height=2 * scale,
-                                bgcolor=NAV_ACTIVE if label == active else None,
-                            ),
-                        ],
+                add_click_feedback(
+                    ft.Container(
+                        width=82 * scale,
+                        height=54 * scale,
+                        bgcolor=NAV_RAISED if label == active else None,
+                        border_radius=28 * scale,
+                        alignment=ft.Alignment.CENTER,
+                        on_click=handler,
+                        content=ft.Column(
+                            alignment=ft.MainAxisAlignment.CENTER,
+                            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                            spacing=1 * scale,
+                            controls=[
+                                ft.Icon(
+                                    icon,
+                                    size=21 * scale,
+                                    color=NAV_ACTIVE if label == active else NAV_MUTED,
+                                ),
+                                ft.Text(
+                                    label,
+                                    size=12 * scale,
+                                    color=NAV_ACTIVE if label == active else NAV_MUTED,
+                                    font_family="Inter",
+                                    weight=ft.FontWeight.W_700
+                                    if label == active
+                                    else ft.FontWeight.W_600,
+                                    no_wrap=True,
+                                ),
+                                ft.Container(
+                                    width=54 * scale,
+                                    height=2 * scale,
+                                    bgcolor=NAV_ACTIVE if label == active else None,
+                                ),
+                            ],
+                        ),
                     ),
+                    hover_color="#D2F79B" if label == active else NAV_RAISED,
+                    accent_color=NAV_ACTIVE,
                 )
                 for label, icon, handler in items
             ],
@@ -485,40 +490,44 @@ def buyer_desktop_navigation(
             spacing=4 * scale,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
             controls=[
-                ft.Container(
-                    on_click=handler,
-                    width={
-                        "Dashboard": 108,
-                        "Offers": 84,
-                        "Profile": 82,
-                        "Settings": 95,
-                    }[label] * scale,
-                    height=42 * scale,
-                    border_radius=16 * scale,
-                    bgcolor=NAV_ACTIVE if label == active else None,
-                    alignment=ft.Alignment.CENTER,
-                    content=ft.Row(
-                        alignment=ft.MainAxisAlignment.CENTER,
-                        spacing=8 * scale,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        controls=[
-                            ft.Icon(
-                                icon,
-                                size=19 * scale,
-                                color=NAV_TEXT if label == active else NAV_MUTED,
-                            ),
-                            ft.Text(
-                                label,
-                                size=14 * scale,
-                                color=NAV_TEXT if label == active else NAV_MUTED,
-                                font_family="Inter",
-                                weight=ft.FontWeight.W_700
-                                if label == active
-                                else ft.FontWeight.W_600,
-                                no_wrap=True,
-                            ),
-                        ],
+                add_click_feedback(
+                    ft.Container(
+                        on_click=handler,
+                        width={
+                            "Dashboard": 108,
+                            "Offers": 84,
+                            "Profile": 82,
+                            "Settings": 95,
+                        }[label] * scale,
+                        height=42 * scale,
+                        border_radius=16 * scale,
+                        bgcolor=NAV_ACTIVE if label == active else None,
+                        alignment=ft.Alignment.CENTER,
+                        content=ft.Row(
+                            alignment=ft.MainAxisAlignment.CENTER,
+                            spacing=8 * scale,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            controls=[
+                                ft.Icon(
+                                    icon,
+                                    size=19 * scale,
+                                    color=NAV_TEXT if label == active else NAV_MUTED,
+                                ),
+                                ft.Text(
+                                    label,
+                                    size=14 * scale,
+                                    color=NAV_TEXT if label == active else NAV_MUTED,
+                                    font_family="Inter",
+                                    weight=ft.FontWeight.W_700
+                                    if label == active
+                                    else ft.FontWeight.W_600,
+                                    no_wrap=True,
+                                ),
+                            ],
+                        ),
                     ),
+                    hover_color="#D2F79B" if label == active else NAV_RAISED,
+                    accent_color=NAV_ACTIVE,
                 )
                 for label, icon, handler in items
             ],

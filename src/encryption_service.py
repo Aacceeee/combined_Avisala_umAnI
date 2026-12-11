@@ -14,6 +14,7 @@ from data_protection import (
     EncryptionKeyError,
     FernetKeyRing,
 )
+from supabase_client import create_supabase_http_client
 
 
 load_dotenv()
@@ -52,7 +53,7 @@ class EncryptionService:
         client = create_client(
             self.supabase_url,
             self.publishable_key,
-            options=ClientOptions(),
+            options=ClientOptions(httpx_client=create_supabase_http_client()),
         )
         client.postgrest.auth(bearer_token)
         try:

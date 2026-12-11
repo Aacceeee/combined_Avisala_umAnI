@@ -43,6 +43,26 @@ def require_permission(
     if getattr(response, "data", None) is True:
         return
 
+    resource, action = permission.rsplit(":", 1)
+    legacy_permission = f"{resource}.{action}"
+    if legacy_permission != permission:
+        try:
+            legacy_response = supabase.rpc(
+                "has_permission",
+                {"target_permission_key": legacy_permission},
+            ).execute()
+        except Exception as error:
+            logger.warning(
+                "Legacy permission check failed for %s (%s).",
+                legacy_permission,
+                type(error).__name__,
+            )
+            raise PermissionCheckError(
+                "The account permission could not be verified."
+            ) from error
+        if getattr(legacy_response, "data", None) is True:
+            return
+
     record_permission_denial(
         supabase,
         permission,

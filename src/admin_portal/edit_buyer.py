@@ -53,6 +53,7 @@ def _actions(scale: float, on_cancel, on_save) -> ft.Row:
 def _content(scale, buyer: AdminBuyer, state: BuyerRegistrationState,
              on_field_change, on_type_change, on_setting, on_cancel, on_save,
              *, compact: bool, include_settings: bool = True,
+             contact_editable: bool = True,
              field_errors: dict[str, str] | None = None) -> list[ft.Control]:
     field_errors = field_errors or {}
     heading = ft.Column(
@@ -85,7 +86,20 @@ def _content(scale, buyer: AdminBuyer, state: BuyerRegistrationState,
             _field(scale, "Contact Number", ft.Icons.PHONE, state.contact_number,
                    "Enter phone number...", lambda event: on_field_change("contact_number", event),
                    keyboard_type=ft.KeyboardType.PHONE,
+                   disabled=not contact_editable,
                    error_text=field_errors.get("contact_number")),
+            *(
+                [
+                    ft.Text(
+                        "Contact editing is unavailable until secure contact storage is configured.",
+                        size=11 * scale,
+                        color=common.ADMIN_SAGE_MUTED,
+                        font_family="Inter",
+                    )
+                ]
+                if not contact_editable
+                else []
+            ),
             _field(scale, "Email Address", ft.Icons.EMAIL, state.email,
                    "Enter email address...", lambda event: on_field_change("email", event),
                    keyboard_type=ft.KeyboardType.EMAIL,
@@ -112,6 +126,7 @@ def _content(scale, buyer: AdminBuyer, state: BuyerRegistrationState,
 def mobile_screen(scale: float, buyer: AdminBuyer, state: BuyerRegistrationState, *,
                   on_back, on_field_change, on_type_change, on_setting, on_save,
                   include_settings: bool = True,
+                  contact_editable: bool = True,
                   on_dashboard=None, on_buyers=None, on_offers=None,
                   field_errors: dict[str, str] | None = None) -> ft.Stack:
     return ft.Stack(
@@ -132,6 +147,7 @@ def mobile_screen(scale: float, buyer: AdminBuyer, state: BuyerRegistrationState
                     controls=_content(scale, buyer, state, on_field_change, on_type_change,
                                       on_setting, on_back, on_save, compact=True,
                                       include_settings=include_settings,
+                                      contact_editable=contact_editable,
                                       field_errors=field_errors),
                 ),
             ),
@@ -147,6 +163,7 @@ def mobile_screen(scale: float, buyer: AdminBuyer, state: BuyerRegistrationState
 def desktop_screen(width: float, height: float, buyer: AdminBuyer, state: BuyerRegistrationState, *,
                    on_back, on_field_change, on_type_change, on_setting, on_save,
                    include_settings: bool = True,
+                   contact_editable: bool = True,
                    on_dashboard=None, on_buyers=None, on_offers=None,
                    field_errors: dict[str, str] | None = None) -> ft.Stack:
     scale = common.clamp(min(width / 1366, height / 900), 0.78, 1.15)
@@ -165,6 +182,7 @@ def desktop_screen(width: float, height: float, buyer: AdminBuyer, state: BuyerR
             controls=_content(scale, buyer, state, on_field_change, on_type_change,
                               on_setting, on_back, on_save, compact=False,
                               include_settings=include_settings,
+                              contact_editable=contact_editable,
                               field_errors=field_errors),
         ),
     )

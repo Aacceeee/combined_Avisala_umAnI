@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import warnings
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.error import HTTPError
@@ -420,6 +421,7 @@ def test_supabase_client_keeps_pkce_default_and_allows_implicit_recovery(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls = []
+    monkeypatch.setattr(supabase_client, "SUPABASE_ENVIRONMENT", "default")
     monkeypatch.setattr(supabase_client, "SUPABASE_URL", "https://example.supabase.co")
     monkeypatch.setattr(
         supabase_client,
@@ -435,3 +437,68 @@ def test_supabase_client_keeps_pkce_default_and_allows_implicit_recovery(
     assert supabase_client.get_supabase_client() == "client"
     assert supabase_client.get_supabase_client(flow_type="implicit") == "client"
     assert [call[2].flow_type for call in calls] == ["pkce", "implicit"]
+    for _url, _key, options in calls:
+        options.httpx_client.close()
+
+
+def test_staging_uses_only_staging_supabase_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = []
+    monkeypatch.setattr(supabase_client, "SUPABASE_ENVIRONMENT", "staging")
+    monkeypatch.setattr(supabase_client, "SUPABASE_URL", "https://production.supabase.co")
+    monkeypatch.setattr(supabase_client, "SUPABASE_PUBLISHABLE_KEY", "production-key")
+    monkeypatch.setattr(
+        supabase_client,
+        "SUPABASE_STAGING_URL",
+        "https://staging.supabase.co",
+    )
+    monkeypatch.setattr(
+        supabase_client,
+        "SUPABASE_STAGING_PUBLISHABLE_KEY",
+        "staging-key",
+    )
+    monkeypatch.setattr(
+        supabase_client,
+        "create_client",
+        lambda url, key, *, options: calls.append((url, key, options)) or "client",
+    )
+
+    assert supabase_client.get_supabase_client() == "client"
+    assert calls[0][:2] == ("https://staging.supabase.co", "staging-key")
+    calls[0][2].httpx_client.close()
+
+
+def test_staging_never_falls_back_to_production_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(supabase_client, "SUPABASE_ENVIRONMENT", "staging")
+    monkeypatch.setattr(supabase_client, "SUPABASE_URL", "https://production.supabase.co")
+    monkeypatch.setattr(supabase_client, "SUPABASE_PUBLISHABLE_KEY", "production-key")
+    monkeypatch.setattr(supabase_client, "SUPABASE_STAGING_URL", None)
+    monkeypatch.setattr(supabase_client, "SUPABASE_STAGING_PUBLISHABLE_KEY", None)
+
+    with pytest.raises(RuntimeError, match="staging environment variables"):
+        supabase_client.get_supabase_client()
+
+
+def test_supabase_client_configures_httpx_without_deprecation_warnings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(supabase_client, "SUPABASE_ENVIRONMENT", "default")
+    monkeypatch.setattr(supabase_client, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(
+        supabase_client,
+        "SUPABASE_PUBLISHABLE_KEY",
+        "public-test-key",
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        client = supabase_client.get_supabase_client()
+        try:
+            _ = client.postgrest
+            _ = client.functions
+            _ = client.storage
+        finally:
+            client.options.httpx_client.close()

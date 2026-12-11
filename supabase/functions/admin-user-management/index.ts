@@ -156,7 +156,6 @@ export default {
       const businessName = text(payload.business_name);
       const businessType = text(payload.business_type);
       const address = text(payload.address);
-      const contactNumber = text(payload.contact_number);
       const phoneNumber = text(payload.phone_number);
       const location = text(payload.location);
       if (
@@ -172,9 +171,7 @@ export default {
             businessName.length > 150 ||
             !BUSINESS_TYPES.has(businessType) ||
             !address ||
-            address.length > 500 ||
-            !contactNumber ||
-            contactNumber.length > 32))
+            address.length > 500))
       ) {
         return response(
           { status: "failed", message: "Enter valid account details." },
@@ -197,7 +194,6 @@ export default {
         metadata.business_name = businessName;
         metadata.business_type = businessType;
         metadata.address = address;
-        metadata.contact_number = contactNumber;
       }
 
       const invited = await ctx.supabaseAdmin.auth.admin.inviteUserByEmail(

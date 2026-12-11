@@ -20,6 +20,12 @@ from encryption_service import EncryptionService
 
 ROOT = Path(__file__).resolve().parents[1]
 S6_MIGRATION = ROOT / "supabase" / "migrations" / "20261216000000_s6_tamper_evident_audit.sql"
+S6_HASH_FIX_MIGRATION = (
+    ROOT
+    / "supabase"
+    / "migrations"
+    / "20261227000000_fix_s6_audit_function_hash_variable.sql"
+)
 S7_MIGRATION = ROOT / "supabase" / "migrations" / "20261217000000_s7_buyer_contact_data_protection.sql"
 G1_MIGRATION = ROOT / "supabase" / "migrations" / "20261210000000_add_rbac_g1_g4.sql"
 G5_MIGRATION = ROOT / "supabase" / "migrations" / "20261211000000_implement_rbac_g5_g7.sql"
@@ -51,6 +57,16 @@ def test_s6_migration_contains_central_append_and_auditor_restrictions() -> None
     assert "SELECT COALESCE(MAX(sequence_no), 0)" in sql
     assert "WHERE backfill_key = 'audit_logs:'" in sql
     assert "CONTINUE;" in sql
+
+
+def test_s6_followup_migration_fixes_hash_variable_ambiguity() -> None:
+    sql = S6_HASH_FIX_MIGRATION.read_text(encoding="utf-8")
+    append_function = sql.split(
+        "CREATE OR REPLACE FUNCTION public.append_audit_event", 1
+    )[1].split("$$;", 1)[0]
+
+    assert "computed_entry_hash text;" in append_function
+    assert "audit_event.entry_hash" in append_function
 
 
 def test_s6_replaces_legacy_triggers_without_disabling_audit_coverage() -> None:
@@ -168,6 +184,9 @@ def test_encryption_service_rejects_inactive_account(create_client) -> None:
 
     with pytest.raises(PermissionError, match="inactive"):
         service.get_own_contact("test-token")
+    options = create_client.call_args.kwargs["options"]
+    assert options.httpx_client is not None
+    options.httpx_client.close()
 
 
 def test_encryption_service_denies_permission() -> None:
@@ -182,6 +201,7 @@ def test_encryption_service_denies_permission() -> None:
         key_ring=ring,
     )
     fake = FakeEncryptionSupabase(allowed=False)
-    with patch("encryption_service.create_client", return_value=fake):
+    with patch("encryption_service.create_client", return_value=fake) as create_client:
         with pytest.raises(PermissionError, match="not permitted"):
             service.get_own_contact("test-token")
+        create_client.call_args.kwargs["options"].httpx_client.close()

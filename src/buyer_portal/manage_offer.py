@@ -42,7 +42,7 @@ def _heading(scale: float, *, compact: bool = False) -> ft.Row:
                         weight=ft.FontWeight.W_800,
                     ),
                     ft.Text(
-                        "Set your buying price, accepted volume, and terms.",
+                        "Set your buying price, contact number, accepted volume, and terms.",
                         size=(11 if compact else 14) * scale,
                         color="#FFFFFF",
                         font_family="Inter",
@@ -171,6 +171,15 @@ def _form_card(
             lambda e: on_change("accepted_quantity", e),
             keyboard_type=ft.KeyboardType.NUMBER,
         ),
+        _field_label(scale, "Contact Number"),
+        _input(
+            scale,
+            field_width,
+            "Enter a Philippine mobile number",
+            values.get("contact_number", ""),
+            lambda e: on_change("contact_number", e),
+            keyboard_type=ft.KeyboardType.PHONE,
+        ),
         _field_label(scale, "Payment Method"),
         _payment_dropdown(
             scale,
@@ -196,7 +205,7 @@ def _form_card(
             controls=[
                 ft.Icon(ft.Icons.INFO, size=15 * scale, color="#4A4D4A"),
                 ft.Text(
-                    "Submitting updates will send your offer for admin verification.",
+                    "Your contact number is encrypted and saved with your Buyer profile.",
                     expand=True,
                     size=11 * scale,
                     color="#043108",
