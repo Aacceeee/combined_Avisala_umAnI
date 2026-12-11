@@ -5,7 +5,7 @@ from pathlib import Path
 
 import flet as ft
 
-from navigation_palette import (
+from farmer_portal.navigation_palette import (
     add_click_feedback,
     NAV_ACTIVE,
     NAV_BORDER,

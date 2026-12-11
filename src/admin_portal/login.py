@@ -427,8 +427,7 @@ def main(
         SAMPLE_PENDING_OFFERS,
         count_active_verified_offers,
     )
-    import account_preview
-    import offer_preview
+    from farmer_portal import account_preview, offer_preview
 
     common.configure_page(page, "umAnI – Admin Login")
     state = AdminLoginState()
