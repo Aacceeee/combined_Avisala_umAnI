@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import flet as ft
@@ -16,6 +17,9 @@ class FakePage:
         self.width = 393
         self.height = 852
         self.controls: list[ft.Control] = []
+        self.dialogs: list[ft.Control] = []
+        self.overlay: list[ft.Control] = []
+        self.tasks = []
 
     def add(self, *controls: ft.Control) -> None:
         self.controls.extend(controls)
@@ -25,6 +29,21 @@ class FakePage:
 
     def update(self) -> None:
         pass
+
+    def show_dialog(self, dialog: ft.Control) -> None:
+        self.dialogs.append(dialog)
+
+    def pop_dialog(self) -> None:
+        self.dialogs.pop()
+
+    def run_task(self, handler, *args, **kwargs) -> None:
+        if handler.__name__ == "auto_dismiss":
+            return
+        self.tasks.append(handler(*args, **kwargs))
+
+    def run_pending_tasks(self) -> None:
+        while self.tasks:
+            asyncio.run(self.tasks.pop(0))
 
 
 class InactiveBuyerQuery:
@@ -90,6 +109,440 @@ def _walk(control: ft.Control):
         yield from _walk(content)
     for child in getattr(control, "controls", []) or []:
         yield from _walk(child)
+
+
+def _fill_valid_buyer_registration(page: FakePage) -> None:
+    values = {
+        "Enter business name...": "Test Rice Trading",
+        "Enter address or location...": "451 Rice Road, Quezon City",
+        "Enter account holder's full name...": "Jane Doe",
+        "Enter phone number...": "09123456789",
+        "Enter email address...": "jane@example.com",
+        "Choose a username...": "janedoe",
+        "Create a password...": "StrongPassword123!",
+        "Re-enter your password...": "StrongPassword123!",
+    }
+    for control in _walk(page.controls[0]):
+        if isinstance(control, ft.TextField) and control.hint_text in values:
+            control.value = values[control.hint_text]
+            control.on_change(SimpleNamespace(control=control))
+        elif isinstance(control, ft.Dropdown):
+            control.value = "Palay Trader"
+            control.on_select(SimpleNamespace(control=control))
+
+
+def test_buyer_signup_does_not_require_contact_encryption_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("UMANI_ENCRYPTION_SERVICE_URL", "")
+    signup_calls = []
+
+    def fail_signup(_payload) -> None:
+        signup_calls.append(True)
+        raise RuntimeError("Supabase rejected the signup.")
+
+    monkeypatch.setattr(
+        supabase_client,
+        "get_supabase_client",
+        lambda: SimpleNamespace(auth=SimpleNamespace(sign_up=fail_signup)),
+    )
+
+    page = FakePage()
+    main.main(page, start_view="buyer_registration")
+    from buyer_portal import common as buyer_common
+
+    feedback: list[str] = []
+    monkeypatch.setattr(
+        buyer_common,
+        "show_feedback",
+        lambda _page, message: feedback.append(message),
+    )
+    _fill_valid_buyer_registration(page)
+    submit = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and getattr(control, "on_click", None) is not None
+        and any(
+            isinstance(child, ft.Text)
+            and child.value == "Create Buyer Account"
+            for child in _walk(control)
+        )
+    )
+
+    submit.on_click(None)
+
+    processing_submit = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and getattr(control, "on_click", None) is None
+        and any(
+            isinstance(child, ft.Text)
+            and child.value == "Creating account..."
+            for child in _walk(control)
+        )
+    )
+    assert processing_submit.on_click is None
+    submit.on_click(None)
+    page.run_pending_tasks()
+
+    assert signup_calls
+    assert not any("secure contact protection" in message for message in feedback)
+    assert not any(
+        isinstance(control, ft.TextField)
+        and control.hint_text == "Enter phone number..."
+        for control in _walk(page.controls[0])
+    )
+
+
+def test_buyer_signup_can_be_retried_after_auth_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    signup_calls = []
+
+    def fail_signup(_payload) -> None:
+        signup_calls.append(True)
+        raise RuntimeError("Supabase rejected the signup.")
+
+    monkeypatch.setattr(
+        supabase_client,
+        "get_supabase_client",
+        lambda: SimpleNamespace(auth=SimpleNamespace(sign_up=fail_signup)),
+    )
+
+    page = FakePage()
+    main.main(page, start_view="buyer_registration")
+    from buyer_portal import common as buyer_common
+
+    feedback: list[str] = []
+    monkeypatch.setattr(
+        buyer_common,
+        "show_feedback",
+        lambda _page, message: feedback.append(message),
+    )
+    _fill_valid_buyer_registration(page)
+    submit = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and getattr(control, "on_click", None) is not None
+        and any(
+            isinstance(child, ft.Text)
+            and child.value == "Create Buyer Account"
+            for child in _walk(control)
+        )
+    )
+
+    submit.on_click(None)
+    page.run_pending_tasks()
+    submit.on_click(None)
+    page.run_pending_tasks()
+
+    assert len(signup_calls) == 2
+    assert all(
+        "Supabase rejected the signup." not in message
+        for message in feedback
+    )
+
+
+def test_buyer_signup_does_not_send_contact_number_in_auth_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    signup_payloads = []
+    supabase = SimpleNamespace(
+        auth=SimpleNamespace(
+            sign_up=lambda payload: (
+                signup_payloads.append(payload)
+                or SimpleNamespace(
+                    user=SimpleNamespace(id="user-id", identities=[SimpleNamespace()]),
+                    session=None,
+                )
+            )
+        ),
+        table=lambda _name: SimpleNamespace(
+            select=lambda _columns: SimpleNamespace(
+                eq=lambda _column, _value: SimpleNamespace(
+                    maybe_single=lambda: SimpleNamespace(
+                        execute=lambda: SimpleNamespace(data={"id": "profile-id"})
+                    )
+                )
+            )
+        ),
+    )
+    monkeypatch.setattr(supabase_client, "get_supabase_client", lambda: supabase)
+
+    page = FakePage()
+    main.main(page, start_view="buyer_registration")
+    _fill_valid_buyer_registration(page)
+    submit = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and getattr(control, "on_click", None) is not None
+        and any(
+            isinstance(child, ft.Text)
+            and child.value == "Create Buyer Account"
+            for child in _walk(control)
+        )
+    )
+
+    submit.on_click(None)
+    page.run_pending_tasks()
+
+    assert len(signup_payloads) == 1
+    metadata = signup_payloads[0]["options"]["data"]
+    assert "contact_number" not in metadata
+    [notice] = page.overlay
+    assert isinstance(notice, ft.Container)
+    assert notice.top == 18
+    notice_text = " ".join(
+        control.value
+        for control in _walk(notice)
+        if isinstance(control, ft.Text)
+    )
+    assert "confirm your account" in notice_text
+    notice.content.controls[-1].on_click(None)
+    assert page.overlay == []
+
+
+def test_farmer_signup_enforces_the_configured_password_policy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        supabase_client,
+        "get_supabase_client",
+        lambda: pytest.fail("Supabase signup must not run for an invalid password."),
+    )
+
+    page = FakePage()
+    main.main(page, start_view="farmer_registration")
+    values = {
+        "Enter your full name": "Jane Doe",
+        "Enter your email address": "jane@example.com",
+        "Choose a username": "janedoe",
+        "Create a password": "password",
+        "Re-enter your password": "password",
+    }
+    for control in _walk(page.controls[0]):
+        if isinstance(control, ft.TextField) and control.hint_text in values:
+            control.value = values[control.hint_text]
+            control.on_change(SimpleNamespace(control=control))
+    submit = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and getattr(control, "on_click", None) is not None
+        and getattr(control.on_click, "__name__", "") == "on_register_farmer"
+    )
+
+    submit.on_click(None)
+
+    assert any(
+        isinstance(control, ft.Text)
+        and "12 characters" in (control.value or "")
+        for control in _walk(page.controls[0])
+    )
+
+
+@pytest.mark.parametrize(
+    ("field_hint", "field_value", "expected_error"),
+    [
+        ("Enter your full name", "Jane2 Doe", "valid full name"),
+        ("Choose a username", "jane doe", "3-30 characters"),
+    ],
+)
+def test_farmer_signup_validates_name_and_username_before_auth(
+    monkeypatch: pytest.MonkeyPatch,
+    field_hint: str,
+    field_value: str,
+    expected_error: str,
+) -> None:
+    monkeypatch.setattr(
+        supabase_client,
+        "get_supabase_client",
+        lambda: pytest.fail("Supabase signup must not run for invalid fields."),
+    )
+
+    page = FakePage()
+    main.main(page, start_view="farmer_registration")
+    values = {
+        "Enter your full name": "Jane Doe",
+        "Enter your email address": "jane@example.com",
+        "Choose a username": "janedoe",
+        "Create a password": "StrongPassword123!",
+        "Re-enter your password": "StrongPassword123!",
+    }
+    values[field_hint] = field_value
+    for control in _walk(page.controls[0]):
+        if isinstance(control, ft.TextField) and control.hint_text in values:
+            control.value = values[control.hint_text]
+            control.on_change(SimpleNamespace(control=control))
+    submit = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and getattr(control, "on_click", None) is not None
+        and getattr(control.on_click, "__name__", "") == "on_register_farmer"
+    )
+
+    submit.on_click(None)
+
+    assert isinstance(page.dialogs[-1], ft.SnackBar)
+    assert expected_error in page.dialogs[-1].content.value
+
+
+def test_farmer_signup_maps_duplicate_username_to_friendly_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from farmer_portal import account_preview
+
+    monkeypatch.setattr(account_preview, "find_account", lambda _identifier: None)
+    error = RuntimeError(
+        "duplicate key value violates unique constraint profiles_username_key"
+    )
+    error.code = "23505"
+    signup_calls = []
+
+    def fail_signup(_payload) -> None:
+        signup_calls.append(True)
+        raise error
+
+    monkeypatch.setattr(
+        supabase_client,
+        "get_supabase_client",
+        lambda: SimpleNamespace(auth=SimpleNamespace(sign_up=fail_signup)),
+    )
+    page = FakePage()
+    main.main(page, start_view="farmer_registration")
+    values = {
+        "Enter your full name": "Jane Doe",
+        "Enter your email address": "jane@example.com",
+        "Choose a username": "janedoe",
+        "Create a password": "StrongPassword123!",
+        "Re-enter your password": "StrongPassword123!",
+    }
+    for control in _walk(page.controls[0]):
+        if isinstance(control, ft.TextField) and control.hint_text in values:
+            control.value = values[control.hint_text]
+            control.on_change(SimpleNamespace(control=control))
+    submit = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and getattr(control, "on_click", None) is not None
+        and getattr(control.on_click, "__name__", "") == "on_register_farmer"
+    )
+
+    submit.on_click(None)
+
+    assert signup_calls
+    assert isinstance(page.dialogs[-1], ft.SnackBar)
+    assert page.dialogs[-1].content.value == "That username is already in use."
+    assert "profiles_username_key" not in page.dialogs[-1].content.value
+
+
+def test_farmer_signup_sends_required_auth_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from farmer_portal import account_preview
+
+    monkeypatch.setattr(account_preview, "find_account", lambda _identifier: False)
+    signup_payloads = []
+    supabase = SimpleNamespace(
+        auth=SimpleNamespace(
+            sign_up=lambda payload: (
+                signup_payloads.append(payload)
+                or SimpleNamespace(
+                    user=SimpleNamespace(identities=[SimpleNamespace()])
+                )
+            )
+        )
+    )
+    monkeypatch.setattr(supabase_client, "get_supabase_client", lambda: supabase)
+
+    page = FakePage()
+    main.main(page, start_view="farmer_registration")
+    values = {
+        "Enter your full name": "Jane Doe",
+        "Enter your email address": "jane@example.com",
+        "Choose a username": "janedoe",
+        "Create a password": "StrongPassword123!",
+        "Re-enter your password": "StrongPassword123!",
+    }
+    for control in _walk(page.controls[0]):
+        if isinstance(control, ft.TextField) and control.hint_text in values:
+            control.value = values[control.hint_text]
+            control.on_change(SimpleNamespace(control=control))
+    submit = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and getattr(control, "on_click", None) is not None
+        and getattr(control.on_click, "__name__", "") == "on_register_farmer"
+    )
+
+    submit.on_click(None)
+    page.run_pending_tasks()
+
+    assert len(signup_payloads) == 1
+    assert signup_payloads[0]["options"]["data"] == {
+        "role": "farmer",
+        "username": "janedoe",
+        "full_name": "Jane Doe",
+    }
+    [notice] = page.overlay
+    assert isinstance(notice, ft.Container)
+    notice_text = " ".join(
+        control.value
+        for control in _walk(notice)
+        if isinstance(control, ft.Text)
+    )
+    assert "confirm your account" in notice_text
+
+
+def test_farmer_signup_failure_is_logged(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from farmer_portal import account_preview
+
+    monkeypatch.setattr(account_preview, "find_account", lambda _identifier: False)
+
+    def fail_signup(_payload) -> None:
+        raise RuntimeError("Database error saving new user")
+
+    monkeypatch.setattr(
+        supabase_client,
+        "get_supabase_client",
+        lambda: SimpleNamespace(auth=SimpleNamespace(sign_up=fail_signup)),
+    )
+
+    page = FakePage()
+    main.main(page, start_view="farmer_registration")
+    values = {
+        "Enter your full name": "Jane Doe",
+        "Enter your email address": "jane@example.com",
+        "Choose a username": "janedoe",
+        "Create a password": "StrongPassword123!",
+        "Re-enter your password": "StrongPassword123!",
+    }
+    for control in _walk(page.controls[0]):
+        if isinstance(control, ft.TextField) and control.hint_text in values:
+            control.value = values[control.hint_text]
+            control.on_change(SimpleNamespace(control=control))
+    submit = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and getattr(control, "on_click", None) is not None
+        and getattr(control.on_click, "__name__", "") == "on_register_farmer"
+    )
+
+    submit.on_click(None)
+
+    assert "Farmer signup failed during Supabase Auth signup." in caplog.text
+    assert "Database error saving new user" in caplog.text
 
 
 def test_inactive_buyer_profile_uses_generic_login_failure_message(

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import asyncio
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
@@ -15,6 +16,7 @@ from supabase import FunctionsHttpError
 
 from admin_portal import common
 from admin_portal.buyer_repository import BuyerRepository, UserAccessLoadError
+from encryption_client import encryption_service_configured
 
 import validation
 import error_handling
@@ -423,6 +425,7 @@ def main(
         SAMPLE_ACTIVITIES,
         SAMPLE_BUYERS,
         SAMPLE_PENDING_OFFERS,
+        count_active_verified_offers,
     )
     import account_preview
     import offer_preview
@@ -468,6 +471,7 @@ def main(
     except Exception:
         if not live_buyer_mode:
             raise
+        logger.exception("Could not load Admin buyer records.")
         buyers = []
         buyer_load_failed = True
     buyer_total = {
@@ -485,10 +489,18 @@ def main(
     offer_detail_return_view = {"name": "pending_submissions"}
     live_offers: list[PendingOffer] = []
     live_offers_loaded = False
+    live_offers_loading = False
+    live_offers_error = False
     current_buyer = {"value": buyers[0] if buyers else None}
-    buyer_query = {"text": ""}
     activities = list(SAMPLE_ACTIVITIES)
-    counts = {"active_offers": 24}
+    def active_verified_offer_count() -> int:
+        if live_buyer_mode:
+            return count_active_verified_offers(buyers)
+        return sum(
+            offer.status.casefold() == "verified"
+            for offer in managed_offers()
+        )
+
     current_view = {"name": initial_view}
     user_access_records: list[Mapping[str, object]] = []
     user_access_error = {"value": ""}
@@ -538,12 +550,18 @@ def main(
     def format_offer_quantity(value: str) -> str:
         return f"{int(value):,} kg"
 
-    def refresh_live_offers() -> bool:
-        nonlocal live_offers, live_offers_loaded
+    async def load_live_offers() -> None:
+        nonlocal live_offers, live_offers_loaded, live_offers_loading
+        nonlocal live_offers_error
         if not isinstance(buyer_repository, SupabaseBuyerRepository):
-            return False
+            live_offers_loading = False
+            live_offers_error = True
+            render()
+            return
         try:
-            refreshed_offers = buyer_repository.list_offers()
+            refreshed_offers = await asyncio.to_thread(
+                buyer_repository.list_offers
+            )
         except Exception as error:
             error_handling.handle_database_error(
                 error,
@@ -552,21 +570,18 @@ def main(
                 user_message="Offer records could not be loaded. Please try again.",
             )
             live_offers_loaded = False
-            return False
-        live_offers = refreshed_offers
-        live_offers_loaded = True
-        return True
-
-    def ensure_live_offers_loaded() -> bool:
-        if live_offers_loaded:
-            return True
-        if refresh_live_offers():
-            return True
-        return False
+            live_offers_error = True
+        else:
+            live_offers = refreshed_offers
+            live_offers_loaded = True
+            live_offers_error = False
+        finally:
+            live_offers_loading = False
+        render()
 
     def pending_offers() -> list[PendingOffer]:
         if live_buyer_mode:
-            if not ensure_live_offers_loaded():
+            if not live_offers_loaded:
                 return []
             return [
                 offer
@@ -601,7 +616,7 @@ def main(
 
     def managed_offers() -> list[ManagedOffer]:
         if live_buyer_mode:
-            if not ensure_live_offers_loaded():
+            if not live_offers_loaded:
                 return []
             return [
                 ManagedOffer(
@@ -937,13 +952,12 @@ def main(
         render()
 
     def on_view_all_buyers(_event: ft.ControlEvent | None = None) -> None:
-        buyer_query["text"] = ""
+        buyer_viewmodel.set_search_query("")
         current_view["name"] = "buyers"
         render()
 
     def on_search_buyers(event: ft.ControlEvent) -> None:
-        buyer_query["text"] = event.control.value or ""
-        render()
+        buyer_viewmodel.set_search_query(event.control.value or "")
 
     def show_buyer_details(buyer) -> None:
         current_buyer["value"] = buyer
@@ -1000,7 +1014,7 @@ def main(
             common.show_feedback(page, "No buyer is selected.")
             return
         form = edit_buyer_state["value"]
-        checks = (
+        checks = [
             ("business_name", validation.business_name(form.business_name, "Business name")),
             ("business_type", validation.dropdown_value(
                 form.business_type,
@@ -1008,9 +1022,19 @@ def main(
                 "Business type",
             )),
             ("address", validation.address(form.address, "Address / location")),
-            ("contact_number", validation.philippine_mobile(form.contact_number, "Contact number")),
             ("email", validation.email(form.email.strip().lower(), "Email address")),
-        )
+        ]
+        contact_editable = encryption_service_configured()
+        if contact_editable:
+            checks.append(
+                (
+                    "contact_number",
+                    validation.philippine_mobile(
+                        form.contact_number,
+                        "Contact number",
+                    ),
+                )
+            )
         field_errors = {key: error for key, (ok, error) in checks if not ok}
         if field_errors:
             edit_field_errors["value"] = field_errors
@@ -1023,7 +1047,12 @@ def main(
             business_name=form.business_name.strip(),
             business_type=form.business_type,
             address=form.address.strip(),
-            contact_number=validation.normalize_philippine_mobile(form.contact_number) or form.contact_number.strip(),
+            contact_number=(
+                validation.normalize_philippine_mobile(form.contact_number)
+                or form.contact_number.strip()
+                if contact_editable
+                else ""
+            ),
             email=form.email.strip().lower(),
             active=form.account_active,
             buyer_verification_status=form.buyer_verification_status,
@@ -1335,20 +1364,27 @@ def main(
                 return
             supabase = buyer_repository.supabase
             try:
+                session = supabase.auth.get_session()
+                access_token = getattr(session, "access_token", None)
+                if not isinstance(access_token, str) or not access_token.strip():
+                    common.show_feedback(
+                        page,
+                        "Your Admin session has expired. Sign in again and retry.",
+                    )
+                    return
                 result = supabase.functions.invoke(
                     "admin-retry-buyer-geocoding",
-                    {"body": {"buyer_profile_id": buyer.buyer_profile_id}, "responseType": "json"},
+                    {
+                        "body": {"buyer_profile_id": buyer.buyer_profile_id},
+                        "headers": {
+                            "Authorization": f"Bearer {access_token}",
+                        },
+                        "responseType": "json",
+                    },
                 )
                 status = result.get("status") if isinstance(result, dict) else None
                 message = result.get("message") if isinstance(result, dict) else "Unknown response"
                 if status == "success":
-                    common.show_result_dialog(
-                        page,
-                        title="Geocoding Successful",
-                        message=f"{buyer.business_name}: {message}",
-                        outcome="success",
-                    )
-                    # Refresh buyer list to show updated geocoding status
                     try:
                         refreshed_buyers = buyer_repository.list_buyers()
                         buyers[:] = refreshed_buyers
@@ -1363,16 +1399,24 @@ def main(
                         )
                         if updated_buyer:
                             current_buyer["value"] = updated_buyer
-                    except Exception:
-                        pass
+                    except Exception as error:
+                        error_handling.handle_database_error(
+                            error,
+                            "refreshing buyer records after geocoding",
+                            page=page,
+                            user_message=(
+                                "Geocoding completed, but buyer records could not be "
+                                "refreshed. Please reload the buyer list."
+                            ),
+                        )
+                        render()
+                        return
                     render()
-                elif status == "needs_review":
-                    common.show_result_dialog(
+                    common.show_feedback(
                         page,
-                        title="Geocoding Needs Review",
-                        message=f"{buyer.business_name}: {message}",
-                        outcome="warning",
+                        f"Geocoding successful for {buyer.business_name}: {message}",
                     )
+                elif status == "needs_review":
                     # Refresh to show updated status
                     try:
                         refreshed_buyers = buyer_repository.list_buyers()
@@ -1399,12 +1443,14 @@ def main(
                             ),
                         )
                     render()
-                else:
-                    common.show_result_dialog(
+                    common.show_feedback(
                         page,
-                        title="Geocoding Failed",
-                        message=f"{buyer.business_name}: {message}",
-                        outcome="failure",
+                        f"Geocoding needs review for {buyer.business_name}: {message}",
+                    )
+                else:
+                    common.show_feedback(
+                        page,
+                        f"Geocoding failed for {buyer.business_name}: {message}",
                     )
             except FunctionsHttpError as error:
                 if error.status == 403:
@@ -1412,11 +1458,22 @@ def main(
                 elif error.status == 404:
                     common.show_feedback(page, "The buyer profile was not found.")
                 else:
+                    detail = error.message.strip()
+                    if (
+                        not detail
+                        or len(detail) > 240
+                        or "\n" in detail
+                        or "://" in detail
+                    ):
+                        detail = (
+                            "Geocoding failed in staging. Check the Edge Function "
+                            "logs for the failure reason."
+                        )
                     error_handling.handle_network_error(
                         error,
                         "geocoding request",
                         page=page,
-                        user_message="Geocoding request failed. Please try again.",
+                        user_message=detail,
                     )
             except Exception as error:
                 error_handling.handle_unexpected_error(
@@ -1462,19 +1519,16 @@ def main(
 
     def on_offer_search(event: ft.ControlEvent) -> None:
         offer_management_state["query"] = event.control.value or ""
-        render()
 
     def on_offer_business_type(event: ft.ControlEvent) -> None:
         offer_management_state["business_type"] = event.control.value or "All Types"
         render()
 
     def on_refresh_offers(_event: ft.ControlEvent | None = None) -> None:
-        if live_buyer_mode and not refresh_live_offers():
-            common.show_feedback(
-                page,
-                "Offer records could not be refreshed. Please try again.",
-            )
-            return
+        nonlocal live_offers_loaded, live_offers_error
+        if live_buyer_mode:
+            live_offers_loaded = False
+            live_offers_error = False
         render()
         if not live_buyer_mode:
             common.show_feedback(page, "Preview offers reloaded.")
@@ -1544,6 +1598,7 @@ def main(
         status: str,
         note: str | None = None,
     ) -> bool:
+        nonlocal live_offers_loaded, live_offers_error
         if status not in {"Verified", "Needs Confirmation", "Rejected"}:
             common.show_feedback(page, "Select a valid offer review status.")
             return False
@@ -1569,10 +1624,19 @@ def main(
                 user_message="The offer review could not be completed. Please try again.",
             )
             return False
-        if not refresh_live_offers():
-            common.show_feedback(
-                page,
-                "The offer review was saved, but offer records could not be refreshed.",
+        live_offers_loaded = False
+        live_offers_error = False
+        try:
+            refresh_buyers()
+        except Exception as error:
+            error_handling.handle_database_error(
+                error,
+                "refreshing the dashboard after offer review",
+                page=page,
+                user_message=(
+                    "The offer review was saved, but dashboard totals could not "
+                    "be refreshed."
+                ),
             )
             return False
         return True
@@ -1620,7 +1684,6 @@ def main(
         selected_pending_offer["value"] = None
         if return_view is not None:
             current_view["name"] = return_view
-        counts["active_offers"] += 1
         activities.insert(
             0,
             AdminActivity(
@@ -1760,6 +1823,7 @@ def main(
             )
         )
     def render(_event: ft.ControlEvent | None = None) -> None:
+        nonlocal live_offers_loading
         width = page.width or FRAME_WIDTH
         height = page.height or FRAME_HEIGHT
         view = current_view["name"]
@@ -1792,26 +1856,36 @@ def main(
         if (
             live_buyer_mode
             and view in {"offer_management", "pending_submissions", "offers"}
-            and not ensure_live_offers_loaded()
+            and not live_offers_loaded
         ):
+            if not live_offers_loading and not live_offers_error:
+                live_offers_loading = True
+                page.run_task(load_live_offers)
+            if live_offers_error:
+                status_controls: list[ft.Control] = [
+                    ft.Text(
+                        "Admin offer data could not be loaded.",
+                        size=20,
+                        weight=ft.FontWeight.W_600,
+                    ),
+                    ft.Text(
+                        "The offer query failed; no empty offer list is being shown."
+                    ),
+                    ft.Button("Retry", on_click=on_refresh_offers),
+                    ft.TextButton("Back to dashboard", on_click=on_dashboard),
+                ]
+            else:
+                status_controls = [
+                    ft.ProgressRing(),
+                    ft.Text("Loading offer records..."),
+                ]
             root.content = ft.Container(
                 expand=True,
                 alignment=ft.Alignment.CENTER,
                 content=ft.Column(
                     horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                     alignment=ft.MainAxisAlignment.CENTER,
-                    controls=[
-                        ft.Text(
-                            "Admin offer data could not be loaded.",
-                            size=20,
-                            weight=ft.FontWeight.W_600,
-                        ),
-                        ft.Text(
-                            "The offer query failed; no empty offer list is being shown."
-                        ),
-                        ft.Button("Retry", on_click=on_refresh_offers),
-                        ft.TextButton("Back to dashboard", on_click=on_dashboard),
-                    ],
+                    controls=status_controls,
                 ),
             )
             page.update()
@@ -1977,23 +2051,22 @@ def main(
                 )
                 layout = common.desktop_background(width, height, screen)
         elif view == "buyers":
-            try:
-                visible_buyers = buyer_viewmodel.search(buyer_query["text"])
-            except Exception:
-                if not live_buyer_mode:
-                    raise
-                visible_buyers = []
-                common.show_feedback(
-                    page,
-                    "Buyer records could not be loaded. Please try again.",
-                )
+            if buyer_load_failed:
+                try:
+                    refresh_buyers()
+                except Exception:
+                    common.show_feedback(
+                        page,
+                        "Buyer records could not be loaded. Please try again.",
+                    )
+            visible_buyers = list(buyers)
             if width < MOBILE_BREAKPOINT:
                 scale = min(width / FRAME_WIDTH, height / FRAME_HEIGHT, common.MAX_SCALE)
                 screen = buyers_screen.mobile_screen(
                     scale,
                     visible_buyers,
                     total_count=buyer_total["value"],
-                    query=buyer_query["text"],
+                    query=buyer_viewmodel.search_query,
                     on_search=on_search_buyers,
                     on_details=on_buyer_details,
                     on_view_all=on_view_all_buyers,
@@ -2008,7 +2081,7 @@ def main(
                     height,
                     visible_buyers,
                     total_count=buyer_total["value"],
-                    query=buyer_query["text"],
+                    query=buyer_viewmodel.search_query,
                     on_search=on_search_buyers,
                     on_details=on_buyer_details,
                     on_view_all=on_view_all_buyers,
@@ -2029,6 +2102,7 @@ def main(
                     on_deactivate=on_deactivate_buyer,
                     on_approve_verification=on_approve_buyer_verification,
                     on_reject_verification=on_reject_buyer_verification,
+                    on_retry_geocoding=on_retry_buyer_geocoding,
                     on_dashboard=on_dashboard,
                     on_buyers=on_buyers,
                     on_offers=on_offers_navigation,
@@ -2044,6 +2118,7 @@ def main(
                     on_deactivate=on_deactivate_buyer,
                     on_approve_verification=on_approve_buyer_verification,
                     on_reject_verification=on_reject_buyer_verification,
+                    on_retry_geocoding=on_retry_buyer_geocoding,
                     on_dashboard=on_dashboard,
                     on_buyers=on_buyers,
                     on_offers=on_offers_navigation,
@@ -2059,6 +2134,7 @@ def main(
                 on_setting=on_edit_buyer_setting,
                 on_save=on_save_edit_buyer,
                 include_settings=not live_buyer_mode,
+                contact_editable=encryption_service_configured(),
                 on_dashboard=on_dashboard,
                 on_buyers=on_buyers,
                 on_offers=on_offers_navigation,
@@ -2128,7 +2204,7 @@ def main(
                         in {"pending", "pending verification"}
                         for b in buyers
                     ),
-                    active_offer_count=counts["active_offers"],
+                    active_offer_count=active_verified_offer_count(),
                     activities=activities_to_show,
                     on_settings=on_open_settings,
                     on_review_offers=on_review_offers,
@@ -2151,7 +2227,7 @@ def main(
                         in {"pending", "pending verification"}
                         for b in buyers
                     ),
-                    active_offer_count=counts["active_offers"],
+                    active_offer_count=active_verified_offer_count(),
                     activities=activities_to_show,
                     on_settings=on_open_settings,
                     on_review_offers=on_review_offers,

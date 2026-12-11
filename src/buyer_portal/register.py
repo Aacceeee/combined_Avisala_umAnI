@@ -13,7 +13,7 @@ BUSINESS_TYPES = ("Palay Trader", "Rice Trader", "Rice Mill", "Cooperative", "Ot
 def _field(label: str, key: str, hint: str, values: dict[str, str], scale: float,
            on_change: Callable[[str, ft.ControlEvent], None], *, password: bool = False,
            keyboard_type: ft.KeyboardType | None = None,
-           error_text: str | None = None) -> ft.Column:
+           error_text: str | None = None, disabled: bool = False) -> ft.Column:
     border_color = "#A33B2B" if error_text else "#347500"
     border_width = 1.5 * scale if error_text else scale
     return ft.Column(
@@ -32,6 +32,7 @@ def _field(label: str, key: str, hint: str, values: dict[str, str], scale: float
                     border=ft.InputBorder.NONE, content_padding=0, dense=True,
                     text_vertical_align=ft.VerticalAlignment.CENTER, password=password,
                     can_reveal_password=password, keyboard_type=keyboard_type,
+                    disabled=disabled,
                     on_change=lambda event, field_key=key: on_change(field_key, event),
                 ),
             ),
@@ -76,7 +77,8 @@ def _section(title: str, icon: ft.Icons, controls: list[ft.Control], scale: floa
 
 def build_screen(width: float, height: float, values: dict[str, str], *, on_change,
                  on_submit, on_back, on_sign_in,
-                 field_errors: dict[str, str] | None = None) -> ft.Stack:
+                 field_errors: dict[str, str] | None = None,
+                 processing: bool = False) -> ft.Stack:
     field_errors = field_errors or {}
     compact = width < common.MOBILE_BREAKPOINT
     scale = common.clamp(
@@ -85,7 +87,7 @@ def build_screen(width: float, height: float, values: dict[str, str], *, on_chan
     )
     business_fields = [
         _field("Business Name", "business_name", "Enter business name...", values, scale, on_change,
-               error_text=field_errors.get("business_name")),
+               error_text=field_errors.get("business_name"), disabled=processing),
         ft.Column(spacing=4 * scale, controls=[
             ft.Text("Business Type", size=12 * scale, color="#173D12", font_family="Inter", weight=ft.FontWeight.W_700),
             ft.Container(
@@ -97,6 +99,7 @@ def build_screen(width: float, height: float, values: dict[str, str], *, on_chan
                     hint_text="Select business type...", expand=True, text_size=13 * scale,
                     border=ft.InputBorder.NONE, content_padding=0, height=40 * scale, dense=True,
                     offset=ft.Offset(0, 0.14),
+                    disabled=processing,
                     on_select=lambda event: on_change("business_type", event),
                 ),
             ),
@@ -118,35 +121,73 @@ def build_screen(width: float, height: float, values: dict[str, str], *, on_chan
             ),
         ]),
         _field("Address / Location", "address", "Enter address or location...", values, scale, on_change,
-               error_text=field_errors.get("address")),
+               error_text=field_errors.get("address"), disabled=processing),
     ]
     contact_fields = [
         _field("Full Name", "full_name", "Enter account holder's full name...", values, scale, on_change,
-               error_text=field_errors.get("full_name")),
-        _field("Contact Number", "contact_number", "Enter phone number...", values, scale, on_change,
-               keyboard_type=ft.KeyboardType.PHONE,
-               error_text=field_errors.get("contact_number")),
+               error_text=field_errors.get("full_name"), disabled=processing),
         _field("Email Address", "email", "Enter email address...", values, scale, on_change,
                keyboard_type=ft.KeyboardType.EMAIL,
-               error_text=field_errors.get("email")),
+               error_text=field_errors.get("email"), disabled=processing),
+        ft.Text(
+            "Contact numbers are not collected during registration because secure contact storage is unavailable.",
+            size=11 * scale,
+            color="#4F6047",
+            font_family="Inter",
+        ),
     ]
     credential_fields = [
         _field("Username", "username", "Choose a username...", values, scale, on_change,
-               error_text=field_errors.get("username")),
+               error_text=field_errors.get("username"), disabled=processing),
         _field("Password", "password", "Create a password...", values, scale, on_change, password=True,
-               error_text=field_errors.get("password")),
+               error_text=field_errors.get("password"), disabled=processing),
         _field("Confirm Password", "confirm_password", "Re-enter your password...", values, scale, on_change, password=True,
-               error_text=field_errors.get("confirm_password")),
+               error_text=field_errors.get("confirm_password"), disabled=processing),
     ]
     business = _section("Business Information", ft.Icons.STORE, business_fields, scale)
     contact = _section("Contact Information", ft.Icons.CONTACT_PHONE, contact_fields, scale)
     credentials = _section("Account Credentials", ft.Icons.LOCK, credential_fields, scale)
-    submit = ft.Container(
-        height=42 * scale, bgcolor="#245B15", border=ft.Border.all(scale, "#FFFFFF"),
-        border_radius=24 * scale, alignment=ft.Alignment.CENTER,
-        shadow=common.shadow(scale), on_click=on_submit,
-        content=ft.Text("Create Buyer Account", size=14 * scale, color="#FFFFFF",
-                        font_family="Inter", weight=ft.FontWeight.W_700),
+    submit = common.add_click_feedback(
+        ft.Container(
+            height=42 * scale,
+            bgcolor="#55734B" if processing else "#245B15",
+            border=ft.Border.all(scale, "#FFFFFF"),
+            border_radius=24 * scale,
+            alignment=ft.Alignment.CENTER,
+            shadow=common.shadow(scale),
+            on_click=None if processing else on_submit,
+            content=(
+                ft.Row(
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    spacing=8 * scale,
+                    controls=[
+                        ft.ProgressRing(
+                            width=15 * scale,
+                            height=15 * scale,
+                            stroke_width=2 * scale,
+                            color="#FFFFFF",
+                        ),
+                        ft.Text(
+                            "Creating account...",
+                            size=14 * scale,
+                            color="#FFFFFF",
+                            font_family="Inter",
+                            weight=ft.FontWeight.W_700,
+                        ),
+                    ],
+                )
+                if processing
+                else ft.Text(
+                    "Create Buyer Account",
+                    size=14 * scale,
+                    color="#FFFFFF",
+                    font_family="Inter",
+                    weight=ft.FontWeight.W_700,
+                )
+            ),
+        ),
+        hover_color="#367026",
+        accent_color="#B7F05B",
     )
     body = ft.Column(
         scroll=ft.ScrollMode.AUTO, spacing=10 * scale,
@@ -159,11 +200,13 @@ def build_screen(width: float, height: float, values: dict[str, str], *, on_chan
             business,
             contact,
             credentials,
-            ft.Text("You can create your account now. Admin verification is required before buyer functions are enabled.",
+            ft.Text("Contact numbers are not collected during registration. Admin verification is required before buyer functions are enabled.",
                     size=11 * scale, color="#FFFFFF", font_family="Inter", text_align=ft.TextAlign.CENTER,
                     style=common.text_shadow(scale)),
             submit,
-            ft.TextButton("Already have an account? Sign In", on_click=on_sign_in,
+            ft.TextButton(
+                          "Already have an account? Sign In",
+                          on_click=None if processing else on_sign_in,
                           style=ft.ButtonStyle(color="#FFFFFF")),
         ],
     )
@@ -181,7 +224,8 @@ def build_screen(width: float, height: float, values: dict[str, str], *, on_chan
                 *common.mobile_brand(scale),
                 ft.Container(left=14 * scale, top=62 * scale, width=36 * scale, height=30 * scale,
                              bgcolor="#FFFFFF", border_radius=24 * scale, alignment=ft.Alignment.CENTER,
-                             on_click=on_back, content=ft.Icon(ft.Icons.ARROW_BACK, color="#53632B")),
+                             on_click=None if processing else on_back,
+                             content=ft.Icon(ft.Icons.ARROW_BACK, color="#53632B")),
                 panel,
             ],
         )
@@ -200,7 +244,8 @@ def build_screen(width: float, height: float, values: dict[str, str], *, on_chan
     return common.desktop_background(width, height, ft.Stack(
         width=width, height=height, controls=[
             ft.Container(left=side, top=18 * scale, content=header),
-            ft.Container(left=side, top=100 * scale, on_click=on_back,
+            ft.Container(left=side, top=100 * scale,
+                         on_click=None if processing else on_back,
                          content=ft.Icon(ft.Icons.ARROW_BACK, color="#FFFFFF", size=25 * scale)),
             panel,
         ],

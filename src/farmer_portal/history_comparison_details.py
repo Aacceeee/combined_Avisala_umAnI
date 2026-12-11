@@ -24,9 +24,9 @@ _RANK_LABELS = ["1", "2", "3"]
 # Shared helpers
 # ---------------------------------------------------------------------------
 
-def _rank_badge(scale: float, rank: int) -> ft.Container:
-    """Circular badge showing rank number (1-based)."""
-    idx = rank - 1
+def _rank_badge(scale: float, rank: int | None) -> ft.Container:
+    """Circular badge showing a rank number or an unranked marker."""
+    idx = rank - 1 if rank is not None else len(_RANK_COLOURS)
     colour = _RANK_COLOURS[idx] if idx < len(_RANK_COLOURS) else "#6B7280"
     return ft.Container(
         width=28 * scale,
@@ -35,7 +35,7 @@ def _rank_badge(scale: float, rank: int) -> ft.Container:
         border_radius=14 * scale,
         alignment=ft.Alignment.CENTER,
         content=ft.Text(
-            str(rank),
+            str(rank) if rank is not None else "—",
             size=13 * scale,
             color="#FFFFFF",
             font_family="Inter",
@@ -63,14 +63,14 @@ def _store_icon(scale: float) -> ft.Container:
 
 def _buyer_row(
     scale: float,
-    rank: int,
+    rank: int | None,
     buyer: buyer_details.Buyer,
     on_tap: Callable[[ft.ControlEvent], None],
     *,
     compact: bool = False,
     wrap_details: bool = False,
 ) -> ft.Container:
-    """Single ranked buyer card row."""
+    """Single saved buyer result card row."""
     return ft.Container(
         bgcolor="#D9D9D9",
         border_radius=28 * scale,
@@ -161,6 +161,18 @@ def _buyer_row(
             ],
         ),
     )
+
+
+def _history_buyer_rank(
+    record: comparison_records.ComparisonRecord,
+    buyer: buyer_details.Buyer,
+    index: int,
+) -> int | None:
+    if buyer.comparison_rank is not None:
+        return buyer.comparison_rank
+    if record.top_buyer == "Ranking incomplete":
+        return None
+    return index + 1
 
 
 def _harvest_summary_card(
@@ -317,7 +329,7 @@ def mobile_screen(
         [
             _buyer_row(
                 scale,
-                b.comparison_rank or rank + 1,
+                _history_buyer_rank(record, b, rank),
                 b,
                 tap_buyer(b),
                 compact=True,
@@ -417,7 +429,12 @@ def mobile_screen(
                                             spacing=1 * scale,
                                             controls=[
                                                 ft.Text(
-                                                    "Top Ranked Buyers",
+                                                    (
+                                                        "Comparison Buyers"
+                                                        if record.top_buyer
+                                                        == "Ranking incomplete"
+                                                        else "Top Ranked Buyers"
+                                                    ),
                                                     size=16 * scale,
                                                     color="#FFFFFF",
                                                     font_family="Inter",
@@ -425,7 +442,12 @@ def mobile_screen(
                                                     no_wrap=True,
                                                 ),
                                                 ft.Text(
-                                                    "Based on your preferences and AHP evaluation",
+                                                    (
+                                                        "Ranking unavailable for this comparison"
+                                                        if record.top_buyer
+                                                        == "Ranking incomplete"
+                                                        else "Based on your preferences and AHP evaluation"
+                                                    ),
                                                     size=9 * scale,
                                                     color="#FFFFFF",
                                                     font_family="Inter",
@@ -528,7 +550,7 @@ def desktop_screen(
         [
             _buyer_row(
                 scale,
-                b.comparison_rank or rank + 1,
+                _history_buyer_rank(record, b, rank),
                 b,
                 tap_buyer(b),
                 compact=compact_landscape,
@@ -639,14 +661,24 @@ def desktop_screen(
                                         spacing=2 * scale,
                                         controls=[
                                             ft.Text(
-                                                "Top Ranked Buyers",
+                                                (
+                                                    "Comparison Buyers"
+                                                    if record.top_buyer
+                                                    == "Ranking incomplete"
+                                                    else "Top Ranked Buyers"
+                                                ),
                                                 size=18 * scale,
                                                 color="#FFFFFF",
                                                 font_family="Inter",
                                                 weight=ft.FontWeight.W_800,
                                             ),
                                             ft.Text(
-                                                "Based on your preferences and AHP evaluation",
+                                                (
+                                                    "Ranking unavailable for this comparison"
+                                                    if record.top_buyer
+                                                    == "Ranking incomplete"
+                                                    else "Based on your preferences and AHP evaluation"
+                                                ),
                                                 size=11 * scale,
                                                 color="#FFFFFF",
                                                 font_family="Inter",

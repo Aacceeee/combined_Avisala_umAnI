@@ -5,6 +5,7 @@ import {
   checkRecentPasswordAuthentication,
   recordAuditEvent,
 } from "../_shared/rbac.ts";
+import { selectUniqueGeocodingMatch } from "../_shared/geocoding.ts";
 
 type GeocodingStatus = "success" | "failed" | "needs_review";
 type ProfileUpdateResult = "saved" | "address_changed" | "error";
@@ -19,7 +20,10 @@ const response = (
 ): Response => {
   const responseHeaders = new Headers(headers);
   responseHeaders.set("Cache-Control", "no-store");
-  return Response.json(body, {
+  const responseBody = status >= 400 && typeof body.message === "string"
+    ? { ...body, error: body.message }
+    : body;
+  return Response.json(responseBody, {
     status,
     headers: responseHeaders,
   });
@@ -268,25 +272,34 @@ export default {
         422,
       );
     }
+    let result: unknown = geoData.results[0];
     if (geoData.results.length > 1) {
-      const saved = await saveGeocoding(targetBuyerProfileId, {
+      result = selectUniqueGeocodingMatch(geoData.results, {
+        acceptedMatchType: ACCEPTED_MATCH_TYPE,
+        minimumConfidence: MIN_ACCEPTED_CONFIDENCE,
+      });
+      if (result === null) {
+        const saved = await saveGeocoding(targetBuyerProfileId, {
           latitude: null,
           longitude: null,
           geocoding_status: "needs_review",
         });
-      if (!saved) {
+        if (!saved) {
+          return response(
+            { status: "failed", message: "The geocoding status could not be saved." },
+            500,
+          );
+        }
         return response(
-          { status: "failed", message: "The geocoding status could not be saved." },
-          500,
+          {
+            status: "needs_review",
+            message: "No single high-confidence full match was found; the address needs manual review.",
+          },
+          200,
         );
       }
-      return response(
-        { status: "needs_review", message: "Multiple matches found; the address needs manual review." },
-        200,
-      );
     }
 
-    const result = geoData.results[0];
     if (!isRecord(result)) {
       return response(
         { status: "failed", message: "The geocoding service returned an invalid result." },

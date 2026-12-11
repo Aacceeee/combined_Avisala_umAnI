@@ -37,6 +37,17 @@ def test_viewmodel_searches_buyers_added_to_repository(buyer: AdminBuyer) -> Non
     assert viewmodel.search("pili") == [buyer]
 
 
+def test_viewmodel_owns_buyer_search_query(buyer: AdminBuyer) -> None:
+    viewmodel = BuyerRecordsViewModel(InMemoryBuyerRepository([buyer]))
+
+    viewmodel.set_search_query("pili")
+
+    assert viewmodel.search_query == "pili"
+    assert viewmodel.search() == [buyer]
+    assert viewmodel.search("missing") == []
+    assert viewmodel.search_query == "missing"
+
+
 def test_repository_rejects_duplicate_account_identifier(buyer: AdminBuyer) -> None:
     repository = InMemoryBuyerRepository([buyer])
     duplicate = replace(buyer, business_name="Duplicate Buyer", email="other@example.com")

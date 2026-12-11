@@ -511,11 +511,23 @@
       "import_map": "./functions/geocode-farmer-location/deno.json",
       "entrypoint": "./functions/geocode-farmer-location/index.ts"
     },
+    "admin-retry-buyer-geocoding": {
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/admin-retry-buyer-geocoding/deno.json",
+      "entrypoint": "./functions/admin-retry-buyer-geocoding/index.ts"
+    },
     "extract-preferences": {
       "enabled": true,
       "verify_jwt": true,
       "import_map": "./functions/extract-preferences/deno.json",
       "entrypoint": "./functions/extract-preferences/index.ts"
+    },
+    "buyer-contact-protection": {
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/buyer-contact-protection/deno.json",
+      "entrypoint": "./functions/buyer-contact-protection/index.ts"
     },
     "jwt-diagnostic": {
       "enabled": true,

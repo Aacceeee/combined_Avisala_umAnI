@@ -717,10 +717,18 @@ def _edit_profile_card(
     on_change: Callable[[str, ft.ControlEvent], None],
     *,
     width: float,
+    contact_editable: bool = True,
 ) -> ft.Container:
     field_width = max(0, width - 28 * scale)
 
-    def field(label: str, key: str, hint: str, *, keyboard_type=None) -> list[ft.Control]:
+    def field(
+        label: str,
+        key: str,
+        hint: str,
+        *,
+        keyboard_type=None,
+        disabled: bool = False,
+    ) -> list[ft.Control]:
         field_controls: list[ft.Control] = []
         if label:
             field_controls.append(
@@ -753,6 +761,7 @@ def _edit_profile_card(
                 content_padding=ft.Padding.symmetric(horizontal=12 * scale, vertical=10 * scale),
                 height=44 * scale,
                 dense=True,
+                disabled=disabled,
             )
         )
         return field_controls
@@ -789,6 +798,19 @@ def _edit_profile_card(
             "contact_number",
             "Enter your phone number (e.g., 09123456789)",
             keyboard_type=ft.KeyboardType.PHONE,
+            disabled=not contact_editable,
+        ),
+        *(
+            [
+                ft.Text(
+                    "Contact editing is unavailable until secure contact storage is configured.",
+                    size=11 * scale,
+                    color="#6B725F",
+                    font_family="Inter",
+                )
+            ]
+            if not contact_editable
+            else []
         ),
         *field(
             "",
@@ -860,6 +882,7 @@ def edit_mobile_screen(
     on_offers: Callable[[ft.ControlEvent], None] | None = None,
     on_profile: Callable[[ft.ControlEvent], None] | None = None,
     on_settings: Callable[[ft.ControlEvent], None] | None = None,
+    contact_editable: bool = True,
 ) -> ft.Stack:
     return ft.Stack(
         width=FRAME_WIDTH * scale,
@@ -902,6 +925,7 @@ def edit_mobile_screen(
                                     values,
                                     on_change,
                                     width=335 * scale,
+                                    contact_editable=contact_editable,
                                 ),
                                 ft.Container(
                                     width=335 * scale,
@@ -946,6 +970,7 @@ def edit_desktop_screen(
     on_offers: Callable[[ft.ControlEvent], None] | None = None,
     on_profile: Callable[[ft.ControlEvent], None] | None = None,
     on_settings: Callable[[ft.ControlEvent], None] | None = None,
+    contact_editable: bool = True,
 ) -> ft.Stack:
     scale = common.clamp(min(width / 1366, height / 900), 0.72, 1.12)
     side_margin = common.clamp(width * 0.05, 28, 84)
@@ -992,6 +1017,7 @@ def edit_desktop_screen(
                         values,
                         on_change,
                         width=form_width,
+                        contact_editable=contact_editable,
                     ),
                 ),
                 _edit_action(scale, "Save Profile Changes", on_save, width=250 * scale),

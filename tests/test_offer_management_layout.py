@@ -1,5 +1,7 @@
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(
     0,
@@ -15,11 +17,12 @@ from admin_portal.data import ManagedOffer
 
 def _offer(
     *,
+    buyer_name: str = "Pili Rice Mill",
     payment_conditions: str = "",
     requirements: str = "",
 ) -> ManagedOffer:
     return ManagedOffer(
-        buyer_name="Pili Rice Mill",
+        buyer_name=buyer_name,
         business_type="Rice Mill",
         status="Verified",
         buying_price="₱23.50 / kg",
@@ -55,6 +58,23 @@ def _panel(screen: ft.Stack, layout: str) -> ft.Container:
         for control in screen.controls
         if isinstance(control, ft.Container) and control.top == 160
     )
+
+
+def _walk_controls(control):
+    yield control
+    content = getattr(control, "content", None)
+    if content is not None:
+        yield from _walk_controls(content)
+    for child in getattr(control, "controls", None) or []:
+        yield from _walk_controls(child)
+
+
+def _text_values(control) -> list[str]:
+    return [
+        item.value
+        for item in _walk_controls(control)
+        if isinstance(item, ft.Text)
+    ]
 
 
 @pytest.mark.parametrize("layout", ["mobile", "desktop"])
@@ -167,3 +187,33 @@ def test_offer_view_all_button_calls_filter_reset(layout: str) -> None:
     assert view_all.on_click is callback
     view_all.on_click(None)
     assert called == [True]
+
+
+@pytest.mark.parametrize("layout", ["mobile", "desktop"])
+def test_offer_search_keeps_focus_and_updates_results_in_place(layout: str) -> None:
+    offers = [
+        _offer(buyer_name="Pili Rice Mill"),
+        _offer(buyer_name="Sunrise Rice Mill"),
+    ]
+    screen = _screen(layout, offers)
+    panel = _panel(screen, layout)
+    search_row = panel.content.controls[3]
+    search_field = search_row.controls[0].content.controls[1]
+    offer_list = panel.content.controls[4]
+
+    assert isinstance(search_field, ft.TextField)
+    with patch.object(ft.Column, "update"):
+        search_field.value = "sunrise"
+        search_field.on_change(SimpleNamespace(control=search_field))
+        assert search_field in [
+            control
+            for control in _walk_controls(screen)
+            if isinstance(control, ft.TextField)
+        ]
+        assert "Sunrise Rice Mill" in _text_values(offer_list)
+        assert "Pili Rice Mill" not in _text_values(offer_list)
+
+        search_field.value = ""
+        search_field.on_change(SimpleNamespace(control=search_field))
+        assert "Sunrise Rice Mill" in _text_values(offer_list)
+        assert "Pili Rice Mill" in _text_values(offer_list)

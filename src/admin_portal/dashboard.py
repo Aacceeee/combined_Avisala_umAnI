@@ -43,26 +43,28 @@ def _stat_card(
     ]
     if on_view_all:
         controls.append(
-            ft.Container(
-                on_click=on_view_all,
-                content=ft.Row(
-                    tight=True,
-                    spacing=2 * scale,
-                    controls=[
-                        ft.Text(
-                            "View All",
-                            size=(9 if compact else 11) * scale,
-                            color="#245B15",
-                            font_family="Inter",
-                            weight=ft.FontWeight.W_700,
-                            no_wrap=True,
-                        ),
-                        ft.Icon(
-                            ft.Icons.CHEVRON_RIGHT,
-                            size=14 * scale,
-                            color="#245B15",
-                        ),
-                    ],
+            common.add_click_feedback(
+                ft.Container(
+                    on_click=on_view_all,
+                    content=ft.Row(
+                        tight=True,
+                        spacing=2 * scale,
+                        controls=[
+                            ft.Text(
+                                "View All",
+                                size=(9 if compact else 11) * scale,
+                                color="#245B15",
+                                font_family="Inter",
+                                weight=ft.FontWeight.W_700,
+                                no_wrap=True,
+                            ),
+                            ft.Icon(
+                                ft.Icons.CHEVRON_RIGHT,
+                                size=14 * scale,
+                                color="#245B15",
+                            ),
+                        ],
+                    ),
                 ),
             )
         )
@@ -130,34 +132,38 @@ def _action_button(
     primary: bool = True,
     width: float | None = None,
 ) -> ft.Container:
-    return ft.Container(
-        width=width,
-        height=40 * scale,
-        bgcolor="#245B15" if primary else "#EEEFE1",
-        border=ft.Border.all(scale, "#FFFFFF") if primary else None,
-        border_radius=24 * scale,
-        alignment=ft.Alignment.CENTER,
-        shadow=common.shadow(scale, blur=5, offset_y=3),
-        on_click=on_click,
-        content=ft.Row(
-            alignment=ft.MainAxisAlignment.CENTER,
-            spacing=7 * scale,
-            controls=[
-                ft.Text(
-                    label,
-                    size=14 * scale,
-                    color="#FFFFFF" if primary else "#173D12",
-                    font_family="Inter",
-                    weight=ft.FontWeight.W_700,
-                    no_wrap=True,
-                ),
-                ft.Icon(
-                    icon,
-                    size=20 * scale,
-                    color="#FFFFFF" if primary else "#173D12",
-                ),
-            ],
+    return common.add_click_feedback(
+        ft.Container(
+            width=width,
+            height=40 * scale,
+            bgcolor="#245B15" if primary else "#EEEFE1",
+            border=ft.Border.all(scale, "#FFFFFF") if primary else None,
+            border_radius=24 * scale,
+            alignment=ft.Alignment.CENTER,
+            shadow=common.shadow(scale, blur=5, offset_y=3),
+            on_click=on_click,
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.CENTER,
+                spacing=7 * scale,
+                controls=[
+                    ft.Text(
+                        label,
+                        size=14 * scale,
+                        color="#FFFFFF" if primary else "#173D12",
+                        font_family="Inter",
+                        weight=ft.FontWeight.W_700,
+                        no_wrap=True,
+                    ),
+                    ft.Icon(
+                        icon,
+                        size=20 * scale,
+                        color="#FFFFFF" if primary else "#173D12",
+                    ),
+                ],
+            ),
         ),
+        hover_color="#367026" if primary else "#E1E9D4",
+        accent_color="#B7F05B",
     )
 
 

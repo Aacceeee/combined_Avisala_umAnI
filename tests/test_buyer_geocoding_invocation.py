@@ -195,8 +195,8 @@ def test_successful_profile_save_persists_only_editable_fields_and_geocodes_once
         "business_name": "New Rice Mill",
         "business_type": "Rice Mill",
         "address": "Naga, Camarines Sur",
-        "contact_number": "+639987654321",
     }
+    assert "contact_number" not in supabase.query.payload
     assert supabase.query.filters == [("user_id", "authenticated-user-id")]
     assert supabase.query.selected == "user_id"
     assert supabase.functions.calls == [

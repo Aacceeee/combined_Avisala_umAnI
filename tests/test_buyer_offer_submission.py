@@ -58,6 +58,7 @@ class FakeSupabase:
         self.fail = fail
         self.calls = []
         self.permission_calls = []
+        self.functions = FakeFunctions(self)
 
     def rpc(self, name: str, arguments: dict):
         if name == "has_permission":
@@ -77,6 +78,21 @@ class FakeSupabase:
                 return SimpleNamespace(data="new-offer-uuid")
 
         return FakeQuery()
+
+
+class FakeFunctions:
+    def __init__(self, supabase) -> None:
+        self.supabase = supabase
+
+    def invoke(self, name: str, options: dict):
+        body = options["body"]
+        self.supabase.calls.append((name, body))
+        if self.supabase.fail:
+            return {
+                "status": "failed",
+                "message": "The offer and contact number could not be saved.",
+            }
+        return {"status": "success", "offer_id": "new-offer-uuid"}
 
 
 class FakeProfilesQuery:
@@ -248,7 +264,24 @@ def _dialog_text(page: FakePage) -> str:
 
 @pytest.fixture
 def offer_flow(monkeypatch):
+    import supabase_client
+
     captured = {"offer_forms": [], "dashboards": []}
+    monkeypatch.setenv("UMANI_CONTACT_PROTECTION_ENABLED", "true")
+    monkeypatch.setenv("SUPABASE_ENVIRONMENT", "staging")
+    monkeypatch.setenv("SUPABASE_STAGING_URL", "https://staging.invalid")
+    monkeypatch.setenv("SUPABASE_STAGING_PUBLISHABLE_KEY", "publishable-test-key")
+    monkeypatch.setattr(supabase_client, "SUPABASE_ENVIRONMENT", "staging")
+    monkeypatch.setattr(
+        supabase_client,
+        "SUPABASE_STAGING_URL",
+        "https://staging.invalid",
+    )
+    monkeypatch.setattr(
+        supabase_client,
+        "SUPABASE_STAGING_PUBLISHABLE_KEY",
+        "publishable-test-key",
+    )
 
     monkeypatch.setattr(
         common,
@@ -288,6 +321,7 @@ def _buyer() -> dashboard.BuyerAccount:
         ),
         email="pili@example.com",
         account_identifier="auth-user-id",
+        contact_number="09171234567",
     )
 
 
@@ -300,6 +334,7 @@ def _buyer_with_offer(offer: dashboard.PurchasingOffer) -> dashboard.BuyerAccoun
         offer=offer,
         email="pili@example.com",
         account_identifier="auth-user-id",
+        contact_number="09171234567",
     )
 
 
@@ -617,12 +652,14 @@ def test_live_submission_calls_rpc_and_updates_ui_from_successful_request(
 
     assert supabase.calls == [
         (
-            "submit_buyer_offer",
+            "buyer-contact-protection",
             {
+                "action": "submit_offer",
                 "new_price": 23.75,
                 "new_max_quantity": 2500,
                 "new_payment_method": "Bank transfer",
                 "new_requirements": "Clean and dry palay",
+                "contact_number": "+639171234567",
             },
         )
     ]
@@ -634,6 +671,7 @@ def test_live_submission_calls_rpc_and_updates_ui_from_successful_request(
     ]
     assert preview_writes == []
     [updated_buyer] = offer_flow["dashboards"]
+    assert updated_buyer.contact_number == "+639171234567"
     assert updated_buyer.offer.buying_price == "₱23.75 / kg"
     assert updated_buyer.offer.accepted_quantity == "Up to 2,500 kg"
     assert updated_buyer.offer.payment_method == "Bank transfer"
@@ -665,11 +703,11 @@ def test_live_submission_failure_does_not_fall_back_or_show_success(
 
     offer_flow["offer_forms"][-1]["on_submit"](None)
 
-    assert supabase.calls[0][0] == "submit_buyer_offer"
+    assert supabase.calls[0][0] == "buyer-contact-protection"
     assert preview_writes == []
     assert offer_flow["dashboards"] == []
     assert offer_flow["offer_forms"][-1]["buyer"] is original_buyer
-    assert "could not be submitted" in _feedback(page)
+    assert "could not be saved" in _feedback(page)
     assert "Offer submitted" not in _feedback(page)
 
 
@@ -681,6 +719,8 @@ def test_live_submission_failure_does_not_fall_back_or_show_success(
         ("buying_price", "0"),
         ("accepted_quantity", "1.5"),
         ("accepted_quantity", "0"),
+        ("contact_number", ""),
+        ("contact_number", "1234"),
     ],
 )
 def test_invalid_live_submission_inputs_do_not_call_rpc(
@@ -700,7 +740,10 @@ def test_invalid_live_submission_inputs_do_not_call_rpc(
 
     assert supabase.calls == []
     assert offer_flow["dashboards"] == []
-    assert "valid" in _feedback(page).casefold()
+    if field == "contact_number":
+        assert "contact number" in _feedback(page).casefold()
+    else:
+        assert "valid" in _feedback(page).casefold()
 
 
 def test_preview_submission_still_uses_preview_store(
@@ -729,7 +772,47 @@ def test_preview_submission_still_uses_preview_store(
     assert saved_offer.status == offer_preview.PENDING_ADMIN_VERIFICATION
     [updated_buyer] = offer_flow["dashboards"]
     assert updated_buyer.offer.status == offer_preview.PENDING_ADMIN_VERIFICATION
-    assert "Offer submitted" in _feedback(page)
+    assert "Preview offer saved locally" in _feedback(page)
+    assert "contact number was not stored" in _feedback(page)
+
+
+def test_mobile_manage_offer_renders_without_profile_only_contact_option(
+    monkeypatch,
+) -> None:
+    captured = {}
+
+    def show_mobile_offer_form(
+        _scale,
+        buyer,
+        values,
+        *,
+        on_change,
+        on_submit=None,
+        on_back=None,
+        on_dashboard=None,
+        on_offers=None,
+        on_profile=None,
+        on_settings=None,
+    ):
+        captured["buyer"] = buyer
+        captured["values"] = values
+        return ft.Container()
+
+    monkeypatch.setattr(manage_offer, "mobile_screen", show_mobile_offer_form)
+    monkeypatch.setattr(
+        common,
+        "mobile_background",
+        lambda _width, _height, _scale, screen: screen,
+    )
+
+    login.main(
+        FakePageLogin(),
+        initial_view="offer",
+        initial_buyer=_buyer(),
+    )
+
+    assert captured["buyer"].account_identifier == "auth-user-id"
+    assert captured["values"]["contact_number"] == "09171234567"
 
 
 def test_parse_price_display_extracts_raw_value() -> None:
@@ -888,4 +971,5 @@ def test_login_preview_mode_still_uses_preview_store(
     assert saved_offer.status == offer_preview.PENDING_ADMIN_VERIFICATION
     [updated_buyer] = offer_flow["dashboards"]
     assert updated_buyer.offer.status == offer_preview.PENDING_ADMIN_VERIFICATION
-    assert "Offer submitted" in _feedback(page)
+    assert "Preview offer saved locally" in _feedback(page)
+    assert "contact number was not stored" in _feedback(page)

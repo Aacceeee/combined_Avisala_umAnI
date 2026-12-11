@@ -13,6 +13,7 @@ from .navigation_palette import (
     NAV_RAISED,
     NAV_SURFACE,
     NAV_TEXT,
+    add_click_feedback,
 )
 from . import comparison_records
 
@@ -120,7 +121,7 @@ def _recent_comparison_card(
         )
         event.control.update()
 
-    return ft.Container(
+    card = ft.Container(
         width=width,
         height=height,
         bgcolor="#D9D9D9",
@@ -265,6 +266,11 @@ def _recent_comparison_card(
                 ),
             ],
         ),
+    )
+    return add_click_feedback(
+        card,
+        hover_color="#E7E7DF",
+        accent_color="#347500",
     )
 
 
@@ -855,6 +861,10 @@ def build_dashboard_content(
                                    height=60 * scale, bgcolor=ft.Colors.with_opacity(0, "#000000"),
                                    on_click=on_settings))
 
+    for control in layers:
+        if isinstance(control, ft.Container) and control.on_click is not None:
+            add_click_feedback(control, accent_color=NAV_ACTIVE)
+
     return ft.Stack(
         width=FRAME_WIDTH * scale,
         height=FRAME_HEIGHT * scale,
@@ -934,36 +944,40 @@ def build_desktop_nav_item(
     selected: bool = False,
     on_click=None,
 ) -> ft.Container:
-    return ft.Container(
-        on_click=on_click,
-        border_radius=16 * scale,
-        bgcolor=NAV_ACTIVE if selected else None,
-        padding=ft.Padding.symmetric(
-            horizontal=11 * scale,
-            vertical=9 * scale,
+    return add_click_feedback(
+        ft.Container(
+            on_click=on_click,
+            border_radius=16 * scale,
+            bgcolor=NAV_ACTIVE if selected else None,
+            padding=ft.Padding.symmetric(
+                horizontal=11 * scale,
+                vertical=9 * scale,
+            ),
+            content=ft.Row(
+                spacing=8 * scale,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Image(
+                        src=icon_asset,
+                        width=19 * scale,
+                        height=19 * scale,
+                        fit=ft.BoxFit.CONTAIN,
+                        color=NAV_TEXT if selected else NAV_MUTED,
+                        color_blend_mode=ft.BlendMode.SRC_IN,
+                    ),
+                    ft.Text(
+                        label,
+                        size=14 * scale,
+                        color=NAV_TEXT if selected else NAV_MUTED,
+                        font_family="Inter",
+                        weight=ft.FontWeight.W_600,
+                        no_wrap=True,
+                    ),
+                ],
+            ),
         ),
-        content=ft.Row(
-            spacing=8 * scale,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            controls=[
-                ft.Image(
-                    src=icon_asset,
-                    width=19 * scale,
-                    height=19 * scale,
-                    fit=ft.BoxFit.CONTAIN,
-                    color=NAV_TEXT if selected else NAV_MUTED,
-                    color_blend_mode=ft.BlendMode.SRC_IN,
-                ),
-                ft.Text(
-                    label,
-                    size=14 * scale,
-                    color=NAV_TEXT if selected else NAV_MUTED,
-                    font_family="Inter",
-                    weight=ft.FontWeight.W_600,
-                    no_wrap=True,
-                ),
-            ],
-        ),
+        hover_color="#D2F79B" if selected else NAV_RAISED,
+        accent_color=NAV_ACTIVE,
     )
 
 
@@ -991,11 +1005,15 @@ def build_desktop_nav(
                     selected=True,
                     on_click=on_home,
                 ),
-                ft.Container(
-                    on_click=on_history,
-                    content=build_desktop_nav_item(
-                        "History", HISTORY_ICON_ASSET, scale
+                add_click_feedback(
+                    ft.Container(
+                        on_click=on_history,
+                        content=build_desktop_nav_item(
+                            "History", HISTORY_ICON_ASSET, scale
+                        ),
                     ),
+                    hover_color=NAV_RAISED,
+                    accent_color=NAV_ACTIVE,
                 ),
                 build_desktop_nav_item("Profile", PROFILE_ICON_ASSET, scale, on_click=on_profile),
                 build_desktop_nav_item(
@@ -1072,46 +1090,50 @@ def build_desktop_start_action(
     scale: float,
     on_click: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Container:
-    return ft.Container(
-        width=width,
-        height=68 * scale,
-        bgcolor="#265304",
-        border=ft.Border.all(scale, "#FFFFFF"),
-        border_radius=34 * scale,
-        shadow=ft.BoxShadow(
-            color=ft.Colors.with_opacity(0.32, ft.Colors.BLACK),
-            blur_radius=12 * scale,
-            offset=ft.Offset(0, 6 * scale),
+    return add_click_feedback(
+        ft.Container(
+            width=width,
+            height=68 * scale,
+            bgcolor="#265304",
+            border=ft.Border.all(scale, "#FFFFFF"),
+            border_radius=34 * scale,
+            shadow=ft.BoxShadow(
+                color=ft.Colors.with_opacity(0.32, ft.Colors.BLACK),
+                blur_radius=12 * scale,
+                offset=ft.Offset(0, 6 * scale),
+            ),
+            on_click=on_click,
+            padding=ft.Padding.symmetric(horizontal=22 * scale),
+            content=ft.Row(
+                spacing=14 * scale,
+                alignment=ft.MainAxisAlignment.CENTER,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Image(
+                        src=START_ICON_ASSET,
+                        width=26 * scale,
+                        height=26 * scale,
+                        fit=ft.BoxFit.CONTAIN,
+                    ),
+                    ft.Text(
+                        "Start Comparing",
+                        size=20 * scale,
+                        color="#FFFFFF",
+                        font_family="Inter",
+                        weight=ft.FontWeight.W_600,
+                        no_wrap=True,
+                    ),
+                    ft.Image(
+                        src=ARROW_ASSET,
+                        width=25 * scale,
+                        height=18 * scale,
+                        fit=ft.BoxFit.CONTAIN,
+                    ),
+                ],
+            ),
         ),
-        on_click=on_click,
-        padding=ft.Padding.symmetric(horizontal=22 * scale),
-        content=ft.Row(
-            spacing=14 * scale,
-            alignment=ft.MainAxisAlignment.CENTER,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            controls=[
-                ft.Image(
-                    src=START_ICON_ASSET,
-                    width=26 * scale,
-                    height=26 * scale,
-                    fit=ft.BoxFit.CONTAIN,
-                ),
-                ft.Text(
-                    "Start Comparing",
-                    size=20 * scale,
-                    color="#FFFFFF",
-                    font_family="Inter",
-                    weight=ft.FontWeight.W_600,
-                    no_wrap=True,
-                ),
-                ft.Image(
-                    src=ARROW_ASSET,
-                    width=25 * scale,
-                    height=18 * scale,
-                    fit=ft.BoxFit.CONTAIN,
-                ),
-            ],
-        ),
+        hover_color="#367026",
+        accent_color=NAV_ACTIVE,
     )
 
 

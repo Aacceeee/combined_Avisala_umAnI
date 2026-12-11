@@ -265,7 +265,6 @@ def screen(
                 "business_name",
                 "business_type",
                 "address",
-                "contact_number",
             ],
             "admin": ["email", "username", "full_name"],
             "auditor": ["email", "username", "full_name"],
@@ -304,10 +303,6 @@ def screen(
                         ),
                     ),
                     ("address", validation.address(values["address"], "Business address")),
-                    (
-                        "contact_number",
-                        validation.phone(values["contact_number"], "Contact number"),
-                    ),
                 ]
             )
         elif selected_role == "farmer":
@@ -355,7 +350,6 @@ def screen(
                         "business_name",
                         "business_type",
                         "address",
-                        "contact_number",
                     )
                 }
             )

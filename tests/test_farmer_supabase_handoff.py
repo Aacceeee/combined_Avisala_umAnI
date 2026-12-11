@@ -10,6 +10,7 @@ import pytest
 from supabase_functions.errors import FunctionsHttpError
 
 from farmer_portal import ai_assistant
+from farmer_portal import app_settings
 from farmer_portal import comparison_results
 from farmer_portal import farmer_dashboard
 from farmer_portal import harvest_details
@@ -79,11 +80,12 @@ class FakeSupabase:
         function_result=None,
         function_error=None,
     ) -> None:
+        self.sign_out_calls = []
         self.auth = SimpleNamespace(
             sign_in_with_password=lambda _credentials: SimpleNamespace(
                 user=SimpleNamespace(id="farmer-user-id", email="farmer@example.com")
             ),
-            sign_out=lambda _options=None: None,
+            sign_out=lambda options=None: self.sign_out_calls.append(options),
         )
         self.saved_location = saved_location
         self.functions = FakeFunctions(
@@ -214,6 +216,58 @@ def test_authenticated_farmer_client_reaches_comparison_results(
     assert supabase.functions.calls == []
 
 
+def test_farmer_settings_logout_returns_to_shared_login(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    supabase = FakeSupabase()
+    page, captured = _start_farmer_location_flow(monkeypatch, supabase)
+
+    captured["dashboard"]["on_settings"](None)
+    logout_button = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and control.on_click is not None
+        and any(
+            isinstance(child, ft.Text) and child.value == "Log-Out"
+            for child in _walk(control)
+        )
+    )
+    logout_button.on_click(None)
+
+    assert page.dialogs
+    sign_out_button = page.dialogs[-1].actions[-1]
+    sign_out_button.on_click(None)
+
+    assert not page.dialogs
+    assert supabase.sign_out_calls == [{"scope": "local"}]
+    assert "Sign In" in {
+        child.value
+        for child in _walk(page.controls[0])
+        if isinstance(child, ft.Text) and isinstance(child.value, str)
+    }
+
+
+def test_standalone_settings_preview_explains_connected_logout_entrypoint() -> None:
+    page = FakePage()
+    app_settings.main(page)
+
+    logout_button = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and control.on_click is not None
+        and any(
+            isinstance(child, ft.Text) and child.value == "Log-Out"
+            for child in _walk(control)
+        )
+    )
+    logout_button.on_click(None)
+
+    assert page.dialogs
+    assert "flet run src/main.py" in page.dialogs[-1].content.value
+
+
 def test_harvest_screen_passes_validated_decimal_quantity() -> None:
     page = FakePage()
     received_quantities = []
@@ -295,15 +349,15 @@ def test_farmer_geocoding_payload_preserves_expected_location(
                 "latitude": 14.6,
                 "longitude": 121,
             },
-            ("success", 14.6, 121.0),
+            ("success", 14.6, 121.0, "Coordinates saved."),
         ),
         (
             {"status": "needs_review", "message": "Review required."},
-            ("needs_review", None, None),
+            ("needs_review", None, None, "Review required."),
         ),
         (
             {"status": "failed", "message": "No match."},
-            ("failed", None, None),
+            ("failed", None, None, "No match."),
         ),
     ],
 )

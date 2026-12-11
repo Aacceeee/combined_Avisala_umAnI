@@ -30,6 +30,13 @@ def test_haversine_identical_coordinates_return_zero() -> None:
     assert haversine_km((14.6, 121.0), (14.6, 121.0)) == 0
 
 
+def test_haversine_accepts_numeric_coordinates_from_json_text() -> None:
+    assert haversine_km(("0", "0"), ("0", "1")) == pytest.approx(
+        111.195,
+        abs=0.1,
+    )
+
+
 @pytest.mark.parametrize(
     ("origin", "destination"),
     [

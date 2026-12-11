@@ -225,29 +225,33 @@ def _business_overview_card(
                             no_wrap=True,
                             overflow=ft.TextOverflow.ELLIPSIS,
                         ),
-                        ft.Container(
-                            alignment=ft.Alignment.CENTER_RIGHT,
-                            on_click=on_view_profile,
-                            content=ft.Row(
-                                alignment=ft.MainAxisAlignment.END,
-                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                spacing=2 * scale,
-                                controls=[
-                                    ft.Text(
-                                        "View Profile",
-                                        size=(11 if compact else 13) * scale,
-                                        color="#043108",
-                                        font_family="Inter",
-                                        weight=ft.FontWeight.W_600,
-                                        no_wrap=True,
-                                    ),
-                                    ft.Icon(
-                                        ft.Icons.CHEVRON_RIGHT,
-                                        size=(15 if compact else 17) * scale,
-                                        color="#043108",
-                                    ),
-                                ],
+                        common.add_click_feedback(
+                            ft.Container(
+                                alignment=ft.Alignment.CENTER_RIGHT,
+                                on_click=on_view_profile,
+                                content=ft.Row(
+                                    alignment=ft.MainAxisAlignment.END,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                    spacing=2 * scale,
+                                    controls=[
+                                        ft.Text(
+                                            "View Profile",
+                                            size=(11 if compact else 13) * scale,
+                                            color="#043108",
+                                            font_family="Inter",
+                                            weight=ft.FontWeight.W_600,
+                                            no_wrap=True,
+                                        ),
+                                        ft.Icon(
+                                            ft.Icons.CHEVRON_RIGHT,
+                                            size=(15 if compact else 17) * scale,
+                                            color="#043108",
+                                        ),
+                                    ],
+                                ),
                             ),
+                            hover_color="#C9DDB8",
+                            accent_color="#347500",
                         ),
                     ],
                 ),
@@ -447,35 +451,39 @@ def _manage_offer_button(
     *,
     width: float,
 ) -> ft.Container:
-    return ft.Container(
-        width=width,
-        height=44 * scale,
-        bgcolor="#265304",
-        border=ft.Border.all(scale, "#FFFFFF"),
-        border_radius=24 * scale,
-        alignment=ft.Alignment.CENTER,
-        shadow=common.shadow(scale, blur=8, offset_y=4),
-        on_click=on_click,
-        content=ft.Row(
-            alignment=ft.MainAxisAlignment.CENTER,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            spacing=8 * scale,
-            controls=[
-                ft.Text(
-                    "Manage / Update Offer",
-                    size=14 * scale,
-                    color="#FFFFFF",
-                    font_family="Inter",
-                    weight=ft.FontWeight.W_700,
-                    no_wrap=True,
-                ),
-                ft.Icon(
-                    ft.Icons.EDIT,
-                    size=17 * scale,
-                    color="#FFFFFF",
-                ),
-            ],
+    return common.add_click_feedback(
+        ft.Container(
+            width=width,
+            height=44 * scale,
+            bgcolor="#265304",
+            border=ft.Border.all(scale, "#FFFFFF"),
+            border_radius=24 * scale,
+            alignment=ft.Alignment.CENTER,
+            shadow=common.shadow(scale, blur=8, offset_y=4),
+            on_click=on_click,
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.CENTER,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=8 * scale,
+                controls=[
+                    ft.Text(
+                        "Manage / Update Offer",
+                        size=14 * scale,
+                        color="#FFFFFF",
+                        font_family="Inter",
+                        weight=ft.FontWeight.W_700,
+                        no_wrap=True,
+                    ),
+                    ft.Icon(
+                        ft.Icons.EDIT,
+                        size=17 * scale,
+                        color="#FFFFFF",
+                    ),
+                ],
+            ),
         ),
+        hover_color="#367026",
+        accent_color="#B7F05B",
     )
 
 

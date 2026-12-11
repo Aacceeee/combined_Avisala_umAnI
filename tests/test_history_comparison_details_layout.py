@@ -155,6 +155,37 @@ def test_comparison_details_landscape_uses_two_columns_and_compact_buyer_rows(
         )
 
 
+@pytest.mark.parametrize("layout", ["mobile", "desktop"])
+def test_incomplete_history_does_not_assign_fake_ranks(layout: str) -> None:
+    record = replace(_record(), top_buyer="Ranking incomplete")
+    buyers = (replace(_buyers()[0], comparison_rank=None),)
+    on_back, on_new, on_view_buyer = _callbacks()
+
+    if layout == "mobile":
+        screen = comparison_details.mobile_screen(
+            1.0,
+            record,
+            buyers,
+            on_back,
+            on_new,
+            on_view_buyer,
+        )
+    else:
+        screen = comparison_details.desktop_screen(
+            1366,
+            900,
+            record,
+            buyers,
+            on_back,
+            on_new,
+            on_view_buyer,
+        )
+
+    assert "Comparison Buyers" in _texts(screen)
+    assert "Ranking unavailable for this comparison" in _texts(screen)
+    assert "—" in _texts(screen)
+
+
 def test_landscape_ranked_buyer_cards_wrap_all_details() -> None:
     buyer = replace(
         _buyers()[0],

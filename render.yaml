@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: umani-encryption-service
+    runtime: python
+    buildCommand: pip install -r requirements-encryption-service.txt
+    startCommand: python src/encryption_service.py
+    healthCheckPath: /health
+    envVars:
+      - key: UMANI_ENCRYPTION_SERVICE_HOST
+        value: 0.0.0.0
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: UMANI_FERNET_ACTIVE_KEY_ID
+        value: v1
+      - key: UMANI_FERNET_KEY_V1
+        sync: false

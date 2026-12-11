@@ -216,34 +216,67 @@ def _buyer_card(
                             no_wrap=True,
                             style=common.text_shadow(scale),
                         ),
-                        ft.Container(
-                            on_click=on_details(buyer) if on_details else None,
-                            content=ft.Row(
-                                spacing=3 * scale,
-                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                controls=[
-                                    ft.Text(
-                                        "View Details",
-                                        size=12 * scale,
-                                        color="#043108",
-                                        font_family="Inter",
-                                        weight=ft.FontWeight.W_700,
-                                        no_wrap=True,
-                                        style=common.text_shadow(scale),
-                                    ),
-                                    ft.Icon(
-                                        ft.Icons.CHEVRON_RIGHT,
-                                        size=20 * scale,
-                                        color="#043108",
-                                    ),
-                                ],
+                        common.add_click_feedback(
+                            ft.Container(
+                                on_click=on_details(buyer) if on_details else None,
+                                content=ft.Row(
+                                    spacing=3 * scale,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                    controls=[
+                                        ft.Text(
+                                            "View Details",
+                                            size=12 * scale,
+                                            color="#043108",
+                                            font_family="Inter",
+                                            weight=ft.FontWeight.W_700,
+                                            no_wrap=True,
+                                            style=common.text_shadow(scale),
+                                        ),
+                                        ft.Icon(
+                                            ft.Icons.CHEVRON_RIGHT,
+                                            size=20 * scale,
+                                            color="#043108",
+                                        ),
+                                    ],
+                                ),
                             ),
+                            hover_color="#C9DDB8",
+                            accent_color="#347500",
                         ),
                     ],
                 ),
             ],
         ),
     )
+
+
+def _buyer_cards(
+    scale: float,
+    buyers: Sequence[AdminBuyer],
+    query: str,
+    on_details: Callable[[AdminBuyer], Callable[[ft.ControlEvent], None]] | None,
+    *,
+    compact: bool,
+) -> list[ft.Control]:
+    shown = search_buyers(buyers, query)
+    if shown:
+        return [
+            _buyer_card(scale, buyer, on_details, compact=compact)
+            for buyer in shown
+        ]
+    return [
+        ft.Container(
+            alignment=ft.Alignment.CENTER,
+            padding=ft.Padding.symmetric(vertical=18 * scale),
+            content=ft.Text(
+                "No buyers match your search.",
+                size=13 * scale if compact else 15 * scale,
+                color="#FFFFFF",
+                font_family="Inter",
+                style=common.text_shadow(scale),
+            ),
+        )
+    ]
 
 
 def _view_all_button(
@@ -293,25 +326,24 @@ def mobile_screen(
     on_buyers: Callable[[ft.ControlEvent], None] | None = None,
     on_offers: Callable[[ft.ControlEvent], None] | None = None,
 ) -> ft.Stack:
-    shown = search_buyers(buyers, query)
-    buyer_cards: list[ft.Control] = [
-        _buyer_card(scale, buyer, on_details, compact=True)
-        for buyer in shown
-    ]
-    if not buyer_cards:
-        buyer_cards = [
-            ft.Container(
-                alignment=ft.Alignment.CENTER,
-                padding=ft.Padding.symmetric(vertical=18 * scale),
-                content=ft.Text(
-                    "No buyers match your search.",
-                    size=13 * scale,
-                    color="#FFFFFF",
-                    font_family="Inter",
-                    style=common.text_shadow(scale),
-                ),
-            )
-        ]
+    buyer_results = ft.Column(
+        expand=True,
+        spacing=10 * scale,
+        scroll=ft.ScrollMode.AUTO,
+        controls=_buyer_cards(scale, buyers, query, on_details, compact=True),
+    )
+
+    def update_buyer_results(event: ft.ControlEvent) -> None:
+        if on_search is not None:
+            on_search(event)
+        buyer_results.controls = _buyer_cards(
+            scale,
+            buyers,
+            event.control.value or "",
+            on_details,
+            compact=True,
+        )
+        buyer_results.update()
 
     return ft.Stack(
         width=FRAME_WIDTH * scale,
@@ -347,7 +379,7 @@ def mobile_screen(
                                 scale,
                                 width=323 * scale,
                                 value=query,
-                                on_change=on_search,
+                                on_change=update_buyer_results,
                             ),
                         ),
                     ],
@@ -413,12 +445,7 @@ def mobile_screen(
                         ft.Container(
                             expand=True,
                             padding=ft.Padding.symmetric(horizontal=21 * scale),
-                            content=ft.Column(
-                                expand=True,
-                                spacing=10 * scale,
-                                scroll=ft.ScrollMode.AUTO,
-                                controls=buyer_cards,
-                            ),
+                            content=buyer_results,
                         ),
                     ],
                 ),
@@ -465,6 +492,23 @@ def desktop_screen(
     )
     panel_width = min(content_width, 1120 * scale)
     shown = search_buyers(buyers, query)
+    buyer_results = ft.Column(
+        spacing=12 * scale,
+        controls=_buyer_cards(scale, buyers, query, on_details, compact=False),
+    )
+
+    def update_buyer_results(event: ft.ControlEvent) -> None:
+        if on_search is not None:
+            on_search(event)
+        buyer_results.controls = _buyer_cards(
+            scale,
+            buyers,
+            event.control.value or "",
+            on_details,
+            compact=False,
+        )
+        buyer_results.update()
+
     natural_panel_height = max(260, 180 + len(shown) * 108) * scale
     panel_height = min(height - 135 * scale, natural_panel_height)
     panel_left = (width - panel_width) / 2
@@ -479,7 +523,7 @@ def desktop_screen(
                         scale,
                         width=search_width,
                         value=query,
-                        on_change=on_search,
+                        on_change=update_buyer_results,
                     ),
                 ),
             ],
@@ -515,18 +559,7 @@ def desktop_screen(
             ],
         ),
     ]
-    if shown:
-        panel_content.extend(_buyer_card(scale, buyer, on_details) for buyer in shown)
-    else:
-        panel_content.append(
-            ft.Text(
-                "No buyers match your search.",
-                size=15 * scale,
-                color="#FFFFFF",
-                font_family="Inter",
-                style=common.text_shadow(scale),
-            )
-        )
+    panel_content.append(buyer_results)
     panel = ft.Container(
         left=panel_left,
         top=122 * scale,

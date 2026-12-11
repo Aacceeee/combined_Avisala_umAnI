@@ -27,6 +27,10 @@ from supabase_functions.errors import FunctionsHttpError
 from audit_logging import record_permission_denial, require_permission
 from buyer_portal import common
 from buyer_portal import resource_service
+from encryption_client import (
+    EncryptionServiceUnavailable,
+    submit_buyer_offer_with_contact,
+)
 import validation
 import error_handling
 
@@ -576,7 +580,11 @@ def main(
         business_type=buyer.business_type,
         location=buyer.location,
         verification_status=buyer.verification_status,
-        contact_number=buyer.contact_number or "0912 345 6789",
+        contact_number=(
+            buyer.contact_number
+            if supabase is not None
+            else buyer.contact_number or "0912 345 6789"
+        ),
         email=buyer.email or "abctraders@example.com",
         member_since="November 2026",
         verification_reason=buyer.verification_reason,
@@ -611,6 +619,7 @@ def main(
     offer_values = {
         "buying_price": buying_price_raw,
         "accepted_quantity": accepted_quantity_raw,
+        "contact_number": buyer.contact_number or "",
         "payment_method": payment_method,
         "requirements": requirements,
     }
@@ -843,7 +852,7 @@ def main(
         offer_values[key] = event.control.value or ""
 
     def on_submit_offer(_event: ft.ControlEvent) -> None:
-        nonlocal buyer
+        nonlocal buyer, profile_data
         if operation_state["processing"]:
             return
         price_ok, price_error = validation.finite_number(
@@ -858,6 +867,10 @@ def main(
             "Accepted quantity",
             min_value=1,
             max_value=10000000,
+        )
+        contact_ok, contact_error = validation.philippine_mobile(
+            offer_values.get("contact_number", ""),
+            "Contact number",
         )
         payment_ok, payment_error = validation.dropdown_value(
             offer_values.get("payment_method", ""),
@@ -875,6 +888,9 @@ def main(
             return
         if not quantity_ok:
             common.show_feedback(page, quantity_error or "Enter a valid accepted quantity.")
+            return
+        if not contact_ok:
+            common.show_feedback(page, contact_error or "Enter a valid contact number.")
             return
         if not payment_ok:
             common.show_feedback(page, payment_error or "Select a valid payment method.")
@@ -894,6 +910,12 @@ def main(
             common.show_feedback(page, "Enter a valid whole-number accepted quantity.")
             return
         quantity = int(quantity_float)
+        normalized_contact_number = validation.normalize_philippine_mobile(
+            offer_values["contact_number"]
+        )
+        if normalized_contact_number is None:
+            common.show_feedback(page, "Enter a valid contact number.")
+            return
         operation_state["processing"] = True
         raw_price = offer_values["buying_price"].replace(",", "").strip()
         raw_quantity = str(quantity)
@@ -913,17 +935,18 @@ def main(
                     offer_permission,
                     resource_id=buyer_identifier or None,
                 )
-                response = supabase.rpc(
-                    "submit_buyer_offer",
-                    {
-                        "new_price": price,
-                        "new_max_quantity": quantity,
-                        "new_payment_method": offer_values["payment_method"],
-                        "new_requirements": requirements_value,
-                    },
-                ).execute()
-                if response.data is None:
-                    raise RuntimeError("The offer submission returned no offer ID.")
+                submit_buyer_offer_with_contact(
+                    supabase,
+                    price=price,
+                    max_quantity=quantity,
+                    payment_method=offer_values["payment_method"],
+                    requirements=requirements_value,
+                    contact_number=normalized_contact_number,
+                )
+            except EncryptionServiceUnavailable as error:
+                operation_state["processing"] = False
+                common.show_feedback(page, str(error))
+                return
             except FunctionsHttpError as error:
                 operation_state["processing"] = False
                 error_handling.handle_network_error(
@@ -963,6 +986,15 @@ def main(
                 status_note="",
                 last_updated="",
             )
+            profile_data = replace(
+                profile_data,
+                contact_number=normalized_contact_number,
+            )
+            profile_values["contact_number"] = normalized_contact_number
+            buyer = replace(
+                buyer,
+                contact_number=normalized_contact_number,
+            )
         else:
             try:
                 shared_offer = offer_preview.save_offer(
@@ -992,7 +1024,13 @@ def main(
         operation_state["processing"] = False
         nav_state["view"] = "dashboard"
         render()
-        common.show_feedback(page, "Offer submitted for admin verification.")
+        if supabase is None:
+            common.show_feedback(
+                page,
+                "Preview offer saved locally; the contact number was not stored.",
+            )
+        else:
+            common.show_feedback(page, "Offer submitted for admin verification.")
 
     def on_profile_change(key: str, event: ft.ControlEvent) -> None:
         profile_values[key] = event.control.value or ""
@@ -1001,7 +1039,10 @@ def main(
         nonlocal buyer, profile_data
         if operation_state["processing"]:
             return
-        field_results = (
+        contact_editable = (
+            supabase is None or resource_service.contact_number_storage_available()
+        )
+        field_results = [
             ("business_name", validation.business_name(profile_values.get("business_name", ""), "Business name")),
             ("business_type", validation.dropdown_value(
                 profile_values.get("business_type", "").strip(),
@@ -1009,9 +1050,18 @@ def main(
                 "Business type",
             )),
             ("location", validation.address(profile_values.get("location", ""), "Address / location")),
-            ("contact_number", validation.philippine_mobile(profile_values.get("contact_number", ""), "Contact number")),
             ("email", validation.email(profile_values.get("email", "").strip().lower(), "Email address")),
-        )
+        ]
+        if contact_editable:
+            field_results.append(
+                (
+                    "contact_number",
+                    validation.philippine_mobile(
+                        profile_values.get("contact_number", ""),
+                        "Contact number",
+                    ),
+                )
+            )
         first_error = next(
             (error for _key, (ok, error) in field_results if not ok),
             None,
@@ -1028,8 +1078,12 @@ def main(
             "business_name": profile_values["business_name"].strip(),
             "business_type": profile_values["business_type"].strip(),
             "location": profile_values["location"].strip(),
-            "contact_number": validation.normalize_philippine_mobile(
-                profile_values["contact_number"]
+            "contact_number": (
+                validation.normalize_philippine_mobile(
+                    profile_values["contact_number"]
+                )
+                if contact_editable
+                else ""
             ),
             "email": profile_values["email"].strip().lower(),
         }
@@ -1235,6 +1289,10 @@ def main(
                         on_offers=on_offers,
                         on_profile=on_profile,
                         on_settings=on_settings,
+                        contact_editable=(
+                            supabase is None
+                            or resource_service.contact_number_storage_available()
+                        ),
                     )
                 elif nav_state["view"] == "profile":
                     screen = buyer_profile.mobile_screen(

@@ -80,6 +80,7 @@ def _field(
     *,
     keyboard_type: ft.KeyboardType | None = None,
     error_text: str | None = None,
+    disabled: bool = False,
 ) -> ft.Column:
     border_color = "#A33B2B" if error_text else "#347500"
     border_width = 1.5 * scale if error_text else 1 * scale
@@ -123,6 +124,7 @@ def _field(
                             dense=True,
                             keyboard_type=keyboard_type,
                             on_change=on_change,
+                            disabled=disabled,
                         ),
                     ],
                 ),

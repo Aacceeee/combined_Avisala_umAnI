@@ -88,6 +88,14 @@ def test_numeric_boundaries_and_finite_numbers() -> None:
     assert not validation.finite_number("abc", "Quantity")[0]
 
 
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_numeric_range_and_positive_number_reject_non_finite_values(
+    value: str,
+) -> None:
+    assert not validation.numeric_range(value, "Quantity")[0]
+    assert not validation.positive_number(value, "Quantity")[0]
+
+
 def test_optional_requirements_allow_empty_text_but_bound_length() -> None:
     assert validation.text_length("", "Requirements", min_length=0, max_length=500)[0]
     assert not validation.text_length("x" * 501, "Requirements", min_length=0, max_length=500)[0]

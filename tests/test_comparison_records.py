@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -358,6 +359,114 @@ def test_comparison_save_persists_buyer_and_distance_snapshot() -> None:
     ]
 
 
+def test_incomplete_comparison_is_saved_without_assigning_ranks() -> None:
+    client = FakeSupabase("farmer-id")
+    unranked_buyer = replace(_buyer_result(), rank=None, score=None)
+
+    saved = comparison_records.save_comparison_record(
+        client,
+        quantity_kg="1250",
+        location="Pili, Camarines Sur",
+        origin_latitude=14.6,
+        origin_longitude=121.0,
+        buyer_results=(unranked_buyer,),
+        comparison_status="incomplete",
+    )
+
+    assert client.query.inserted is not None
+    assert client.query.inserted["top_buyer_id"] is None
+    assert client.query.inserted["top_buyer_name"] == "Ranking incomplete"
+    assert client.query.inserted["distance_km"] is None
+    assert client.query.inserted["buyer_results"][0]["rank"] is None
+    assert client.query.inserted["buyer_results"][0]["score"] is None
+    assert client.result_query.inserted_rows == [
+        {
+            "comparison_id": "saved-id",
+            "buyer_id": "buyer-profile-id",
+            "offer_id": "buyer-offer-id",
+            "rank": None,
+            "score": None,
+        }
+    ]
+    assert saved.top_buyer == "Ranking incomplete"
+    assert saved.top_buyer_id is None
+    assert saved.buyer_results == (unranked_buyer,)
+
+
+def test_comparison_save_falls_back_when_snapshot_columns_are_not_deployed(
+) -> None:
+    client = FakeSupabase("farmer-id", fail_extended=True)
+
+    saved = comparison_records.save_comparison_record(
+        client,
+        quantity_kg="1250",
+        location="Pili, Camarines Sur",
+        origin_latitude=14.6,
+        origin_longitude=121.0,
+        buyer_results=(_buyer_result(),),
+    )
+
+    assert client.query.inserted == {
+        "farmer_id": "farmer-id",
+        "crop": "Palay",
+        "quantity_kg": "1250",
+        "location": "Pili, Camarines Sur",
+    }
+    assert client.result_query.inserted_rows == [
+        {
+            "comparison_id": "saved-id",
+            "buyer_id": "buyer-profile-id",
+            "offer_id": "buyer-offer-id",
+            "rank": 1,
+            "score": 0.75,
+        }
+    ]
+    assert saved.id == "saved-id"
+
+
+def test_loaded_incomplete_comparison_keeps_buyer_unranked() -> None:
+    row = _row("incomplete", "farmer-id", 1250)
+    row.update(
+        {
+            "top_buyer_id": None,
+            "top_buyer_name": "Ranking incomplete",
+            "distance_km": None,
+            "origin_latitude": 14.6,
+            "origin_longitude": 121.0,
+            "buyer_results": [
+                {
+                    "buyer_id": "buyer-profile-id",
+                    "offer_id": "buyer-offer-id",
+                    "name": "Current Buyer",
+                    "location": "Buyer town",
+                    "distance_km": None,
+                    "price_per_kg": "23.50",
+                    "price": "₱23.50 / kg",
+                    "payment": "Bank transfer",
+                    "accepted_quantity": "Up to 1,500 kg",
+                    "payment_description": "",
+                    "description": "",
+                    "status": "Verified",
+                    "last_confirmed": "",
+                    "phone_number": "",
+                    "business_type": "Rice trader",
+                    "requirements": "",
+                    "rank": None,
+                    "score": None,
+                }
+            ],
+        }
+    )
+    client = FakeSupabase("farmer-id", [row])
+
+    [record] = comparison_records.load_comparison_records(client)
+
+    assert record.top_buyer == "Ranking incomplete"
+    assert record.top_buyer_id is None
+    assert record.buyer_results[0].rank is None
+    assert record.buyer_results[0].score is None
+
+
 def test_loaded_legacy_comparison_has_no_fake_buyer_snapshot() -> None:
     client = FakeSupabase("farmer-id", [_row("legacy", "farmer-id", 600)])
 
@@ -430,4 +539,13 @@ def test_comparison_service_fails_closed_when_permission_is_denied() -> None:
     with pytest.raises(PermissionError, match="not permitted"):
         comparison_records.delete_comparison_record(client, "comparison-id")
 
-    assert [name for name, _ in client.rpc_calls] == ["has_permission"]
+    assert client.rpc_calls == [
+        (
+            "has_permission",
+            {"target_permission_key": "farmer.comparison:delete_own"},
+        ),
+        (
+            "has_permission",
+            {"target_permission_key": "farmer.comparison.delete_own"},
+        ),
+    ]

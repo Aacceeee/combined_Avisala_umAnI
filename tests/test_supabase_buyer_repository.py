@@ -49,6 +49,20 @@ def test_list_buyers_invokes_admin_list_buyers_rpc() -> None:
     client.rpc.return_value.execute.assert_called_once_with()
 
 
+def test_list_buyers_maps_geocoding_status_from_rpc(monkeypatch) -> None:
+    client = _client_with_records(
+        [_buyer_record(geocoding_status="success")]
+    )
+    monkeypatch.setattr(
+        "admin_portal.buyer_repository.encryption_service_configured",
+        lambda: False,
+    )
+
+    buyers = SupabaseBuyerRepository(client).list_buyers()
+
+    assert buyers[0].geocoding_status == "success"
+
+
 def test_list_user_access_uses_permission_checked_management_function() -> None:
     client = Mock()
     client.functions.invoke.return_value = {
@@ -390,7 +404,7 @@ def test_list_buyers_maps_buyer_with_offer_and_keeps_ids_separate() -> None:
         business_name="Pili Rice Mill",
         business_type="Rice Mill",
         address="Pili, Camarines Sur",
-        contact_number="09123456789",
+        contact_number="",
         buyer_verification_status="Pending Verification",
         buyer_verification_reason="Business document required",
         active=True,
@@ -456,7 +470,21 @@ def test_add_buyer_remains_unsupported() -> None:
         repository.add_buyer(buyer)
 
 
-def test_update_buyer_invokes_admin_function_with_profile_fields() -> None:
+def test_update_buyer_updates_profile_without_plaintext_contact(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import admin_portal.buyer_repository as buyer_repository
+
+    monkeypatch.setattr(
+        buyer_repository,
+        "encryption_service_configured",
+        lambda: True,
+    )
+    monkeypatch.setattr(
+        buyer_repository,
+        "update_authorized_contact_number",
+        lambda *_args: None,
+    )
     client = _client_with_records([])
     client.functions.invoke.return_value = {"status": "success"}
     previous = AdminBuyer(
@@ -490,12 +518,49 @@ def test_update_buyer_invokes_admin_function_with_profile_fields() -> None:
                 "business_name": "New Rice Mill",
                 "business_type": "Palay Trader",
                 "address": "New address",
-                "contact_number": "09987654321",
                 "email": "new@example.com",
             },
             "responseType": "json",
         },
     )
+
+
+def test_update_buyer_without_encryption_rejects_contact_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import admin_portal.buyer_repository as buyer_repository
+
+    monkeypatch.setattr(
+        buyer_repository,
+        "encryption_service_configured",
+        lambda: False,
+    )
+    client = _client_with_records([])
+    previous = AdminBuyer(
+        "Rice Mill",
+        "Rice Mill",
+        True,
+        "No Offer",
+        address="Old address",
+        contact_number="",
+        email="buyer@example.com",
+        buyer_profile_id="buyer-profile-id",
+    )
+    updated = AdminBuyer(
+        "Rice Mill",
+        "Rice Mill",
+        True,
+        "No Offer",
+        address="Old address",
+        contact_number="09123456789",
+        email="buyer@example.com",
+        buyer_profile_id="buyer-profile-id",
+    )
+
+    with pytest.raises(RuntimeError, match="contact number was not changed"):
+        SupabaseBuyerRepository(client).update_buyer(previous, updated)
+
+    client.functions.invoke.assert_not_called()
 
 
 def test_update_buyer_rejects_invalid_input_without_calling_function() -> None:

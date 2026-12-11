@@ -45,9 +45,13 @@ def _with_buyer_distances(
         distance_km = None
         if farmer_coordinates is not None and buyer.geocoding_status == "success":
             try:
+                buyer_coordinates = validate_coordinates(
+                    buyer.latitude,
+                    buyer.longitude,
+                )
                 distance_km = haversine_km(
                     farmer_coordinates,
-                    (buyer.latitude, buyer.longitude),
+                    buyer_coordinates,
                 )
             except ValueError:
                 pass
@@ -64,6 +68,18 @@ def _with_buyer_distances(
             )
         )
     return tuple(measured_buyers)
+
+
+def _save_failure_message(error: Exception) -> str:
+    cause = error.__cause__ or error
+    if getattr(cause, "code", None) == "23503" and "farmer_profiles" in str(
+        cause
+    ):
+        return (
+            "Your farmer profile is missing from the database, so this "
+            "comparison cannot be saved. Please contact support."
+        )
+    return "Comparison could not be saved. Check your connection and retry."
 
 
 def _ahp_buyer_id(
@@ -1066,7 +1082,7 @@ def main(
         )
     save_eligible = (
         comparison_result is not None
-        and comparison_result.status in ("ranked", "single_buyer")
+        and comparison_result.status in ("ranked", "single_buyer", "incomplete")
         and bool(comparison_result.buyers)
     )
     empty_message = load_error or (
@@ -1082,6 +1098,9 @@ def main(
     state = {
         "view": "results",
         "buyer": initial_buyer,
+        "save_error_message": (
+            "Comparison could not be saved. Check your connection and retry."
+        ),
         "save_status": (
             "ready"
             if supabase is not None and save_eligible
@@ -1100,16 +1119,20 @@ def main(
             return "Complete to Save"
         return "Save to History"
 
+    def saved_feedback_message() -> str:
+        if comparison_result is not None and comparison_result.status == "incomplete":
+            return (
+                "Incomplete comparison saved to history. Rankings are unavailable."
+            )
+        return "Comparison saved to history."
+
     def on_save_comparison(_event: ft.ControlEvent) -> None:
         if persist_comparison():
             render()
-            screen_common.show_feedback(page, "Comparison saved to history.")
+            screen_common.show_feedback(page, saved_feedback_message())
             return
         render()
-        screen_common.show_feedback(
-            page,
-            "Comparison could not be saved. Check your connection and retry.",
-        )
+        screen_common.show_feedback(page, state["save_error_message"])
 
     def persist_comparison() -> bool:
         if state["save_status"] == "saved":
@@ -1136,6 +1159,7 @@ def main(
                 origin_latitude=latitude,
                 origin_longitude=longitude,
                 buyer_results=buyer_results,
+                comparison_status=comparison_result.status,
             )
         except Exception as error:
             cause = error.__cause__ or error
@@ -1144,6 +1168,7 @@ def main(
                 type(cause).__name__,
                 cause,
             )
+            state["save_error_message"] = _save_failure_message(error)
             state["save_status"] = "failed"
             return False
         state["save_status"] = "saved"
@@ -1329,21 +1354,25 @@ def main(
         persist_comparison()
     render()
     if state["save_status"] == "saved":
-        screen_common.show_feedback(page, "Comparison saved to history.")
+        screen_common.show_feedback(page, saved_feedback_message())
     elif state["save_status"] == "failed":
         screen_common.show_feedback(
             page,
-            "Comparison could not be saved. Check your connection and retry.",
+            (
+                "Incomplete comparison could not be saved. Check your connection and retry."
+                if comparison_result is not None
+                and comparison_result.status == "incomplete"
+                else "Comparison could not be saved. Check your connection and retry."
+            ),
         )
-    if (
-        supabase is not None
-        and load_error is None
-        and comparison_result is not None
+    elif (
+        comparison_result is not None
         and comparison_result.status == "incomplete"
+        and state["save_status"] != "saved"
     ):
         screen_common.show_feedback(
             page,
-            "This comparison is incomplete and was not saved to history.",
+            "This comparison is incomplete and could not be saved to history.",
         )
     elif supabase is not None and load_error is None and comparison_result is None:
         screen_common.show_feedback(

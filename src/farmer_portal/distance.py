@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from numbers import Real
 
 
@@ -11,11 +11,16 @@ _EARTH_RADIUS_KM = 6371.0088
 def validate_coordinates(latitude: object, longitude: object) -> tuple[float, float]:
     values = []
     for value, name in ((latitude, "latitude"), (longitude, "longitude")):
-        if isinstance(value, bool) or not isinstance(value, (Real, Decimal)):
+        if isinstance(value, bool):
             raise ValueError(f"{name} must be a finite number.")
         try:
-            number = float(value)
-        except (OverflowError, TypeError, ValueError) as error:
+            if isinstance(value, str):
+                number = float(Decimal(value.strip()))
+            elif isinstance(value, (Real, Decimal)):
+                number = float(value)
+            else:
+                raise ValueError
+        except (InvalidOperation, OverflowError, TypeError, ValueError) as error:
             raise ValueError(f"{name} must be a finite number.") from error
         if not math.isfinite(number):
             raise ValueError(f"{name} must be a finite number.")
