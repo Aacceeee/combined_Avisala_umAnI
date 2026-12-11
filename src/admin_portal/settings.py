@@ -238,7 +238,11 @@ def _detail_frame(width: float, height: float, title: str, subtitle: str,
             ft.Row(
                 spacing=12 * scale,
                 controls=[
-                    ft.Icon(ft.Icons.SETTINGS, size=32 * scale, color="#FFFFFF"),
+                    ft.Icon(
+                        ft.Icons.INFO if title == "About umAnI" else ft.Icons.SETTINGS,
+                        size=32 * scale,
+                        color="#FFFFFF",
+                    ),
                     ft.Column(
                         spacing=0,
                         controls=[
@@ -430,6 +434,6 @@ def about_screen(width: float, height: float, *, on_back, on_dashboard, on_buyer
                         font_family="Inter", weight=ft.FontWeight.W_700),
             ]),
         ],
-        panel_height=600,
+        panel_height=380,
         on_back=on_back, on_dashboard=on_dashboard, on_buyers=on_buyers, on_offers=on_offers,
     )

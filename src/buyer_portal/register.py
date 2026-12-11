@@ -28,7 +28,7 @@ def _field(label: str, key: str, hint: str, values: dict[str, str], scale: float
                 padding=ft.Padding.symmetric(horizontal=11 * scale),
                 content=ft.TextField(
                     value=values.get(key, ""), hint_text=hint, expand=True, height=40 * scale,
-                    text_size=13 * scale, color="#173D12", hint_style=ft.TextStyle(color="#888888"),
+                    text_size=13 * scale, color="#173D12", hint_style=ft.TextStyle(color="#666666"),
                     border=ft.InputBorder.NONE, content_padding=0, dense=True,
                     text_vertical_align=ft.VerticalAlignment.CENTER, password=password,
                     can_reveal_password=password, keyboard_type=keyboard_type,
@@ -93,14 +93,30 @@ def build_screen(width: float, height: float, values: dict[str, str], *, on_chan
             ft.Container(
                 height=42 * scale, bgcolor="#F7F7EF", border=ft.Border.all(scale, "#347500"),
                 border_radius=24 * scale, padding=ft.Padding.symmetric(horizontal=11 * scale),
-                content=ft.Dropdown(
-                    value=values.get("business_type") or None,
-                    options=[ft.DropdownOption(key=kind, text=kind) for kind in BUSINESS_TYPES],
-                    hint_text="Select business type...", expand=True, text_size=13 * scale,
-                    border=ft.InputBorder.NONE, content_padding=0, height=40 * scale, dense=True,
-                    offset=ft.Offset(0, 0.14),
-                    disabled=processing,
-                    on_select=lambda event: on_change("business_type", event),
+                content=ft.Container(
+                    height=40 * scale,
+                    alignment=ft.Alignment.CENTER_LEFT,
+                    content=ft.Dropdown(
+                        value=values.get("business_type") or None,
+                        options=[ft.DropdownOption(key=kind, text=kind) for kind in BUSINESS_TYPES],
+                        hint_text="Select business type...",
+                        expand=True,
+                        text_size=13 * scale,
+                        text_style=ft.TextStyle(color="#173D12", font_family="Inter"),
+                        hint_style=ft.TextStyle(
+                            color="#666666",
+                            size=13 * scale,
+                            font_family="Inter",
+                        ),
+                        color="#173D12",
+                        border=ft.InputBorder.NONE,
+                        content_padding=0,
+                        height=40 * scale,
+                        dense=True,
+                        offset=ft.Offset(0, 0.14),
+                        disabled=processing,
+                        on_select=lambda event: on_change("business_type", event),
+                    ),
                 ),
             ),
             *(

@@ -268,6 +268,234 @@ def test_standalone_settings_preview_explains_connected_logout_entrypoint() -> N
     assert "flet run src/main.py" in page.dialogs[-1].content.value
 
 
+@pytest.mark.parametrize("size", [(393, 852), (1366, 697)])
+def test_farmer_language_settings_offers_english_and_filipino(
+    size: tuple[int, int],
+) -> None:
+    page = FakePage()
+    page.width, page.height = size
+    app_settings.main(page)
+
+    language_row = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and control.on_click is not None
+        and "Language" in {
+            child.value
+            for child in _walk(control)
+            if isinstance(child, ft.Text)
+        }
+    )
+    language_row.on_click(None)
+    assert "Your selection is used in Settings." in {
+        child.value
+        for child in _walk(page.controls[0])
+        if isinstance(child, ft.Text)
+    }
+
+    filipino_option = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and control.on_click is not None
+        and any(
+            isinstance(child, ft.Text) and child.value == "Filipino"
+            for child in _walk(control)
+        )
+    )
+    filipino_option.on_click(None)
+    back_button = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and control.on_click is not None
+        and any(
+            isinstance(child, ft.Text) and child.value == "Back to Settings"
+            for child in _walk(control)
+        )
+    )
+    back_button.on_click(None)
+    settings_text = {
+        child.value
+        for child in _walk(page.controls[0])
+        if isinstance(child, ft.Text)
+    }
+    assert "Filipino" in settings_text
+    assert {"Mga Setting", "Wika", "Mga Abiso"}.issubset(settings_text)
+
+
+@pytest.mark.parametrize("size", [(393, 852), (1366, 697)])
+def test_farmer_help_support_has_practical_guidance_and_fitted_panel(
+    size: tuple[int, int],
+) -> None:
+    page = FakePage()
+    page.width, page.height = size
+    app_settings.main(page)
+    help_row = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and control.on_click is not None
+        and any(
+            isinstance(child, ft.Text) and child.value == "Help & Support"
+            for child in _walk(control)
+        )
+    )
+    help_row.on_click(None)
+
+    texts = {
+        child.value
+        for child in _walk(page.controls[0])
+        if isinstance(child, ft.Text)
+    }
+    assert {
+        "Start a comparison",
+        "Understand your results",
+        "Account and password",
+        "Location or comparison problems",
+    }.issubset(texts)
+    scale = (
+        min(size[0] / 393, size[1] / 852, 1.15)
+        if size[0] < app_settings.MOBILE_BREAKPOINT
+        else max(0.72, min(size[0] / 1366, size[1] / 900, 1.12))
+    )
+    panel = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and control.blur is not None
+        and control.height == pytest.approx(560 * scale)
+    )
+    assert panel.height == pytest.approx(560 * scale)
+
+
+@pytest.mark.parametrize("size", [(393, 852), (1366, 697)])
+def test_farmer_notifications_only_offer_green_updates_toggle(
+    size: tuple[int, int],
+) -> None:
+    page = FakePage()
+    page.width, page.height = size
+    app_settings.main(page)
+    notifications_row = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and control.on_click is not None
+        and any(
+            isinstance(child, ft.Text) and child.value == "Notifications"
+            for child in _walk(control)
+        )
+    )
+    notifications_row.on_click(None)
+
+    switches = [
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Switch)
+    ]
+    assert len(switches) == 1
+    assert switches[0].value is True
+    assert switches[0].active_color == "#347500"
+    switch_scale = (
+        min(size[0] / 393, size[1] / 852, 1.15)
+        if size[0] < app_settings.MOBILE_BREAKPOINT
+        else max(0.72, min(size[0] / 1366, size[1] / 900, 1.12))
+    )
+    panel = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and control.blur is not None
+        and control.height == pytest.approx(360 * switch_scale)
+    )
+    assert panel.height == pytest.approx(360 * switch_scale)
+
+    switches[0].on_change(SimpleNamespace(control=SimpleNamespace(value=False)))
+    updated_switch = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Switch)
+    )
+    assert updated_switch.value is False
+    assert updated_switch.active_color == "#347500"
+
+
+@pytest.mark.parametrize("size", [(393, 852), (1366, 697)])
+def test_farmer_change_password_reauthenticates_and_updates_account(
+    monkeypatch: pytest.MonkeyPatch,
+    size: tuple[int, int],
+) -> None:
+    user = SimpleNamespace(id="farmer-user-id")
+
+    class FakeAuth:
+        updated_password = None
+
+        def update_user(self, attributes):
+            self.updated_password = attributes["password"]
+            return SimpleNamespace(user=user)
+
+    supabase = SimpleNamespace(auth=FakeAuth())
+    monkeypatch.setattr(
+        app_settings,
+        "reauthenticate_current_user",
+        lambda _supabase, password: (
+            SimpleNamespace(user_id=user.id, role="farmer")
+            if password == "Current-Password-123!"
+            else pytest.fail("The current password was not forwarded for verification.")
+        ),
+    )
+
+    page = FakePage()
+    page.width, page.height = size
+    app_settings.main(page, supabase=supabase)
+    password_row = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and control.on_click is not None
+        and any(
+            isinstance(child, ft.Text) and child.value == "Change Password"
+            for child in _walk(control)
+        )
+    )
+    password_row.on_click(None)
+
+    hint_by_key = {
+        "current": "Enter current password",
+        "new": "Create a new password",
+        "confirm": "Re-enter new password",
+    }
+    for key, value in (
+        ("current", "Current-Password-123!"),
+        ("new", "New-Password-456!"),
+        ("confirm", "New-Password-456!"),
+    ):
+        field = next(
+            control
+            for control in _walk(page.controls[0])
+            if isinstance(control, ft.TextField)
+            and control.hint_text == hint_by_key[key]
+        )
+        field.on_change(SimpleNamespace(control=SimpleNamespace(value=value)))
+
+    update_button = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and control.on_click is not None
+        and "Update Password" in {
+            child.value
+            for child in _walk(control)
+            if isinstance(child, ft.Text)
+        }
+    )
+    update_button.on_click(None)
+
+    assert supabase.auth.updated_password == "New-Password-456!"
+    assert "Your password was updated." in _dialog_text(page)
+
+
 def test_harvest_screen_passes_validated_decimal_quantity() -> None:
     page = FakePage()
     received_quantities = []

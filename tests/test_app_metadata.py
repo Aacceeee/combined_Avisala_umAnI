@@ -16,7 +16,8 @@ from app_metadata import __version__
 from buyer_portal import common as buyer_common
 from buyer_portal import settings as buyer_settings
 from farmer_portal import about_umani
-from farmer_portal.about_umani import TEAM_MEMBERS, _about_content
+from farmer_portal import app_settings as farmer_settings
+from farmer_portal.about_umani import _about_content
 
 
 def _text_values(control) -> set[str]:
@@ -55,12 +56,172 @@ def test_project_metadata_requires_supported_python_and_pins_flet() -> None:
     )
 
 
-def test_about_displays_the_shared_version_and_anonymized_team() -> None:
+def test_farmer_about_uses_the_admin_about_content_pattern() -> None:
     texts = _text_values(_about_content(1.0))
 
-    assert f"Version {__version__}" in texts
-    assert all(member in texts for member in TEAM_MEMBERS)
-    assert "Team member identities are anonymized for now." in texts
+    assert {
+        "umAnI Farmer Portal",
+        f"Version {__version__}",
+        "Project Team",
+        "Team umAnI",
+        "Smarter Choices for Every Palay Harvest.",
+    }.issubset(texts)
+
+
+def test_admin_about_remains_the_reference_about_layout() -> None:
+    def callback(*_args: object) -> None:
+        return None
+
+    screen = admin_settings.about_screen(
+        1280,
+        800,
+        on_back=callback,
+        on_dashboard=callback,
+        on_buyers=callback,
+        on_offers=callback,
+    )
+    texts = _text_values(screen)
+
+    assert {
+        "umAnI Admin Portal",
+        f"Version {__version__}",
+        "Project Team",
+        "Team umAnI",
+        "Smarter Choices for Every Palay Harvest.",
+    }.issubset(texts)
+
+
+def test_farmer_desktop_settings_version_is_centered_in_panel() -> None:
+    def callback(*_args: object) -> None:
+        return None
+
+    screen = farmer_settings.desktop_screen(
+        1366,
+        900,
+        lambda _label: callback,
+        callback,
+    )
+    panel = screen.controls[1]
+    content = panel.content
+    version_container = content.controls[-1]
+    version_label = version_container.content
+    scale = farmer_settings.assistant.clamp(
+        min(1366 / 1366, 900 / 900),
+        0.72,
+        1.12,
+    )
+
+    assert content.width == pytest.approx(panel.width - 48 * scale)
+    assert version_container.width == pytest.approx(content.width)
+    assert version_container.alignment == ft.Alignment.CENTER
+    assert version_label.text_align == ft.TextAlign.CENTER
+
+
+def test_about_glass_panels_are_compact_in_mobile_and_desktop_layouts() -> None:
+    def callback(*_args: object) -> None:
+        return None
+
+    mobile_width, mobile_height = 360, 800
+    mobile_scale = min(
+        mobile_width / buyer_common.FRAME_WIDTH,
+        mobile_height / buyer_common.FRAME_HEIGHT,
+        buyer_common.MAX_SCALE,
+    )
+    admin_mobile = admin_settings.about_screen(
+        mobile_width,
+        mobile_height,
+        on_back=callback,
+        on_dashboard=callback,
+        on_buyers=callback,
+        on_offers=callback,
+    )
+    buyer_mobile = buyer_settings.about_mobile_screen(
+        mobile_scale,
+        on_back=callback,
+        on_dashboard=callback,
+        on_offers=callback,
+        on_profile=callback,
+        on_settings=callback,
+    )
+    farmer_mobile = about_umani.mobile_screen(
+        mobile_scale,
+        on_back=callback,
+        on_home=callback,
+    )
+    for screen, top in (
+        (admin_mobile, 160),
+        (buyer_mobile, 190),
+        (farmer_mobile, 166),
+    ):
+        assert any(
+            isinstance(control, ft.Container)
+            and control.width == pytest.approx(363 * mobile_scale)
+            and control.top == pytest.approx(top * mobile_scale)
+            and control.height == pytest.approx(380 * mobile_scale)
+            for control in _walk_controls(screen)
+        )
+
+    desktop_width, desktop_height = 1280, 800
+    desktop_scale = buyer_common.clamp(
+        min(desktop_width / 1366, desktop_height / 900),
+        0.72,
+        1.12,
+    )
+    buyer_desktop = buyer_settings.about_desktop_screen(
+        desktop_width,
+        desktop_height,
+        on_back=callback,
+        on_dashboard=callback,
+        on_offers=callback,
+        on_profile=callback,
+        on_settings=callback,
+    )
+    farmer_desktop = about_umani.desktop_screen(
+        desktop_width,
+        desktop_height,
+        on_back=callback,
+        on_home=callback,
+    )
+    admin_desktop = admin_settings.about_screen(
+        desktop_width,
+        desktop_height,
+        on_back=callback,
+        on_dashboard=callback,
+        on_buyers=callback,
+        on_offers=callback,
+    )
+    expected_panel_width = min(
+        desktop_width - 2 * max(30, min(desktop_width * 0.05, 84))
+        - 40 * desktop_scale,
+        760 * desktop_scale,
+    )
+    admin_panel = next(
+        control
+        for control in _walk_controls(admin_desktop)
+        if isinstance(control, ft.Container)
+        and control.width == pytest.approx(expected_panel_width)
+        and control.top == pytest.approx(112 * desktop_scale)
+    )
+    for panel in (
+        admin_panel,
+        buyer_desktop.controls[1],
+        farmer_desktop.controls[1],
+    ):
+        assert panel.width == pytest.approx(expected_panel_width)
+        assert panel.top == pytest.approx(112 * desktop_scale)
+        assert panel.height is None
+
+    assert (
+        buyer_settings._about_content(
+            desktop_scale, lambda _event: None, desktop=True
+        ).horizontal_alignment
+        == ft.CrossAxisAlignment.STRETCH
+    )
+    assert (
+        about_umani._about_content(desktop_scale, expand=False).horizontal_alignment
+        == ft.CrossAxisAlignment.STRETCH
+    )
+    assert "Buyer Portal - Palay Purchasing" not in _text_values(buyer_desktop)
 
 
 @pytest.mark.parametrize("size", [(360, 800), (1280, 800)])
@@ -137,4 +298,6 @@ def test_about_views_fit_target_phone_and_desktop_sizes(
         texts = _text_values(screen)
         assert portal_name in texts
         assert f"Version {__version__}" in texts
+        assert "Project Team" in texts
         assert "Team umAnI" in texts
+        assert "Smarter Choices for Every Palay Harvest." in texts

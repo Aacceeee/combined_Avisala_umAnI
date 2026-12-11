@@ -8,11 +8,6 @@ from buyer_portal import common
 
 
 TEAM_NAME = "Team umAnI"
-TEAM_MEMBERS = (
-    ("Member 1", "BS Information Technology", "Section A", "member1@example.com"),
-    ("Member 2", "BS Information Technology", "Section A", "member2@example.com"),
-    ("Member 3", "BS Information Technology", "Section A", "member3@example.com"),
-)
 
 
 def _row(
@@ -363,7 +358,6 @@ def desktop_screen(
         on_offers=on_offers,
         on_profile=on_profile,
         on_settings=on_settings,
-        width=width,
     )
     panel_width = min(content_width, 850 * scale)
     header_height = (138 if width < 1000 else 102) * scale
@@ -427,61 +421,23 @@ def _about_back_button(
 def _about_content(
     scale: float,
     on_back: Callable[[ft.ControlEvent], None],
+    *,
+    desktop: bool = False,
 ) -> ft.Column:
-    team_rows: list[ft.Control] = [
-        ft.Text(
-            TEAM_NAME,
-            size=16 * scale,
-            color="#103B13",
-            font_family="Inter",
-            weight=ft.FontWeight.W_700,
-        ),
-    ]
-    for name, program, section, email in TEAM_MEMBERS:
-        team_rows.extend(
-            [
-                ft.Divider(height=1 * scale, color="#BDBDBD"),
-                ft.Column(
-                    spacing=3 * scale,
-                    controls=[
-                        ft.Text(
-                            name,
-                            size=14 * scale,
-                            color="#103B13",
-                            font_family="Inter",
-                            weight=ft.FontWeight.W_700,
-                        ),
-                        ft.Text(
-                            f"{program} - {section}",
-                            size=12 * scale,
-                            color="#454545",
-                            font_family="Inter",
-                        ),
-                        ft.Text(
-                            email,
-                            size=12 * scale,
-                            color="#454545",
-                            font_family="Inter",
-                            selectable=True,
-                        ),
-                    ],
-                ),
-            ]
-        )
-
     return ft.Column(
-        expand=True,
+        expand=not desktop,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         spacing=12 * scale,
-        scroll=ft.ScrollMode.AUTO,
+        scroll=ft.ScrollMode.AUTO if not desktop else None,
         controls=[
-            _about_back_button(scale, on_back),
+            *([] if desktop else [_about_back_button(scale, on_back)]),
             ft.Row(
                 spacing=10 * scale,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 controls=[
                     ft.Icon(
                         ft.Icons.INFO,
-                        size=27 * scale,
+                        size=32 * scale,
                         color="#FFFFFF",
                     ),
                     ft.Column(
@@ -489,14 +445,14 @@ def _about_content(
                         controls=[
                             ft.Text(
                                 "About umAnI",
-                                size=21 * scale,
+                                size=23 * scale,
                                 color="#FFFFFF",
                                 font_family="Inter",
                                 weight=ft.FontWeight.W_800,
                             ),
                             ft.Text(
-                                "Application information and version.",
-                                size=11 * scale,
+                                "Application information and version",
+                                size=12 * scale,
                                 color="#FFFFFF",
                                 font_family="Inter",
                             ),
@@ -505,44 +461,45 @@ def _about_content(
                 ],
             ),
             ft.Container(
-                padding=14 * scale,
-                bgcolor="#D9D9D9",
-                border_radius=24 * scale,
-                shadow=common.shadow(scale, blur=5),
+                padding=16 * scale,
+                bgcolor="#E5E5E5",
+                border_radius=22 * scale,
+                shadow=common.shadow(scale, blur=4, offset_y=3),
                 content=ft.Column(
-                    spacing=8 * scale,
+                    spacing=10 * scale,
                     controls=[
-                        ft.Text(
-                            "umAnI Buyer Portal",
-                            size=16 * scale,
-                            color="#092F10",
-                            font_family="Inter",
-                            weight=ft.FontWeight.W_700,
-                        ),
-                        ft.Text(
-                            f"Version {APP_VERSION}",
-                            size=12 * scale,
-                            color="#454545",
-                            font_family="Inter",
-                        ),
-                        ft.Divider(height=1 * scale, color="#BDBDBD"),
-                        ft.Text(
-                            "Project Team",
-                            size=14 * scale,
-                            color="#092F10",
-                            font_family="Inter",
-                            weight=ft.FontWeight.W_700,
-                        ),
-                        ft.Text(
-                            "Team umAnI",
-                            size=12 * scale,
-                            color="#454545",
-                            font_family="Inter",
+                        ft.Row(
+                            spacing=12 * scale,
+                            controls=[
+                                ft.Icon(
+                                    ft.Icons.INFO,
+                                    size=32 * scale,
+                                    color="#347500",
+                                ),
+                                ft.Column(
+                                    spacing=2 * scale,
+                                    controls=[
+                                        ft.Text(
+                                            "umAnI Buyer Portal",
+                                            size=17 * scale,
+                                            color="#103B13",
+                                            font_family="Inter",
+                                            weight=ft.FontWeight.W_700,
+                                        ),
+                                        ft.Text(
+                                            f"Version {APP_VERSION}",
+                                            size=13 * scale,
+                                            color="#454545",
+                                            font_family="Inter",
+                                        ),
+                                    ],
+                                ),
+                            ],
                         ),
                         ft.Divider(height=1 * scale, color="#BDBDBD"),
                         ft.Text(
                             "Smarter Choices for Every Palay Harvest.",
-                            size=12 * scale,
+                            size=13 * scale,
                             color="#173D12",
                             font_family="Inter",
                             italic=True,
@@ -558,17 +515,22 @@ def _about_content(
                 weight=ft.FontWeight.W_600,
             ),
             ft.Container(
-                padding=14 * scale,
-                bgcolor="#D9D9D9",
-                border_radius=24 * scale,
-                shadow=common.shadow(scale, blur=5),
-                content=ft.Column(spacing=8 * scale, controls=team_rows),
-            ),
-            ft.Text(
-                "Sample team details - replace these placeholders with your team's information.",
-                size=10 * scale,
-                color="#FFFFFF",
-                font_family="Inter",
+                padding=16 * scale,
+                bgcolor="#E5E5E5",
+                border_radius=22 * scale,
+                shadow=common.shadow(scale, blur=4, offset_y=3),
+                content=ft.Column(
+                    spacing=10 * scale,
+                    controls=[
+                        ft.Text(
+                            TEAM_NAME,
+                            size=16 * scale,
+                            color="#103B13",
+                            font_family="Inter",
+                            weight=ft.FontWeight.W_700,
+                        )
+                    ],
+                ),
             ),
         ],
     )
@@ -593,7 +555,7 @@ def about_mobile_screen(
                 left=15 * scale,
                 top=190 * scale,
                 width=363 * scale,
-                height=560 * scale,
+                height=380 * scale,
                 bgcolor="#4D0A0C07",
                 border=ft.Border.all(scale, "#1CFFFFFF"),
                 border_radius=36 * scale,
@@ -632,20 +594,16 @@ def about_desktop_screen(
     scale = common.clamp(min(width / 1366, height / 900), 0.72, 1.12)
     side_margin = common.clamp(width * 0.05, 28, 84)
     content_width = width - 2 * side_margin
-    header = common.buyer_desktop_header(
+    header = common.buyer_desktop_navigation(
         scale,
         active="Settings",
         on_dashboard=on_dashboard,
         on_offers=on_offers,
         on_profile=on_profile,
         on_settings=on_settings,
-        width=width,
     )
-    header_height = (138 if width < 1000 else 102) * scale
-    panel_top = 20 * scale + header_height + 18 * scale
-    panel_width = min(content_width, 850 * scale)
-    available_height = max(0, height - panel_top - 18 * scale)
-    panel_height = min(600 * scale, available_height)
+    panel_top = 112 * scale
+    panel_width = min(content_width - 40 * scale, 760 * scale)
     return ft.Stack(
         width=width,
         height=height,
@@ -655,21 +613,26 @@ def about_desktop_screen(
                 left=side_margin,
                 top=20 * scale,
                 width=content_width,
+                alignment=ft.Alignment.CENTER_RIGHT,
                 content=header,
             ),
             ft.Container(
                 left=(width - panel_width) / 2,
                 top=panel_top,
                 width=panel_width,
-                height=panel_height,
                 bgcolor="#4D0A0C07",
                 border=ft.Border.all(scale, "#1CFFFFFF"),
-                border_radius=36 * scale,
-                blur=ft.Blur(12.5 * scale, 12.5 * scale),
+                border_radius=40 * scale,
+                blur=ft.Blur(13 * scale, 13 * scale),
                 clip_behavior=ft.ClipBehavior.HARD_EDGE,
-                shadow=common.shadow(scale),
-                padding=20 * scale,
-                content=_about_content(scale, on_back),
+                shadow=common.shadow(scale, blur=10, offset_y=7),
+                padding=22 * scale,
+                content=_about_content(scale, on_back, desktop=True),
+            ),
+            ft.Container(
+                left=14 * scale,
+                top=62 * scale,
+                content=_about_back_button(scale, on_back),
             ),
         ],
     )
@@ -687,6 +650,7 @@ def _detail_screen(
     on_offers: Callable[[ft.ControlEvent], None],
     on_profile: Callable[[ft.ControlEvent], None],
     on_settings: Callable[[ft.ControlEvent], None],
+    panel_height: float = 570,
 ) -> ft.Stack:
     if width < common.MOBILE_BREAKPOINT:
         scale = min(
@@ -698,7 +662,7 @@ def _detail_screen(
             left=15 * scale,
             top=190 * scale,
             width=363 * scale,
-            height=560 * scale,
+            height=panel_height * scale,
             bgcolor="#4D0A0C07",
             border=ft.Border.all(scale, "#1CFFFFFF"),
             border_radius=36 * scale,
@@ -778,7 +742,10 @@ def _detail_screen(
     header_height = (138 if width < 1000 else 102) * scale
     panel_top = 20 * scale + header_height + 18 * scale
     panel_width = min(content_width, 850 * scale)
-    panel_height = min(570 * scale, max(0, height - panel_top - 18 * scale))
+    panel_height = min(
+        panel_height * scale,
+        max(0, height - panel_top - 18 * scale),
+    )
     panel = ft.Container(
         left=(width - panel_width) / 2,
         top=panel_top,
@@ -844,11 +811,15 @@ def _detail_screen(
 
 def _detail_card(scale: float, content: list[ft.Control]) -> ft.Container:
     return ft.Container(
-        padding=14 * scale,
-        bgcolor="#D9D9D9",
-        border_radius=24 * scale,
+        padding=16 * scale,
+        bgcolor="#E5E5E5",
+        border_radius=22 * scale,
         shadow=common.shadow(scale, blur=5),
-        content=ft.Column(spacing=8 * scale, controls=content),
+        content=ft.Column(
+            spacing=8 * scale,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            controls=content,
+        ),
     )
 
 
@@ -921,6 +892,7 @@ def language_screen(
         on_offers=on_offers,
         on_profile=on_profile,
         on_settings=on_settings,
+        panel_height=350,
     )
 
 
@@ -1015,6 +987,7 @@ def notifications_screen(
         on_offers=on_offers,
         on_profile=on_profile,
         on_settings=on_settings,
+        panel_height=360,
     )
 
 
@@ -1041,24 +1014,49 @@ def change_password_screen(
         else common.clamp(min(width / 1366, height / 900), 0.72, 1.12)
     )
 
+    compact = width < common.MOBILE_BREAKPOINT
+    field_width = (300 if compact else 420) * scale
+
     def field(
         label: str,
         value: str,
         hint: str,
         on_change: Callable[[ft.ControlEvent], None],
-    ) -> ft.TextField:
-        return ft.TextField(
-            label=label,
-            value=value,
-            hint_text=hint,
-            password=True,
-            can_reveal_password=True,
-            text_size=13 * scale,
-            color="#000000",
-            label_style=ft.TextStyle(color="#000000"),
-            hint_style=ft.TextStyle(color="#000000"),
-            border_color="#347500",
-            focused_border_color="#245B15",
+    ) -> ft.Column:
+        return ft.Column(
+            width=field_width,
+            spacing=4 * scale,
+            controls=[
+                ft.Text(
+                    label,
+                    size=12 * scale,
+                    color="#173D12",
+                    font_family="Inter",
+                    weight=ft.FontWeight.W_600,
+                ),
+                ft.Container(
+                    height=42 * scale,
+                    bgcolor="#F7F7EF",
+                    border=ft.Border.all(scale, "#347500"),
+                    border_radius=24 * scale,
+                    padding=ft.Padding.symmetric(horizontal=11 * scale),
+                    content=ft.TextField(
+                        value=value,
+                        hint_text=hint,
+                        expand=True,
+                        password=True,
+                        can_reveal_password=True,
+                        text_size=13 * scale,
+                        color="#173D12",
+                        hint_style=ft.TextStyle(color="#888888"),
+                        border=ft.InputBorder.NONE,
+                        content_padding=0,
+                        dense=True,
+                        text_vertical_align=ft.VerticalAlignment.CENTER,
+                        on_change=on_change,
+                    ),
+                ),
+            ],
         )
 
     fields = [
@@ -1081,9 +1079,6 @@ def change_password_screen(
             on_confirm_change,
         ),
     ]
-    fields[0].on_change = on_current_change
-    fields[1].on_change = on_new_change
-    fields[2].on_change = on_confirm_change
     return _detail_screen(
         width,
         height,
@@ -1095,33 +1090,35 @@ def change_password_screen(
                 [
                     *fields,
                     ft.Container(
+                        height=42 * scale,
+                        bgcolor="#245B15",
+                        border_radius=24 * scale,
                         alignment=ft.Alignment.CENTER,
-                        padding=ft.Padding.symmetric(vertical=4 * scale),
-                        content=ft.Container(
-                            width=210 * scale,
-                            height=42 * scale,
-                            bgcolor="#245B15",
-                            border_radius=24 * scale,
-                            alignment=ft.Alignment.CENTER,
-                            shadow=common.shadow(scale),
-                            on_click=on_submit,
-                            content=ft.Text(
-                                "Update Password",
-                                size=14 * scale,
-                                color="#FFFFFF",
-                                font_family="Inter",
-                                weight=ft.FontWeight.W_700,
-                            ),
+                        shadow=common.shadow(scale),
+                        on_click=on_submit,
+                        content=ft.Text(
+                            "Update Password",
+                            size=14 * scale,
+                            color="#FFFFFF",
+                            font_family="Inter",
+                            weight=ft.FontWeight.W_700,
                         ),
                     ),
                 ],
-            )
+            ),
+            ft.Text(
+                "Password updates require a connected authentication service.",
+                size=11 * scale,
+                color="#FFFFFF",
+                font_family="Inter",
+            ),
         ],
         on_back=on_back,
         on_dashboard=on_dashboard,
         on_offers=on_offers,
         on_profile=on_profile,
         on_settings=on_settings,
+        panel_height=460,
     )
 
 
