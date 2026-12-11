@@ -1081,7 +1081,8 @@ def main(
             from farmer_portal import app_settings
             app_settings.main(page, on_home=lambda: return_to_farmer_dashboard(),
                               on_logout=return_to_shared_login,
-                              on_about=lambda _event: launch_farmer_screen("about_umani"))
+                              on_about=lambda _event: launch_farmer_screen("about_umani"),
+                              supabase=state["farmer_supabase"])
         elif screen_name == "about_umani":
             from farmer_portal import about_umani
             about_umani.main(

@@ -9,48 +9,14 @@ from . import buyer_screen_common as screen_common
 
 
 TEAM_NAME = "Team umAnI"
-TEAM_MEMBERS = ("Team Member 1", "Team Member 2", "Team Member 3")
 
 
-def _about_content(scale: float) -> ft.Column:
-    members: list[ft.Control] = [
-        ft.Text(
-            TEAM_NAME,
-            size=16 * scale,
-            color="#092F10",
-            font_family="Inter",
-            weight=ft.FontWeight.W_700,
-        )
-    ]
-    for name in TEAM_MEMBERS:
-        members.extend(
-            [
-                ft.Divider(height=1 * scale, color="#BDBDBD"),
-                ft.Column(
-                    spacing=3 * scale,
-                    controls=[
-                        ft.Text(
-                            name,
-                            size=14 * scale,
-                            color="#092F10",
-                            font_family="Inter",
-                            weight=ft.FontWeight.W_700,
-                        ),
-                        ft.Text(
-                            "Team member",
-                            size=12 * scale,
-                            color="#454545",
-                            font_family="Inter",
-                        ),
-                    ],
-                ),
-            ]
-        )
-
+def _about_content(scale: float, *, expand: bool = True) -> ft.Column:
     return ft.Column(
-        expand=True,
+        expand=expand,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         spacing=10 * scale,
-        scroll=ft.ScrollMode.AUTO,
+        scroll=ft.ScrollMode.AUTO if expand else None,
         controls=[
             ft.Row(
                 spacing=12 * scale,
@@ -58,7 +24,7 @@ def _about_content(scale: float) -> ft.Column:
                 controls=[
                     ft.Icon(
                         ft.Icons.INFO,
-                        size=28 * scale,
+                        size=32 * scale,
                         color="#FFFFFF",
                     ),
                     ft.Column(
@@ -66,7 +32,7 @@ def _about_content(scale: float) -> ft.Column:
                         controls=[
                             ft.Text(
                                 "About umAnI",
-                                size=22 * scale,
+                                size=23 * scale,
                                 color="#FFFFFF",
                                 font_family="Inter",
                                 weight=ft.FontWeight.W_800,
@@ -82,30 +48,45 @@ def _about_content(scale: float) -> ft.Column:
                 ],
             ),
             ft.Container(
-                padding=14 * scale,
-                bgcolor="#D9D9D9",
-                border_radius=24 * scale,
+                padding=16 * scale,
+                bgcolor="#E5E5E5",
+                border_radius=22 * scale,
                 shadow=assistant.shadow(scale, blur=4, offset_y=3),
                 content=ft.Column(
-                    spacing=8 * scale,
+                    spacing=10 * scale,
                     controls=[
-                        ft.Text(
-                            "umAnI Farmer Portal",
-                            size=16 * scale,
-                            color="#092F10",
-                            font_family="Inter",
-                            weight=ft.FontWeight.W_700,
-                        ),
-                        ft.Text(
-                            f"Version {APP_VERSION}",
-                            size=12 * scale,
-                            color="#454545",
-                            font_family="Inter",
+                        ft.Row(
+                            spacing=12 * scale,
+                            controls=[
+                                ft.Icon(
+                                    ft.Icons.INFO,
+                                    size=32 * scale,
+                                    color="#347500",
+                                ),
+                                ft.Column(
+                                    spacing=2 * scale,
+                                    controls=[
+                                        ft.Text(
+                                            "umAnI Farmer Portal",
+                                            size=17 * scale,
+                                            color="#103B13",
+                                            font_family="Inter",
+                                            weight=ft.FontWeight.W_700,
+                                        ),
+                                        ft.Text(
+                                            f"Version {APP_VERSION}",
+                                            size=13 * scale,
+                                            color="#454545",
+                                            font_family="Inter",
+                                        ),
+                                    ],
+                                ),
+                            ],
                         ),
                         ft.Divider(height=1 * scale, color="#BDBDBD"),
                         ft.Text(
                             "Smarter Choices for Every Palay Harvest.",
-                            size=12 * scale,
+                            size=13 * scale,
                             color="#173D12",
                             font_family="Inter",
                             italic=True,
@@ -121,18 +102,22 @@ def _about_content(scale: float) -> ft.Column:
                 weight=ft.FontWeight.W_600,
             ),
             ft.Container(
-                padding=14 * scale,
-                bgcolor="#D9D9D9",
-                border_radius=24 * scale,
+                padding=16 * scale,
+                bgcolor="#E5E5E5",
+                border_radius=22 * scale,
                 shadow=assistant.shadow(scale, blur=4, offset_y=3),
-                content=ft.Column(spacing=8 * scale, controls=members),
-            ),
-            ft.Text(
-                "Team member identities are anonymized for now.",
-                size=10 * scale,
-                color="#FFFFFF",
-                font_family="Inter",
-                italic=True,
+                content=ft.Column(
+                    spacing=10 * scale,
+                    controls=[
+                        ft.Text(
+                            TEAM_NAME,
+                            size=16 * scale,
+                            color="#103B13",
+                            font_family="Inter",
+                            weight=ft.FontWeight.W_700,
+                        )
+                    ],
+                ),
             ),
         ],
     )
@@ -177,7 +162,7 @@ def mobile_screen(
                 left=15 * scale,
                 top=166 * scale,
                 width=363 * scale,
-                height=590 * scale,
+                height=380 * scale,
                 bgcolor="#4D0A0C07",
                 border=ft.Border.all(
                     scale,
@@ -218,7 +203,7 @@ def desktop_screen(
     on_home: Callable[[ft.ControlEvent], None],
 ) -> ft.Stack:
     scale = assistant.clamp(min(width / 1366, height / 900), 0.72, 1.12)
-    side_margin = assistant.clamp(width * 0.05, 28, 84)
+    side_margin = assistant.clamp(width * 0.05, 30, 84)
     content_width = width - 2 * side_margin
     header = assistant.desktop_header(
         scale,
@@ -228,13 +213,8 @@ def desktop_screen(
         on_settings=on_back,
         width=width,
     )
-    header_height = (138 if width < 1000 else 78) * scale
-    panel_width = min(content_width, 1040 * scale)
-    panel_top = 20 * scale + header_height + 20 * scale
-    panel_height = min(
-        680 * scale,
-        max(240 * scale, height - panel_top - 16 * scale),
-    )
+    panel_width = min(content_width - 40 * scale, 760 * scale)
+    panel_top = 112 * scale
     return ft.Stack(
         width=width,
         height=height,
@@ -250,18 +230,16 @@ def desktop_screen(
                 left=(width - panel_width) / 2,
                 top=panel_top,
                 width=panel_width,
-                height=panel_height,
                 bgcolor="#4D0A0C07",
                 border=ft.Border.all(
                     scale,
-                    ft.Colors.with_opacity(0.14, "#FFFFFF"),
+                    ft.Colors.with_opacity(0.15, "#FFFFFF"),
                 ),
-                border_radius=36 * scale,
-                blur=ft.Blur(18 * scale, 18 * scale),
-                clip_behavior=ft.ClipBehavior.HARD_EDGE,
-                shadow=assistant.shadow(scale, blur=18, offset_y=8),
-                padding=24 * scale,
-                content=_about_content(scale),
+                border_radius=40 * scale,
+                blur=ft.Blur(13 * scale, 13 * scale),
+                shadow=assistant.shadow(scale, blur=10, offset_y=7),
+                padding=22 * scale,
+                content=_about_content(scale, expand=False),
             ),
         ],
     )

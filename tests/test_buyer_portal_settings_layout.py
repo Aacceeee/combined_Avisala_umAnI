@@ -80,6 +80,59 @@ def test_desktop_settings_panel_fits_content_below_taller_header() -> None:
     }.issubset(_texts(panel))
 
 
+@pytest.mark.parametrize("size", [(393, 852), (1366, 697)])
+def test_language_and_notification_detail_panels_fit_their_content(
+    size: tuple[int, int],
+) -> None:
+    width, height = size
+    callback = _callback
+    common_args = {
+        "on_back": callback,
+        "on_dashboard": callback,
+        "on_offers": callback,
+        "on_profile": callback,
+        "on_settings": callback,
+    }
+    screens = (
+        (
+            settings.language_screen(
+                width,
+                height,
+                language="English",
+                on_select=lambda _language: callback,
+                **common_args,
+            ),
+            350,
+        ),
+        (
+            settings.notifications_screen(
+                width,
+                height,
+                offer_updates=True,
+                account_updates=True,
+                on_offer_updates=callback,
+                on_account_updates=callback,
+                **common_args,
+            ),
+            360,
+        ),
+    )
+    scale = (
+        min(width / common.FRAME_WIDTH, height / common.FRAME_HEIGHT, common.MAX_SCALE)
+        if width < common.MOBILE_BREAKPOINT
+        else common.clamp(min(width / 1366, height / 900), 0.72, 1.12)
+    )
+    for screen, expected_height in screens:
+        panel = next(
+            control
+            for control in _walk(screen)
+            if isinstance(control, ft.Container)
+            and control.blur is not None
+            and control.height == pytest.approx(expected_height * scale)
+        )
+        assert panel.height < 560 * scale
+
+
 def test_settings_version_label_centers_across_available_width() -> None:
     content = settings._content(1, _callback, lambda _label: _callback)
     version = next(
@@ -92,21 +145,19 @@ def test_settings_version_label_centers_across_available_width() -> None:
     assert version.text_align == ft.TextAlign.CENTER
 
 
-def test_buyer_about_screen_includes_project_team_details() -> None:
+def test_buyer_about_screen_matches_admin_about_content() -> None:
     content = settings._about_content(1, _callback)
     expected = {
         "Project Team",
         "Team umAnI",
-        "Member 1",
-        "Member 2",
-        "Member 3",
-        "member1@example.com",
-        "member2@example.com",
-        "member3@example.com",
+        "umAnI Buyer Portal",
+        "Version 1.0.0",
+        "Smarter Choices for Every Palay Harvest.",
     }
 
     assert expected.issubset(_texts(content))
     assert content.scroll == ft.ScrollMode.AUTO
+    assert not any("example.com" in value for value in _texts(content))
 
 
 def test_about_umani_row_invokes_its_preview_callback() -> None:
@@ -332,24 +383,31 @@ def test_change_password_is_unavailable_for_preview_accounts(
     password_fields = [
         control for control in _walk(root) if isinstance(control, ft.TextField)
     ]
-    assert [field.label for field in password_fields] == [
+    assert {
         "Current Password",
         "New Password",
         "Confirm New Password",
+    }.issubset(_texts(root))
+    assert [field.hint_text for field in password_fields] == [
+        "Enter your current password",
+        "Enter a new password",
+        "Re-enter your new password",
     ]
-    assert all(field.color == "#000000" for field in password_fields)
-    assert all(
-        field.label_style.color == "#000000"
-        and field.hint_style.color == "#000000"
-        for field in password_fields
-    )
+    assert all(field.color == "#173D12" for field in password_fields)
+    assert all(field.hint_style.color == "#888888" for field in password_fields)
     assert "Update Password" in _texts(root)
 
     def set_password(label: str, value: str) -> None:
+        hint_by_label = {
+            "Current Password": "Enter your current password",
+            "New Password": "Enter a new password",
+            "Confirm New Password": "Re-enter your new password",
+        }
         field = next(
             control
             for control in _walk(root)
-            if isinstance(control, ft.TextField) and control.label == label
+            if isinstance(control, ft.TextField)
+            and control.hint_text == hint_by_label[label]
         )
         field.on_change(SimpleNamespace(control=SimpleNamespace(value=value)))
 
@@ -424,10 +482,16 @@ def test_change_password_updates_authenticated_supabase_account() -> None:
         "Confirm New Password": "New-Password-123",
     }
     for label, value in values.items():
+        hint_by_label = {
+            "Current Password": "Enter your current password",
+            "New Password": "Enter a new password",
+            "Confirm New Password": "Re-enter your new password",
+        }
         field = next(
             control
             for control in _walk(root)
-            if isinstance(control, ft.TextField) and control.label == label
+            if isinstance(control, ft.TextField)
+            and control.hint_text == hint_by_label[label]
         )
         field.on_change(SimpleNamespace(control=SimpleNamespace(value=value)))
     submit_button = next(
