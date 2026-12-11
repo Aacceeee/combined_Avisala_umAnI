@@ -13,8 +13,7 @@ import flet as ft
 import pytest
 from supabase_functions.errors import FunctionsHttpError
 
-import account_preview
-import offer_preview
+from farmer_portal import account_preview, offer_preview
 from admin_portal import (
     buyer_details,
     buyers,

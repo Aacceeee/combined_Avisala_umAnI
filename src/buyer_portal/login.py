@@ -566,7 +566,7 @@ def main(
     from buyer_portal import dashboard as buyer_dashboard
     from buyer_portal import manage_offer, profile as buyer_profile
     from buyer_portal import settings as buyer_settings
-    import offer_preview
+    from farmer_portal import offer_preview
 
     common.configure_page(
         page,

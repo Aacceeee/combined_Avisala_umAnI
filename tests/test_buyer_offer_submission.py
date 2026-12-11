@@ -11,7 +11,7 @@ sys.path.insert(
 import flet as ft
 import pytest
 
-import offer_preview
+from farmer_portal import offer_preview
 from buyer_portal import common, dashboard, login, manage_offer
 
 
