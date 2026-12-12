@@ -384,8 +384,8 @@ def validate_registration(
         "full_name": "Full name",
         "email": "Email address",
         "username": "Username",
-        "password": "Password",
-        "confirm_password": "Confirm password",
+        "password": "Password",  # nosec B105
+        "confirm_password": "Confirm password",  # nosec B105
         "business_name": "Business name",
         "business_type": "Business type",
         "address": "Address / location",

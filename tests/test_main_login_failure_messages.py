@@ -501,6 +501,63 @@ def test_farmer_signup_sends_required_auth_metadata(
     assert "confirm your account" in notice_text
 
 
+def test_auditor_registration_creates_a_pending_request_without_a_role(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from farmer_portal import account_preview
+
+    monkeypatch.setattr(account_preview, "find_account", lambda _identifier: False)
+    signup_payloads = []
+    supabase = SimpleNamespace(
+        auth=SimpleNamespace(
+            sign_up=lambda payload: (
+                signup_payloads.append(payload)
+                or SimpleNamespace(
+                    user=SimpleNamespace(identities=[SimpleNamespace()]),
+                    session=None,
+                )
+            )
+        )
+    )
+    monkeypatch.setattr(supabase_client, "get_supabase_client", lambda: supabase)
+
+    page = FakePage()
+    main.main(page, start_view="auditor_registration")
+    values = {
+        "Enter your full name": "Alex Auditor",
+        "Enter your email address": "auditor@example.com",
+        "Choose a username": "alexauditor",
+        "Create a password": "StrongPassword123!",
+        "Re-enter your password": "StrongPassword123!",
+    }
+    for control in _walk(page.controls[0]):
+        if isinstance(control, ft.TextField) and control.hint_text in values:
+            control.value = values[control.hint_text]
+            control.on_change(SimpleNamespace(control=control))
+    submit = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and getattr(control, "on_click", None) is not None
+        and getattr(control.on_click, "__name__", "") == "on_register_auditor"
+    )
+
+    submit.on_click(None)
+
+    assert signup_payloads[0]["options"]["data"] == {
+        "role": "auditor_request",
+        "username": "alexauditor",
+        "full_name": "Alex Auditor",
+    }
+    [notice] = page.overlay
+    notice_text = " ".join(
+        control.value
+        for control in _walk(notice)
+        if isinstance(control, ft.Text)
+    )
+    assert "until an Admin approves" in notice_text
+
+
 def test_farmer_signup_failure_is_logged(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -548,6 +605,7 @@ def test_farmer_signup_failure_is_logged(
 def test_inactive_buyer_profile_uses_generic_login_failure_message(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("UMANI_CONTACT_PROTECTION_ENABLED", "false")
     supabase = FakeSupabase()
     monkeypatch.setattr(
         password_recovery,
@@ -576,7 +634,16 @@ def test_inactive_buyer_profile_uses_generic_login_failure_message(
         for control in _walk(sign_in_wrapper)
         if getattr(control, "on_click", None) is not None
     )
+    for control in _walk(page.controls[0]):
+        if isinstance(control, ft.TextField):
+            if control.hint_text == "Email address":
+                control.value = "buyer@example.com"
+                control.on_change(SimpleNamespace(control=control))
+            elif control.hint_text == "Password":
+                control.value = "test-password"
+                control.on_change(SimpleNamespace(control=control))
     sign_in_button.on_click(None)
+    page.run_pending_tasks()
 
     visible_messages = {
         control.value
@@ -587,12 +654,137 @@ def test_inactive_buyer_profile_uses_generic_login_failure_message(
     assert supabase.signed_out
 
 
+def test_login_shows_lockout_feedback_and_ignores_duplicate_clicks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = []
+
+    def reject_locked_login(*_args):
+        calls.append(True)
+        raise authentication.AuthenticationError(
+            authentication.LOGIN_LOCKOUT_MESSAGE
+        )
+
+    monkeypatch.setattr(
+        password_recovery,
+        "start_application_recovery_server",
+        lambda _client_factory: None,
+    )
+    monkeypatch.setattr(supabase_client, "get_supabase_client", lambda: FakeSupabase())
+    monkeypatch.setattr(authentication, "authenticate_user", reject_locked_login)
+
+    page = FakePage()
+    main.main(page, start_view="login")
+    for control in _walk(page.controls[0]):
+        if isinstance(control, ft.TextField):
+            if control.hint_text == "Email address":
+                control.value = "buyer@example.com"
+                control.on_change(SimpleNamespace(control=control))
+            elif control.hint_text == "Password":
+                control.value = "test-password"
+                control.on_change(SimpleNamespace(control=control))
+
+    sign_in_wrapper = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container) and control.top == 529
+    )
+    sign_in_button = next(
+        control
+        for control in _walk(sign_in_wrapper)
+        if getattr(control, "on_click", None) is not None
+    )
+    sign_in_button.on_click(None)
+
+    visible_messages = {
+        control.value
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Text)
+    }
+    assert "Checking your sign-in..." in visible_messages
+    assert "Signing in..." in visible_messages
+
+    sign_in_button.on_click(None)
+    page.run_pending_tasks()
+
+    visible_messages = {
+        control.value
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Text)
+    }
+    assert calls == [True]
+    assert authentication.LOGIN_LOCKOUT_MESSAGE in visible_messages
+    assert "15 minutes" in authentication.LOGIN_LOCKOUT_MESSAGE
+
+
+def test_login_validates_missing_email_or_password_before_network_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = []
+    monkeypatch.setattr(
+        password_recovery,
+        "start_application_recovery_server",
+        lambda _client_factory: None,
+    )
+    monkeypatch.setattr(
+        authentication,
+        "authenticate_user",
+        lambda *_args: calls.append(True),
+    )
+
+    page = FakePage()
+    main.main(page, start_view="login")
+    sign_in_wrapper = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container) and control.top == 529
+    )
+    sign_in_button = next(
+        control
+        for control in _walk(sign_in_wrapper)
+        if getattr(control, "on_click", None) is not None
+    )
+    sign_in_button.on_click(None)
+
+    visible_messages = {
+        control.value
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Text)
+    }
+    assert "Enter your email address." in visible_messages
+    assert calls == []
+
+
+@pytest.mark.parametrize(("width", "height"), [(393, 852), (1280, 900)])
+def test_login_status_banner_stays_above_glass_panel(
+    width: int,
+    height: int,
+) -> None:
+    page = FakePage()
+    page.width = width
+    page.height = height
+    main.main(
+        page,
+        start_view="login",
+        notice=authentication.LOGIN_LOCKOUT_MESSAGE,
+    )
+
+    banner = next(
+        control
+        for control in _walk(page.controls[0])
+        if isinstance(control, ft.Container)
+        and getattr(control, "bgcolor", None) == "#4B1E1E"
+    )
+    scale = min(width / main.FRAME_WIDTH, height / main.FRAME_HEIGHT, 1.15)
+    assert banner.top + banner.height <= 151 * scale
+
+
 def _click_forgot_password(page: FakePage, email: str) -> None:
     email_field = next(
         control
         for control in _walk(page.controls[0])
         if isinstance(control, ft.TextField)
-        and control.hint_text == "Email or Username"
+        and control.hint_text == "Email address"
     )
     email_field.value = email
     email_field.on_change(SimpleNamespace(control=email_field))

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from cryptography.fernet import Fernet, InvalidToken
 
 
-FERNET_TOKEN_PREFIX = "fernet:"
+FERNET_TOKEN_PREFIX = "fernet:"  # nosec B105
 
 
 class DataProtectionError(RuntimeError):

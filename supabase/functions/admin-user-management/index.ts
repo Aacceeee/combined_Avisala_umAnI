@@ -71,6 +71,7 @@ export default {
       create: "admin.users.create",
       set_active: "admin.users.set_active",
       reset_password: "admin.users.reset_password",
+      approve_auditor: "admin.roles.assign",
       assign_role: "admin.roles.assign",
       revoke_role: "admin.roles.revoke",
     };
@@ -158,6 +159,16 @@ export default {
       const address = text(payload.address);
       const phoneNumber = text(payload.phone_number);
       const location = text(payload.location);
+      if (role === "auditor") {
+        return response(
+          {
+            status: "failed",
+            message:
+              "Auditor access must be requested through public registration.",
+          },
+          422,
+        );
+      }
       if (
         !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
         email.length > 320 ||
@@ -371,7 +382,12 @@ export default {
 
     let result;
     let auditAction = action;
-    if (action === "set_active") {
+    if (action === "approve_auditor") {
+      result = await ctx.supabase.rpc("admin_approve_auditor_request", {
+        target_user_id: targetUserId,
+      });
+      auditAction = "approve_auditor_request";
+    } else if (action === "set_active") {
       if (typeof payload.is_active !== "boolean") {
         return response(
           { status: "failed", message: "A valid account status is required." },

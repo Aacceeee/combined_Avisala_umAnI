@@ -39,16 +39,19 @@ python -m pip install -r requirements.txt -r requirements-dev.txt
 Copy-Item .env.example .env
 ```
 
-For staging, set `SUPABASE_ENVIRONMENT=staging` and provide
-`SUPABASE_STAGING_URL` plus `SUPABASE_STAGING_PUBLISHABLE_KEY` in `.env`.
-Staging mode never falls back to the generic Supabase credentials. For
-development or production, set `SUPABASE_ENVIRONMENT` accordingly and provide
-`SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. Set `GEMINI_API_KEY` only when
-using Gemini-powered features. In staging, set `GEMINI_STAGING_API_KEY` in
-`.env.staging`; staging does not fall back to `GEMINI_API_KEY`. Prefer a
-separate Gemini key for staging to keep usage and quotas isolated. Do not commit
-`.env`; use only a Supabase publishable key in the client. Never put a
-service-role key, password, or token in source code or packaged assets.
+For staging, set `SUPABASE_ENVIRONMENT=staging` in the process that launches
+the app, and provide `SUPABASE_STAGING_URL` plus
+`SUPABASE_STAGING_PUBLISHABLE_KEY` in `.env.staging`. This is important when
+`.env` selects production: do not launch a staging test without explicitly
+selecting staging. Staging mode never falls back to the generic Supabase
+credentials. For development or production, set `SUPABASE_ENVIRONMENT`
+accordingly and provide `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. Set
+`GEMINI_API_KEY` only when using Gemini-powered features. In staging, set
+`GEMINI_STAGING_API_KEY` in `.env.staging`; staging does not fall back to
+`GEMINI_API_KEY`. Prefer a separate Gemini key for staging to keep usage and
+quotas isolated. Do not commit `.env` or `.env.staging`; use only a Supabase
+publishable key in the client. Never put a service-role key, password, or token
+in source code or packaged assets.
 Buyer registration does not require an encryption service. Buyer contact
 numbers are not collected during signup, sent as Auth metadata, or written to
 the plaintext `buyer_profiles.contact_number` column. Buyer contact updates,

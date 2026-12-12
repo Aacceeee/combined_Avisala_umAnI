@@ -896,11 +896,18 @@ def main(
     def on_reset_user_password(user_id: str) -> None:
         run_user_access_action("reset_password", user_id=user_id)
 
+    def on_approve_auditor_request(user_id: str) -> None:
+        run_user_access_action("approve_auditor", user_id=user_id)
+
     def on_retry_admin_data(_event: ft.ControlEvent) -> None:
         try:
             refresh_buyers()
         except Exception:
-            pass
+            logger.exception("Could not refresh Admin buyer records.")
+            common.show_feedback(
+                page,
+                "Buyer records could not be loaded. Please try again.",
+            )
         render()
 
     def on_open_settings(_event: ft.ControlEvent | None = None) -> None:
@@ -941,7 +948,7 @@ def main(
             on_shared_logout()
             return
         state.identifier = ""
-        state.password = ""
+        state.password = ""  # nosec B105
         state.password_visible = False
         current_view["name"] = "login"
         render()
@@ -1929,6 +1936,7 @@ def main(
                 on_assign_role=on_assign_user_role,
                 on_revoke_role=on_revoke_user_role,
                 on_reset_password=on_reset_user_password,
+                on_approve_auditor=on_approve_auditor_request,
                 page=page,
             )
             layout = (

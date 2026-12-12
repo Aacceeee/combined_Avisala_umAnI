@@ -102,6 +102,79 @@ def test_auditor_role_has_only_read_permissions_and_database_write_guards() -> N
     assert "public.enforce_rbac_mutation()" in sql
 
 
+def test_pending_auditor_migration_keeps_requests_profileless_until_approval() -> None:
+    sql = (
+        Path(__file__).resolve().parents[1]
+        / "supabase"
+        / "migrations"
+        / "20261228000000_add_pending_auditor_registration.sql"
+    ).read_text(encoding="utf-8")
+    signup_handler = _function_definition(sql, "handle_new_user")
+    access_status = _function_definition(sql, "current_user_access_status")
+    approval = _function_definition(sql, "admin_approve_auditor_request")
+    request_branch_match = re.search(
+        r"(IF selected_role = 'auditor_request' THEN.*?RETURN NEW;\s*END IF;)",
+        signup_handler,
+        re.DOTALL,
+    )
+    assert request_branch_match is not None
+    request_branch = request_branch_match.group(1)
+
+    assert "auditor_access_requests" in signup_handler
+    assert "INSERT INTO public.auditor_access_requests" in request_branch
+    assert "INSERT INTO public.profiles" not in request_branch
+    assert "RETURN NEW;" in request_branch
+    assert "auditor_pending" in access_status
+    assert "INSERT INTO public.profiles" in approval
+    assert "public.admin_assign_user_role(target_user_id, 'auditor')" in approval
+    assert "email_confirmed_at" in approval
+    assert "GRANT EXECUTE ON FUNCTION public.admin_approve_auditor_request(uuid)" in sql
+
+
+def test_admin_auditor_accounts_use_requests_instead_of_invitations() -> None:
+    source = (
+        Path(__file__).resolve().parents[1]
+        / "supabase"
+        / "functions"
+        / "admin-user-management"
+        / "index.ts"
+    ).read_text(encoding="utf-8")
+
+    assert 'if (role === "auditor")' in source
+    assert "Auditor access must be requested through public registration." in source
+
+
+def test_auditor_approval_uses_a_scoped_mutation_guard_exception() -> None:
+    sql = (
+        Path(__file__).resolve().parents[1]
+        / "supabase"
+        / "migrations"
+        / "20261229000000_allow_scoped_auditor_approval.sql"
+    ).read_text(encoding="utf-8")
+    mutation_guard = _function_definition(sql, "enforce_rbac_mutation")
+    role_sync = _function_definition(sql, "sync_profile_role_to_user_roles")
+    approval = _function_definition(sql, "admin_approve_auditor_request")
+
+    assert "umani.auditor_approval_user_id" in mutation_guard
+    assert "admin.roles:assign" in mutation_guard
+    assert "request.status = 'pending'" in mutation_guard
+    assert "account.email_confirmed_at IS NOT NULL" in mutation_guard
+    assert "COALESCE(" in mutation_guard
+    scoped_role_sync = role_sync.index(
+        "current_setting('umani.auditor_approval_user_id', true)"
+    )
+    profile_role_assignment = role_sync.index(
+        "INSERT INTO public.user_roles"
+    )
+    assert scoped_role_sync < profile_role_assignment
+    assert "RETURN NEW;" in role_sync[scoped_role_sync:profile_role_assignment]
+    assert "pg_catalog.set_config(" in approval
+    assert approval.index("pg_catalog.set_config(") < approval.index(
+        "INSERT INTO public.profiles"
+    )
+    assert "PERFORM public.admin_assign_user_role(target_user_id, 'auditor')" in approval
+
+
 def test_auditor_record_projection_omits_unapproved_confidential_fields() -> None:
     sql = MIGRATION.read_text(encoding="utf-8")
     reader = _function_definition(sql, "auditor_read_records")
@@ -175,50 +248,60 @@ def test_g1_preflight_qualifies_information_schema_columns() -> None:
     ) is None
 
 
-def test_buyer_permission_hotfix_bridges_key_formats_and_keeps_admin_reauth() -> None:
-    sql = BUYER_PERMISSION_HOTFIX.read_text(encoding="utf-8")
-    function = _function_definition(sql, "has_permission")
+def test_buyer_permission_hotfix_is_retired_in_favor_of_migration() -> None:
+    retired_sql = BUYER_PERMISSION_HOTFIX.read_text(encoding="utf-8")
+    migration_sql = S4S5_MIGRATION.read_text(encoding="utf-8")
+    function = _function_definition(migration_sql, "has_permission")
 
-    assert "buyer.offer:create_own" in function
-    assert "buyer.offer.submit_own" in function
-    assert "strpos(target_permission_key, ':')" in function
-    assert re.search(r"\|\|\s*'\.'\s*\|\|", function)
+    assert "RAISE EXCEPTION" in retired_sql
+    assert "qkxndanevpgpednluixv" not in retired_sql
+    assert "buyer.offer:create_own" in migration_sql
+    assert "strpos(canonical_permission, ':') = 0" in function
     assert "public.has_active_account()" in function
     assert "public.has_recent_password_authentication()" in function
-    assert "'admin.roles.assign'" in function
-    assert (
-        "REVOKE ALL ON FUNCTION public.has_permission(text) FROM PUBLIC, anon;"
-        in sql
-    )
-    assert (
-        "GRANT EXECUTE ON FUNCTION public.has_permission(text) TO authenticated;"
-        in sql
-    )
+    assert "'admin.buyer_verification:review'" in function
 
 
-def test_account_login_lockout_is_time_bounded_and_blocks_database_access() -> None:
+def test_account_login_lockout_uses_server_side_client_scoped_migration() -> None:
     sql = ACCOUNT_LOGIN_LOCKOUT.read_text(encoding="utf-8")
-    failure_function = _function_definition(sql, "record_login_failure_and_lock")
-    lock_status_function = _function_definition(sql, "login_lock_status")
-    clear_function = _function_definition(sql, "clear_login_lockout")
-    access_status_function = _function_definition(sql, "current_user_access_status")
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "supabase"
+        / "migrations"
+        / "20261230000000_secure_client_scoped_login_lockout.sql"
+    ).read_text(encoding="utf-8")
 
-    assert "failed_attempts BETWEEN 1 AND 5" in sql
-    assert "interval '15 minutes'" in failure_function
-    assert "existing.failed_attempts + 1 >= 5" in failure_function
+    assert "RAISE EXCEPTION" in sql
+    assert "qkxndanevpgpednluixv" not in sql
+    assert "PRIMARY KEY (user_id, client_fingerprint)" in migration
+    assert "failed_attempts BETWEEN 1 AND 5" in migration
+    assert "interval '15 minutes'" in migration
+    assert "ENABLE ROW LEVEL SECURITY" in migration
+    assert "DROP FUNCTION IF EXISTS public.login_lock_status(text)" in migration
     assert (
-        "PERFORM public.record_login_failure_and_lock(target_identifier);"
-        in _function_definition(sql, "record_login_failure")
+        "REVOKE ALL ON FUNCTION public.record_account_login_failure(text, text)\n"
+        "    FROM PUBLIC, anon, authenticated;" in migration
     )
-    assert "lockout.locked_until > statement_timestamp()" in lock_status_function
-    assert "public.account_login_lockouts" in clear_function
-    assert "DELETE FROM public.account_login_lockouts" in clear_function
-    assert "lockout.locked_until > statement_timestamp()" in access_status_function
-    assert "ALTER TABLE public.account_login_lockouts ENABLE ROW LEVEL SECURITY" in sql
     assert (
-        "REVOKE ALL ON TABLE public.account_login_lockouts\n"
-        "    FROM PUBLIC, anon, authenticated, service_role;" in sql
+        "GRANT EXECUTE ON FUNCTION public.record_account_login_failure(text, text)\n"
+        "    TO service_role;" in migration
     )
+    assert (
+        "REVOKE ALL ON FUNCTION public.clear_login_lockout(uuid, text)\n"
+        "    FROM PUBLIC, anon, authenticated;" in migration
+    )
+    assert (
+        "GRANT EXECUTE ON FUNCTION public.clear_login_lockout(uuid, text)\n"
+        "    TO service_role;" in migration
+    )
+    clear_validation = _function_definition(
+        migration, "validate_login_lockout_clear"
+    )
+    access_status = _function_definition(
+        migration, "current_user_access_status"
+    )
+    assert "has_recent_password_authentication(300)" in clear_validation
+    assert "account_login_lockouts" not in access_status
 
 
 def _migration_text() -> str:

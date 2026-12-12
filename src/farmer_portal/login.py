@@ -18,7 +18,7 @@ SEPARATOR_LEFT_ASSET = "login_separator_left.svg"
 SEPARATOR_RIGHT_ASSET = "login_separator_right.svg"
 ARROW_ASSET = "login_arrow.svg"
 USER_ASSET = "login_user.svg"
-PASSWORD_ASSET = "login_password.svg"
+PASSWORD_ASSET = "login_password.svg"  # nosec B105
 LEAF_ASSET = "login_leaf.svg"
 EYE_ASSET = "login_eye.svg"
 
@@ -125,12 +125,18 @@ def field_container(
     )
 
 
-def build_email_field(scale: float, on_change=None, value: str = "") -> ft.Container:
+def build_email_field(
+    scale: float,
+    on_change=None,
+    value: str = "",
+    *,
+    disabled: bool = False,
+) -> ft.Container:
     email = ft.TextField(
         expand=True,
         height=48 * scale,
         value=value,
-        hint_text="Email or Username",
+        hint_text="Email address",
         hint_style=ft.TextStyle(
             size=15 * scale,
             color=ft.Colors.with_opacity(0.4, "#022400"),
@@ -152,6 +158,7 @@ def build_email_field(scale: float, on_change=None, value: str = "") -> ft.Conta
         dense=True,
         autocorrect=False,
         enable_suggestions=False,
+        disabled=disabled,
         on_change=on_change,
     )
 
@@ -184,7 +191,8 @@ def build_email_field(scale: float, on_change=None, value: str = "") -> ft.Conta
 
 
 def build_password_field(scale: float, on_change=None, on_toggle=None,
-                         value: str = "", password_visible: bool = False) -> ft.Container:
+                         value: str = "", password_visible: bool = False,
+                         disabled: bool = False) -> ft.Container:
     password = ft.TextField(
         expand=True,
         height=48 * scale,
@@ -213,6 +221,7 @@ def build_password_field(scale: float, on_change=None, on_toggle=None,
         can_reveal_password=False,
         autocorrect=False,
         enable_suggestions=False,
+        disabled=disabled,
         on_change=on_change,
     )
 
@@ -274,6 +283,7 @@ def build_login_content(
     identifier: str = "",
     password: str = "",
     password_visible: bool = False,
+    processing: bool = False,
 ) -> ft.Stack:
     layers: list[ft.Control] = []
 
@@ -378,8 +388,20 @@ def build_login_content(
             size=15,
             weight=ft.FontWeight.W_500,
         ),
-        build_email_field(scale, on_identifier_change, identifier),
-        build_password_field(scale, on_password_change, on_toggle_password, password, password_visible),
+        build_email_field(
+            scale,
+            on_identifier_change,
+            identifier,
+            disabled=processing,
+        ),
+        build_password_field(
+            scale,
+            on_password_change,
+            on_toggle_password,
+            password,
+            password_visible,
+            disabled=processing,
+        ),
         text_layer(
             "Forgot Password?",
             203,
@@ -406,17 +428,24 @@ def build_login_content(
             scale,
         ),
         text_layer(
-            "Sign In",
-            140,
+            "Signing in..." if processing else "Sign In",
+            126 if processing else 140,
             543,
-            113,
+            140 if processing else 113,
             30,
             scale,
-            size=16,
+            size=14 if processing else 16,
             weight=ft.FontWeight.W_800,
         ),
         positioned(
-            ft.Image(
+            ft.ProgressRing(
+                width=18 * scale,
+                height=18 * scale,
+                color="#FFFFFF",
+                stroke_width=2,
+            )
+            if processing
+            else ft.Image(
                 src=ARROW_ASSET,
                 fit=ft.BoxFit.CONTAIN,
             ),
@@ -537,10 +566,50 @@ def build_login_content(
             color=ft.Colors.with_opacity(0.83, "#022400"),
             weight=ft.FontWeight.W_600,
         ),
-        positioned(ft.Container(bgcolor="#00000000", on_click=on_forgot_password), 199, 492, 141, 28, scale),
-        positioned(ft.Container(bgcolor="#00000000", on_click=on_sign_in), 52, 529, 290, 58, scale),
-        positioned(ft.Container(bgcolor="#00000000", on_click=on_google_sign_in), 52, 614, 290, 58, scale),
-        positioned(ft.Container(bgcolor="#00000000", on_click=on_create_account), 48, 696, 297, 47, scale),
+        positioned(
+            ft.Container(
+                bgcolor="#00000000",
+                on_click=None if processing else on_forgot_password,
+            ),
+            199,
+            492,
+            141,
+            28,
+            scale,
+        ),
+        positioned(
+            ft.Container(
+                bgcolor="#00000000",
+                on_click=None if processing else on_sign_in,
+            ),
+            52,
+            529,
+            290,
+            58,
+            scale,
+        ),
+        positioned(
+            ft.Container(
+                bgcolor="#00000000",
+                on_click=None if processing else on_google_sign_in,
+            ),
+            52,
+            614,
+            290,
+            58,
+            scale,
+        ),
+        positioned(
+            ft.Container(
+                bgcolor="#00000000",
+                on_click=None if processing else on_create_account,
+            ),
+            48,
+            696,
+            297,
+            47,
+            scale,
+        ),
         ]
     )
 

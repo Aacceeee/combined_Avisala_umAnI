@@ -529,6 +529,11 @@
       "import_map": "./functions/buyer-contact-protection/deno.json",
       "entrypoint": "./functions/buyer-contact-protection/index.ts"
     },
+    "login-lockout": {
+      "enabled": true,
+      "verify_jwt": false,
+      "entrypoint": "./functions/login-lockout/index.ts"
+    },
     "jwt-diagnostic": {
       "enabled": true,
       "verify_jwt": false,
