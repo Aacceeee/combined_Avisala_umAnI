@@ -1,3 +1,4 @@
+import asyncio
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,6 +36,9 @@ class FakePage:
     def update(self) -> None:
         pass
 
+    def run_task(self, handler, *args, **kwargs) -> None:
+        asyncio.run(handler(*args, **kwargs))
+
     def show_dialog(self, dialog) -> None:
         self.dialogs.append(dialog)
 
@@ -64,8 +68,19 @@ class FakeFunctions:
         self.result = result
         self.error = error
         self.calls = []
+        self.login_lockout_calls = []
 
     def invoke(self, name, options):
+        if name == "login-lockout":
+            self.login_lockout_calls.append((name, options))
+            action = options["body"].get("action")
+            return {
+                "status": {
+                    "check": "ready",
+                    "clear": "cleared",
+                    "failure": "recorded",
+                }.get(action, "failed")
+            }
         self.calls.append((name, options))
         if self.error is not None:
             raise self.error
@@ -97,12 +112,6 @@ class FakeSupabase:
     def rpc(self, name, arguments=None):
         class Query:
             def execute(inner_self):
-                if name == "login_lock_status":
-                    return SimpleNamespace(
-                        data=[{"is_locked": False, "retry_after_seconds": 0}]
-                    )
-                if name == "clear_login_lockout":
-                    return SimpleNamespace(data=True)
                 if name == "record_login_success":
                     return SimpleNamespace(data=None)
                 if name == "current_user_access_status":
@@ -129,6 +138,19 @@ def _walk(control: ft.Control):
         yield from _walk(content)
     for child in getattr(control, "controls", []) or []:
         yield from _walk(child)
+
+
+def _fill_login_credentials(root: ft.Control) -> None:
+    for control in _walk(root):
+        if not isinstance(control, ft.TextField):
+            continue
+        if control.hint_text == "Email address":
+            control.value = "farmer@example.com"
+        elif control.hint_text == "Password":
+            control.value = "valid-password"
+        else:
+            continue
+        control.on_change(SimpleNamespace(control=control))
 
 
 def _start_farmer_location_flow(
@@ -177,6 +199,7 @@ def _start_farmer_location_flow(
         for control in _walk(sign_in_wrapper)
         if getattr(control, "on_click", None) is not None
     )
+    _fill_login_credentials(root)
     sign_in_button.on_click(None)
     captured["dashboard"]["on_start"](None)
     captured["harvest"]["on_continue"](harvest_quantity)

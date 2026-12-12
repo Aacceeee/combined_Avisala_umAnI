@@ -1,16 +1,21 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
 
 logger = logging.getLogger(__name__)
 
-INVALID_CREDENTIALS_MESSAGE = "The email or password is incorrect."
-LOCKOUT_CHECK_ERROR_MESSAGE = (
-    "Unable to verify sign-in protection. Please try again."
+INVALID_CREDENTIALS_MESSAGE = (
+    "We couldn't sign you in. Check your email address and password, then try again."
 )
+LOGIN_LOCKOUT_MESSAGE = (
+    "For your security, sign-in is paused after several unsuccessful attempts. "
+    "Please wait 15 minutes before trying again."
+)
+LOCKOUT_CHECK_ERROR_MESSAGE = "Unable to sign in right now. Please try again."
 
 
 class AuthenticationError(RuntimeError):
@@ -55,74 +60,79 @@ def _record_auth_event(supabase: Any, event: str, values: dict[str, str]) -> boo
     return True
 
 
-def _login_lock_status(supabase: Any, email: str) -> tuple[bool, int]:
+def _invoke_login_lockout(
+    supabase: Any,
+    body: dict[str, str],
+) -> Any:
+    functions = getattr(supabase, "functions", None)
+    invoke = getattr(functions, "invoke", None)
+    if not callable(invoke):
+        raise RuntimeError("The login lockout Edge Function is unavailable.")
+    return invoke(
+        "login-lockout",
+        {"body": body, "responseType": "json"},
+    )
+
+
+def _login_lockout_response_data(result: Any) -> Mapping[str, Any] | None:
+    if isinstance(result, Mapping):
+        return result
+    data = getattr(result, "data", None)
+    return data if isinstance(data, Mapping) else None
+
+
+def _check_login_lockout(supabase: Any, email: str) -> None:
     try:
-        response = supabase.rpc(
-            "login_lock_status",
-            {"target_identifier": email},
-        ).execute()
+        result = _invoke_login_lockout(
+            supabase,
+            {"action": "check", "email": email},
+        )
     except Exception as error:
-        logger.exception("Could not verify the account login lockout status.")
+        logger.exception("Could not check the server-side login lockout.")
         raise AuthenticationError(LOCKOUT_CHECK_ERROR_MESSAGE) from error
 
-    rows = getattr(response, "data", None)
-    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
-        raise AuthenticationError(LOCKOUT_CHECK_ERROR_MESSAGE)
-
-    is_locked = rows[0].get("is_locked")
-    retry_after_seconds = rows[0].get("retry_after_seconds")
-    if (
-        not isinstance(is_locked, bool)
-        or not isinstance(retry_after_seconds, int)
-        or isinstance(retry_after_seconds, bool)
-        or retry_after_seconds < 0
-    ):
-        raise AuthenticationError(LOCKOUT_CHECK_ERROR_MESSAGE)
-    return is_locked, retry_after_seconds
-
-
-def _lockout_message(retry_after_seconds: int) -> str:
-    minutes = max(1, (retry_after_seconds + 59) // 60)
-    unit = "minute" if minutes == 1 else "minutes"
-    return (
-        "Too many incorrect sign-in attempts. "
-        f"Please wait {minutes} {unit} before trying again."
-    )
+    response_data = _login_lockout_response_data(result)
+    if response_data is not None and response_data.get("status") == "ready":
+        return
+    if response_data is not None and response_data.get("status") == "locked":
+        raise AuthenticationError(LOGIN_LOCKOUT_MESSAGE)
+    if response_data is not None and response_data.get("status") == "failed":
+        raise AuthenticationError(INVALID_CREDENTIALS_MESSAGE)
+    raise AuthenticationError(LOCKOUT_CHECK_ERROR_MESSAGE)
 
 
 def _record_failed_login(
     supabase: Any,
     email: str,
-    fallback_message: str,
 ) -> None:
-    if not _record_auth_event(
-        supabase,
-        "record_login_failure_and_lock",
-        {"target_identifier": email},
-    ):
-        raise AuthenticationError(LOCKOUT_CHECK_ERROR_MESSAGE)
-
-    is_locked, retry_after_seconds = _login_lock_status(supabase, email)
-    if is_locked:
-        raise AuthenticationError(_lockout_message(retry_after_seconds))
-    raise AuthenticationError(fallback_message)
-
-
-def _clear_successful_login_lockout(supabase: Any, email: str) -> None:
     try:
-        response = supabase.rpc("clear_login_lockout").execute()
+        result = _invoke_login_lockout(
+            supabase,
+            {"action": "failure", "email": email},
+        )
+    except Exception:
+        logger.exception("Could not record the failed login with the server.")
+        return
+    response_data = _login_lockout_response_data(result)
+    if response_data is None or response_data.get("status") != "recorded":
+        logger.error("The server rejected the failed-login audit event.")
+
+
+def _clear_successful_login_lockout(supabase: Any) -> None:
+    try:
+        result = _invoke_login_lockout(supabase, {"action": "clear"})
     except Exception as error:
         logger.exception("Could not clear the successful account login lockout.")
         _sign_out_after_rejection(supabase)
         raise AuthenticationError(LOCKOUT_CHECK_ERROR_MESSAGE) from error
 
-    if getattr(response, "data", None) is True:
+    response_data = _login_lockout_response_data(result)
+    if response_data is not None and response_data.get("status") == "cleared":
         return
 
     _sign_out_after_rejection(supabase)
-    is_locked, retry_after_seconds = _login_lock_status(supabase, email)
-    if is_locked:
-        raise AuthenticationError(_lockout_message(retry_after_seconds))
+    if response_data is not None and response_data.get("status") == "failed":
+        raise AuthenticationError(INVALID_CREDENTIALS_MESSAGE)
     raise AuthenticationError(LOCKOUT_CHECK_ERROR_MESSAGE)
 
 
@@ -153,9 +163,7 @@ def _legacy_account_status(
     return role, True
 
 
-def _account_status(
-    supabase: Any, user_id: str
-) -> tuple[str | None, bool | None]:
+def _account_status(supabase: Any, user_id: str) -> tuple[str | None, bool | None]:
     rpc = getattr(supabase, "rpc", None)
     if not callable(rpc):
         logger.warning(
@@ -218,37 +226,23 @@ def authenticate_user(
     password: str,
 ) -> AuthenticatedAccount:
     normalized_email = email.strip()
-    is_locked, retry_after_seconds = _login_lock_status(
-        supabase,
-        normalized_email,
-    )
-    if is_locked:
-        raise AuthenticationError(_lockout_message(retry_after_seconds))
-
+    _check_login_lockout(supabase, normalized_email)
     try:
         response = supabase.auth.sign_in_with_password(
             {"email": normalized_email, "password": password}
         )
     except Exception as error:
         if _invalid_credentials(error):
-            _record_failed_login(
-                supabase,
-                normalized_email,
-                _user_message(error),
-            )
+            _record_failed_login(supabase, normalized_email)
         raise AuthenticationError(_user_message(error)) from error
 
     user = getattr(response, "user", None)
     user_id = getattr(user, "id", None)
     if not isinstance(user_id, str) or not user_id:
-        _record_failed_login(
-            supabase,
-            normalized_email,
-            INVALID_CREDENTIALS_MESSAGE,
-        )
+        _record_failed_login(supabase, normalized_email)
         raise AuthenticationError(INVALID_CREDENTIALS_MESSAGE)
 
-    _clear_successful_login_lockout(supabase, normalized_email)
+    _clear_successful_login_lockout(supabase)
     if not _record_auth_event(supabase, "record_login_success", {}):
         _sign_out_after_rejection(supabase)
         raise AuthenticationError(
@@ -260,11 +254,14 @@ def authenticate_user(
         _sign_out_after_rejection(supabase)
         raise
 
-    if role not in {"farmer", "buyer", "admin", "auditor"}:
+    if role == "auditor_pending":
         _sign_out_after_rejection(supabase)
         raise AuthenticationError(
-            "This account is not authorized to access a portal."
+            "Your Auditor access request is awaiting Admin approval."
         )
+    if role not in {"farmer", "buyer", "admin", "auditor"}:
+        _sign_out_after_rejection(supabase)
+        raise AuthenticationError("This account is not authorized to access a portal.")
     if active is None:
         _sign_out_after_rejection(supabase)
         raise AuthenticationError(

@@ -40,9 +40,10 @@ class FakePage:
         self.dialogs = []
         self.updates = 0
         self.tasks = []
+        self.controls = []
 
-    def add(self, *_controls) -> None:
-        pass
+    def add(self, *controls) -> None:
+        self.controls.extend(controls)
 
     def update(self) -> None:
         self.updates += 1
@@ -207,6 +208,41 @@ def test_live_buyer_load_failure_is_logged(
 
     assert "Could not load Admin buyer records." in caplog.text
     assert "private database detail" in caplog.text
+
+
+def test_retry_buyer_load_failure_logs_and_shows_safe_feedback(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class FailingRepository(SupabaseBuyerRepository):
+        def list_buyers(self):
+            raise RuntimeError("private database detail")
+
+    messages = []
+    monkeypatch.setattr(
+        common,
+        "show_feedback",
+        lambda _page, message: messages.append(message),
+    )
+    page = FakePage()
+    with caplog.at_level(logging.ERROR, logger="admin_portal.login"):
+        login.main(
+            page,
+            initial_view="dashboard",
+            repository=FailingRepository(FakeSupabase(_rpc_record())),
+        )
+
+        root = page.controls[0]
+        retry_button = next(
+            control
+            for control in _walk_controls(root)
+            if isinstance(control, ft.Button) and control.on_click is not None
+        )
+        retry_button.on_click(None)
+
+    assert "Could not refresh Admin buyer records." in caplog.text
+    assert messages[-1] == "Buyer records could not be loaded. Please try again."
+    assert "private database detail" not in messages[-1]
 
 
 def test_dashboard_view_all_opens_complete_buyer_and_offer_lists(
@@ -808,6 +844,40 @@ def test_user_management_wires_creation_activation_and_role_callbacks() -> None:
     assert assigned_roles == [("admin-2", "auditor")]
     assert revoked_roles == [("admin-2", "auditor")]
     assert active_changes == [("admin-2", False)]
+
+
+def test_user_management_approves_only_pending_auditor_requests() -> None:
+    approvals = []
+    screen = user_management.screen(
+        1366,
+        900,
+        users=[
+            {
+                "user_id": "pending-user",
+                "email": "auditor@example.com",
+                "username": "auditor",
+                "full_name": "Auditor Applicant",
+                "is_active": False,
+                "role_keys": ["auditor_pending"],
+            }
+        ],
+        on_approve_auditor=approvals.append,
+    )
+    controls = list(_walk_controls(screen))
+
+    next(
+        control
+        for control in controls
+        if isinstance(control, ft.TextButton)
+        and control.content == "Approve Auditor"
+    ).on_click(None)
+
+    texts = [
+        control.value for control in controls if isinstance(control, ft.Text)
+    ]
+    assert approvals == ["pending-user"]
+    assert "Auditor (pending approval)" in texts
+    assert "Awaiting Admin approval" in texts
 
 
 def test_user_management_does_not_render_empty_list_after_load_failure() -> None:

@@ -40,6 +40,20 @@ class FakeQuery:
         return SimpleNamespace(data=self.data)
 
 
+class FakeFunctions:
+    def invoke(self, name, options):
+        if name == "login-lockout":
+            action = options["body"].get("action")
+            return {
+                "status": {
+                    "check": "ready",
+                    "clear": "cleared",
+                    "failure": "recorded",
+                }.get(action, "failed")
+            }
+        return {"status": "success"}
+
+
 class FakeSupabase:
     def __init__(
         self,
@@ -50,14 +64,11 @@ class FakeSupabase:
         self.auth = FakeAuth(error=auth_error)
         self.role = role
         self.rpc_calls = []
+        self.functions = FakeFunctions()
 
     def rpc(self, name, parameters=None):
         self.rpc_calls.append((name, parameters))
-        if name == "login_lock_status":
-            data = [{"is_locked": False, "retry_after_seconds": 0}]
-        elif name == "clear_login_lockout":
-            data = True
-        elif name == "current_user_access_status":
+        if name == "current_user_access_status":
             data = [{"role_key": self.role, "is_active": True}]
         else:
             data = None

@@ -9,6 +9,7 @@ from admin_portal import common
 
 
 ROLE_KEYS = ("farmer", "buyer", "admin", "auditor")
+CREATE_ROLE_KEYS = ("farmer", "buyer", "admin")
 BUSINESS_TYPES = (
     "Palay Trader",
     "Rice Trader",
@@ -153,6 +154,7 @@ def screen(
     on_assign_role: Callable[[str, str], None] | None = None,
     on_revoke_role: Callable[[str, str], None] | None = None,
     on_reset_password: Callable[[str], None] | None = None,
+    on_approve_auditor: Callable[[str], None] | None = None,
 ) -> ft.Container:
     is_mobile = width < common.MOBILE_BREAKPOINT
     scale = (
@@ -209,7 +211,10 @@ def screen(
         value="farmer",
         width=None if is_mobile else 250,
         expand=is_mobile,
-        options=[ft.DropdownOption(key=value, text=value.title()) for value in ROLE_KEYS],
+        options=[
+            ft.DropdownOption(key=value, text=value.title())
+            for value in CREATE_ROLE_KEYS
+        ],
         filled=True,
         fill_color=ft.Colors.with_opacity(0.58, common.ADMIN_CONTROL),
         border_color=ft.Colors.with_opacity(0.18, "#FFFFFF"),
@@ -366,7 +371,7 @@ def screen(
     def create_account(_event: ft.ControlEvent) -> None:
         if on_create is None:
             return
-        selected_role = role.value if role.value in ROLE_KEYS else ""
+        selected_role = role.value if role.value in CREATE_ROLE_KEYS else ""
         payload = validate_form(selected_role)
         if payload is None:
             return
@@ -387,10 +392,14 @@ def screen(
         user_id = str(user.get("user_id") or "")
         user_email = user.get("email")
         roles = user.get("role_keys")
-        role_values = (
-            [value for value in roles if isinstance(value, str) and value in ROLE_KEYS]
+        role_keys = (
+            [value for value in roles if isinstance(value, str)]
             if isinstance(roles, list)
             else []
+        )
+        is_pending_auditor = "auditor_pending" in role_keys
+        role_values = (
+            [value for value in role_keys if value in ROLE_KEYS]
         )
         is_active_value = user.get("is_active")
         is_active = is_active_value if isinstance(is_active_value, bool) else None
@@ -521,7 +530,25 @@ def screen(
                 if active is not None and on_set_active is not None
                 else None
             ),
-            disabled=not user_id or is_active is None,
+            disabled=is_pending_auditor or not user_id or is_active is None,
+        )
+        approve_button = action_button(
+            "Approve Auditor",
+            "Approve Auditor request?",
+            (
+                f"Grant read-only Auditor access to {email_text}. "
+                "The account email must already be confirmed."
+            ),
+            (
+                lambda uid=user_id: on_approve_auditor(uid)
+                if on_approve_auditor is not None
+                else None
+            ),
+            disabled=(
+                not is_pending_auditor
+                or not user_id
+                or on_approve_auditor is None
+            ),
         )
 
         def update_role_actions(
@@ -544,13 +571,20 @@ def screen(
 
         role_selector.on_select = update_role_actions
         status_text = (
-            "Active"
+            "Awaiting Admin approval"
+            if is_pending_auditor
+            else "Active"
             if is_active is True
             else "Inactive"
             if is_active is False
             else "Status unavailable"
         )
-        role_text = ", ".join(value.title() for value in role_values) or "No role assigned"
+        role_text = (
+            "Auditor (pending approval)"
+            if is_pending_auditor
+            else ", ".join(value.title() for value in role_values)
+            or "No role assigned"
+        )
         name_cell = ft.Column(
             spacing=2,
             controls=[
@@ -569,13 +603,17 @@ def screen(
                 ),
             ],
         )
-        action_controls: list[ft.Control] = [
-            ft.Row(controls=[role_selector]),
-            assign_button,
-            revoke_button,
-            reset_button,
-            active_button,
-        ]
+        action_controls: list[ft.Control] = (
+            [approve_button, reset_button]
+            if is_pending_auditor
+            else [
+                ft.Row(controls=[role_selector]),
+                assign_button,
+                revoke_button,
+                reset_button,
+                active_button,
+            ]
+        )
         if is_mobile:
             account_rows.append(
                 ft.Container(

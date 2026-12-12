@@ -38,7 +38,7 @@ WORDMARK_ASSET = "farmer_dashboard/dashboard_logo.png"
 DASHBOARD_MARK_ASSET = "farmer_dashboard/dashboard_logo_mark.png"
 ARROW_ASSET = "login_arrow.svg"
 USER_ASSET = "login_user.svg"
-PASSWORD_ASSET = "login_password.svg"
+PASSWORD_ASSET = "login_password.svg"  # nosec B105
 EYE_ASSET = "login_eye.svg"
 
 
