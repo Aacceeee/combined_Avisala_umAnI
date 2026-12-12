@@ -1,3 +1,4 @@
+import asyncio
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -48,6 +49,9 @@ class FakePageLogin:
 
     def update(self) -> None:
         pass
+
+    def run_task(self, handler, *args, **kwargs) -> None:
+        asyncio.run(handler(*args, **kwargs))
 
     def show_dialog(self, dialog) -> None:
         self.dialogs.append(dialog)
@@ -191,6 +195,15 @@ class FakeSupabaseForLogin:
                 user=SimpleNamespace(id=auth_user_id, email="buyer@example.com")
             )
         )
+        self.functions = SimpleNamespace(
+            invoke=lambda _name, options: {
+                "status": {
+                    "check": "ready",
+                    "clear": "cleared",
+                    "failure": "recorded",
+                }.get(options["body"].get("action"), "failed")
+            },
+        )
         self.queries = []
         self.rpc_calls = []
 
@@ -199,17 +212,6 @@ class FakeSupabaseForLogin:
 
         class FakeRpcQuery:
             def execute(inner_self):
-                if name == "login_lock_status":
-                    return SimpleNamespace(
-                        data=[
-                            {
-                                "is_locked": False,
-                                "retry_after_seconds": 0,
-                            }
-                        ]
-                    )
-                if name == "clear_login_lockout":
-                    return SimpleNamespace(data=True)
                 if name == "current_user_access_status":
                     return SimpleNamespace(
                         data=[{"role_key": "buyer", "is_active": True}]
@@ -357,6 +359,19 @@ def _find_sign_in_button(root: ft.Control) -> ft.Control:
     raise AssertionError("Sign-in button not found")
 
 
+def _fill_login_credentials(root: ft.Control) -> None:
+    for control in _walk(root):
+        if not isinstance(control, ft.TextField):
+            continue
+        if control.hint_text == "Email address":
+            control.value = "buyer@example.com"
+        elif control.hint_text == "Password":
+            control.value = "valid-password"
+        else:
+            continue
+        control.on_change(SimpleNamespace(control=control))
+
+
 # --- Regression tests for main.py buyer login flow ---
 
 def test_buyer_login_profile_query_includes_id_column(monkeypatch) -> None:
@@ -384,6 +399,7 @@ def test_buyer_login_profile_query_includes_id_column(monkeypatch) -> None:
 
     # Find and click sign in button
     sign_in_button = _find_sign_in_button(root)
+    _fill_login_credentials(root)
     sign_in_button.on_click(None)
 
     # Verify buyer_profiles query was made with 'id' in SELECT
@@ -430,6 +446,7 @@ def test_buyer_login_offer_query_uses_correct_buyer_profile_id(monkeypatch) -> N
     root = page.controls[0]
 
     sign_in_button = _find_sign_in_button(root)
+    _fill_login_credentials(root)
     sign_in_button.on_click(None)
 
     # Verify buyer_offers query was made with correct filters
@@ -489,6 +506,7 @@ def test_buyer_login_surfaces_offer_load_failure_instead_of_no_offer(
 
     page = FakePageLogin()
     shared_main.main(page, start_view="login")
+    _fill_login_credentials(page.controls[0])
     _find_sign_in_button(page.controls[0]).on_click(None)
 
     [buyer] = buyer_accounts
@@ -548,6 +566,7 @@ def test_buyer_login_loads_persisted_offer_status_and_review_note(
 
     page = FakePageLogin()
     shared_main.main(page, start_view="login")
+    _fill_login_credentials(page.controls[0])
     _find_sign_in_button(page.controls[0]).on_click(None)
 
     [buyer] = buyer_accounts
@@ -582,6 +601,7 @@ def test_buyer_login_with_no_offer_succeeds(monkeypatch) -> None:
     root = page.controls[0]
 
     sign_in_button = _find_sign_in_button(root)
+    _fill_login_credentials(root)
     sign_in_button.on_click(None)
 
     # Verify buyer_offers query was made but returned None

@@ -153,6 +153,7 @@ def test_update_own_profile_without_encryption_rejects_contact_without_plaintext
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("UMANI_ENCRYPTION_SERVICE_URL", raising=False)
+    monkeypatch.setenv("UMANI_CONTACT_PROTECTION_ENABLED", "false")
     supabase = FakeSupabase()
 
     with pytest.raises(

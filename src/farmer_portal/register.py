@@ -248,6 +248,9 @@ def build_register_content(
     on_submit=None,
     on_sign_in=None,
     on_back=None,
+    title: str = "Create Your Account",
+    subtitle: str = "Join umAnI and start comparing palay buyers.",
+    submit_label: str = "Create Account",
 ) -> ft.Stack:
     width_scale = horizontal_scale if horizontal_scale is not None else scale
     text_scale = font_scale if font_scale is not None else scale
@@ -411,7 +414,7 @@ def build_register_content(
     layers.extend(
         [
             text_layer(
-                "Create Your Account",
+                title,
                 0,
                 124,
                 FRAME_WIDTH,
@@ -423,7 +426,7 @@ def build_register_content(
                 font_scale=text_scale,
             ),
             text_layer(
-                "Join umAnI and start comparing palay buyers.",
+                subtitle,
                 0,
                 164,
                 FRAME_WIDTH,
@@ -497,7 +500,7 @@ def build_register_content(
                 horizontal_scale=width_scale,
             ),
             text_layer(
-                "Create Account",
+                submit_label,
                 49 + form_offset,
                 635,
                 275,

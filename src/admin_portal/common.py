@@ -26,7 +26,7 @@ BACKGROUND_ASSET = "login_background.png"
 MARK_ASSET = "login_brand_mark.png"
 WORDMARK_ASSET = "farmer_dashboard/dashboard_logo.png"
 USER_ICON_ASSET = "login_user.svg"
-PASSWORD_ICON_ASSET = "login_password.svg"
+PASSWORD_ICON_ASSET = "login_password.svg"  # nosec B105
 EYE_OFF_ASSET = "login_eye.svg"
 
 ADMIN_PANEL = "#1E270F"

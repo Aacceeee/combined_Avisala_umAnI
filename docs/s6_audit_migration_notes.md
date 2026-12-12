@@ -45,8 +45,9 @@ chain are redacted; direct authenticated table reads are revoked, and the G1
 Auditor RPC returns redacted old/new values. Database administrators can still
 access the original legacy records and must protect that privileged access.
 
-The S6 migration itself has not been applied to any hosted database. The
-PostgreSQL canonicalization test extracts the migration's function definitions
-and runs them in a transaction against a disposable local PostgreSQL database
-when `UMANI_LOCAL_POSTGRES_TEST_DSN` is configured. The test rejects non-local
+The deployment record lists S6 as applied to production. Signing-key
+provisioning and live chain verification remain unconfirmed. The PostgreSQL
+canonicalization test extracts the migration's function definitions and runs
+them in a transaction against a disposable local PostgreSQL database when
+`UMANI_LOCAL_POSTGRES_TEST_DSN` is configured. The test rejects non-local
 database hosts and rolls back its temporary schema.

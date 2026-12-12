@@ -993,7 +993,7 @@ def main(
         "language": "English",
         "updates_enabled": True,
         "passwords": {"current": "", "new": "", "confirm": ""},
-        "password_processing": False,
+        "password_processing": False,  # nosec B105
     }
 
     def on_home(_event: ft.ControlEvent) -> None:

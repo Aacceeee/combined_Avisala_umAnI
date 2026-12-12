@@ -9,6 +9,8 @@ import pytest
 
 from authentication import (
     AuthenticationError,
+    INVALID_CREDENTIALS_MESSAGE,
+    LOGIN_LOCKOUT_MESSAGE,
     authenticate_user,
     logout_user,
     reauthenticate_current_user,
@@ -46,6 +48,24 @@ class FakeAuthError(Exception):
         self.message = message
 
 
+class FakeFunctions:
+    def __init__(self, owner) -> None:
+        self.owner = owner
+        self.calls = []
+
+    def invoke(self, name, options):
+        self.calls.append((name, options))
+        self.owner.events.append(("function", name, options))
+        action = options["body"].get("action")
+        if action == "check":
+            return {"status": self.owner.check_login_lockout_result}
+        if action == "failure":
+            return {"status": "recorded"}
+        if action == "clear":
+            return {"status": self.owner.clear_login_lockout_result}
+        return {"status": "failed"}
+
+
 class FakeSupabase:
     def __init__(
         self,
@@ -53,10 +73,8 @@ class FakeSupabase:
         role="farmer",
         active=True,
         auth_error=None,
-        locked=False,
-        retry_after_seconds=0,
-        lock_after_failure=False,
-        clear_login_lockout=True,
+        check_login_lockout="ready",
+        clear_login_lockout="cleared",
     ) -> None:
         self.events = []
         self.auth = FakeAuth(
@@ -70,10 +88,9 @@ class FakeSupabase:
         self.active = active
         self.rpc_calls = []
         self.revoke_error = None
-        self.locked = locked
-        self.retry_after_seconds = retry_after_seconds
-        self.lock_after_failure = lock_after_failure
+        self.check_login_lockout_result = check_login_lockout
         self.clear_login_lockout_result = clear_login_lockout
+        self.functions = FakeFunctions(self)
 
     def rpc(self, name, parameters=None):
         self.rpc_calls.append((name, parameters))
@@ -82,22 +99,6 @@ class FakeSupabase:
             raise self.revoke_error
         if name == "revoke_current_auth_session":
             result = SimpleNamespace(data=True)
-        elif name == "login_lock_status":
-            result = SimpleNamespace(
-                data=[
-                    {
-                        "is_locked": self.locked,
-                        "retry_after_seconds": self.retry_after_seconds,
-                    }
-                ]
-            )
-        elif name == "clear_login_lockout":
-            result = SimpleNamespace(data=self.clear_login_lockout_result)
-        elif name == "record_login_failure_and_lock":
-            if self.lock_after_failure:
-                self.locked = True
-                self.retry_after_seconds = 900
-            result = SimpleNamespace(data=None)
         elif name == "current_user_access_status":
             result = SimpleNamespace(
                 data=[{"role_key": self.role, "is_active": self.active}]
@@ -120,49 +121,70 @@ def test_unknown_user_and_wrong_password_share_the_same_message(code, message) -
     with pytest.raises(AuthenticationError) as raised:
         authenticate_user(supabase, "  person@example.com  ", "wrong-password")
 
-    assert raised.value.user_message == "The email or password is incorrect."
+    assert raised.value.user_message == INVALID_CREDENTIALS_MESSAGE
     assert supabase.auth.sign_in_payload == {
         "email": "person@example.com",
         "password": "wrong-password",
     }
-    assert supabase.rpc_calls == [
-        ("login_lock_status", {"target_identifier": "person@example.com"}),
+    assert supabase.rpc_calls == []
+    assert supabase.functions.calls == [
         (
-            "record_login_failure_and_lock",
-            {"target_identifier": "person@example.com"},
+            "login-lockout",
+            {
+                "body": {"action": "check", "email": "person@example.com"},
+                "responseType": "json",
+            },
         ),
-        ("login_lock_status", {"target_identifier": "person@example.com"}),
+        (
+            "login-lockout",
+            {
+                "body": {"action": "failure", "email": "person@example.com"},
+                "responseType": "json",
+            },
+        ),
     ]
-    assert "wrong-password" not in repr(supabase.rpc_calls)
+    assert "wrong-password" not in repr(supabase.functions.calls)
 
 
-def test_locked_account_is_rejected_before_password_auth() -> None:
-    supabase = FakeSupabase(locked=True, retry_after_seconds=90)
+def test_locked_email_client_pair_shows_wait_message() -> None:
+    supabase = FakeSupabase(check_login_lockout="locked")
 
     with pytest.raises(AuthenticationError) as raised:
         authenticate_user(supabase, "person@example.com", "valid-password")
 
-    assert raised.value.user_message == (
-        "Too many incorrect sign-in attempts. Please wait 2 minutes before trying again."
-    )
+    assert raised.value.user_message == LOGIN_LOCKOUT_MESSAGE
+    assert "15 minutes" in raised.value.user_message
     assert supabase.auth.sign_in_payload is None
-    assert supabase.rpc_calls == [
-        ("login_lock_status", {"target_identifier": "person@example.com"})
+    assert supabase.auth.sign_out_options == []
+    assert supabase.rpc_calls == []
+    assert supabase.functions.calls == [
+        (
+            "login-lockout",
+            {
+                "body": {"action": "check", "email": "person@example.com"},
+                "responseType": "json",
+            },
+        )
     ]
 
 
-def test_fifth_failed_attempt_reports_the_new_account_lockout() -> None:
+def test_failed_attempt_does_not_disclose_when_the_fifth_attempt_locks() -> None:
     supabase = FakeSupabase(
-        auth_error=FakeAuthError("invalid_credentials", "Invalid login credentials"),
-        lock_after_failure=True,
+        auth_error=FakeAuthError("invalid_credentials", "Invalid login credentials")
     )
 
     with pytest.raises(AuthenticationError) as raised:
         authenticate_user(supabase, "person@example.com", "wrong-password")
 
-    assert raised.value.user_message == (
-        "Too many incorrect sign-in attempts. Please wait 15 minutes before trying again."
-    )
+    assert raised.value.user_message == INVALID_CREDENTIALS_MESSAGE
+    assert supabase.functions.calls[0][1]["body"] == {
+        "action": "check",
+        "email": "person@example.com",
+    }
+    assert supabase.functions.calls[1][1]["body"] == {
+        "action": "failure",
+        "email": "person@example.com",
+    }
 
 
 def test_unconfirmed_email_uses_the_generic_login_failure_message() -> None:
@@ -173,7 +195,7 @@ def test_unconfirmed_email_uses_the_generic_login_failure_message() -> None:
     with pytest.raises(AuthenticationError) as raised:
         authenticate_user(supabase, "person@example.com", "valid-password")
 
-    assert raised.value.user_message == "The email or password is incorrect."
+    assert raised.value.user_message == INVALID_CREDENTIALS_MESSAGE
 
 
 def test_successful_login_uses_supabase_role_status() -> None:
@@ -185,11 +207,34 @@ def test_successful_login_uses_supabase_role_status() -> None:
     assert account.role == "auditor"
     assert supabase.auth.sign_out_options == []
     assert supabase.rpc_calls == [
-        ("login_lock_status", {"target_identifier": "audit@example.com"}),
-        ("clear_login_lockout", None),
         ("record_login_success", {}),
         ("current_user_access_status", None),
     ]
+    assert supabase.functions.calls == [
+        (
+            "login-lockout",
+            {
+                "body": {"action": "check", "email": "audit@example.com"},
+                "responseType": "json",
+            },
+        ),
+        (
+            "login-lockout",
+            {"body": {"action": "clear"}, "responseType": "json"},
+        ),
+    ]
+
+
+def test_pending_auditor_login_is_rejected_with_approval_message() -> None:
+    supabase = FakeSupabase(role="auditor_pending", active=False)
+
+    with pytest.raises(AuthenticationError) as raised:
+        authenticate_user(supabase, "audit@example.com", "valid-password")
+
+    assert raised.value.user_message == (
+        "Your Auditor access request is awaiting Admin approval."
+    )
+    assert supabase.auth.sign_out_options == [{"scope": "local"}]
 
 
 def test_inactive_account_is_rejected_and_local_session_cleared() -> None:
@@ -198,7 +243,7 @@ def test_inactive_account_is_rejected_and_local_session_cleared() -> None:
     with pytest.raises(AuthenticationError) as raised:
         authenticate_user(supabase, "buyer@example.com", "valid-password")
 
-    assert raised.value.user_message == "The email or password is incorrect."
+    assert raised.value.user_message == INVALID_CREDENTIALS_MESSAGE
     assert supabase.auth.sign_out_options == [{"scope": "local"}]
 
 
@@ -246,7 +291,7 @@ def test_reauthentication_rejects_an_incorrect_password() -> None:
     with pytest.raises(AuthenticationError) as raised:
         reauthenticate_current_user(supabase, "wrong-password")
 
-    assert raised.value.user_message == "The email or password is incorrect."
+    assert raised.value.user_message == INVALID_CREDENTIALS_MESSAGE
 
 
 def test_reauthentication_rejects_a_different_account() -> None:
@@ -258,12 +303,14 @@ def test_reauthentication_rejects_a_different_account() -> None:
     with pytest.raises(AuthenticationError) as raised:
         reauthenticate_current_user(supabase, "valid-password")
 
-    assert raised.value.user_message == "The email or password is incorrect."
+    assert raised.value.user_message == INVALID_CREDENTIALS_MESSAGE
     assert supabase.auth.sign_out_options == [{"scope": "local"}]
 
 
 def test_preview_identities_do_not_store_credentials() -> None:
-    account_field_names = {field.name for field in fields(account_preview.PreviewAccount)}
+    account_field_names = {
+        field.name for field in fields(account_preview.PreviewAccount)
+    }
 
     assert not account_field_names.intersection(
         {"password", "password_hash", "credential", "token"}
@@ -273,9 +320,7 @@ def test_preview_identities_do_not_store_credentials() -> None:
 
 
 def test_local_supabase_auth_has_password_floor_token_expiry_and_throttling() -> None:
-    config_path = (
-        Path(__file__).resolve().parents[1] / "supabase" / "config.jsonc"
-    )
+    config_path = Path(__file__).resolve().parents[1] / "supabase" / "config.jsonc"
     config_text = config_path.read_text(encoding="utf-8")
 
     def configured_integer(setting: str) -> int:
@@ -285,8 +330,7 @@ def test_local_supabase_auth_has_password_floor_token_expiry_and_throttling() ->
 
     assert configured_integer("minimum_password_length") >= 12
     assert (
-        '"password_requirements": "lower_upper_letters_digits_symbols"'
-        in config_text
+        '"password_requirements": "lower_upper_letters_digits_symbols"' in config_text
     )
     assert 0 < configured_integer("jwt_expiry") <= 3600
     assert configured_integer("sign_in_sign_ups") > 0

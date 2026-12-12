@@ -635,9 +635,11 @@ def main(
     state = {
         "view": start_view,
         "identifier": "",
-        "password": "",
-        "password_visible": False,
+        "password": "",  # nosec B105
+        "password_visible": False,  # nosec B105
+        "login_processing": False,
         "farmer_values": {key: "" for key in ("full_name", "email", "username", "password", "confirm_password")},
+        "auditor_values": {key: "" for key in ("full_name", "email", "username", "password", "confirm_password")},
         "buyer_values": {key: "" for key in ("business_name", "business_type", "address", "full_name", "email", "username", "password", "confirm_password")},
         "message": notice,
         "field_errors": {},
@@ -1124,63 +1126,102 @@ def main(
         render()
 
     def on_sign_in(_event: ft.ControlEvent) -> None:
+        if state["login_processing"]:
+            return
+
+        identifier = state["identifier"].strip()
+        password = state["password"]
+        if not identifier:
+            state["message"] = "Enter your email address."
+            render()
+            return
+        valid_email, email_error = validation.email(identifier)
+        if not valid_email:
+            state["message"] = email_error or "Enter a valid email address."
+            render()
+            return
+        if not password:
+            state["message"] = "Enter your password."
+            render()
+            return
+
+        state["login_processing"] = True
+        state["message"] = "Checking your sign-in..."
+        render()
+        page.run_task(complete_sign_in, identifier, password)
+
+    async def complete_sign_in(identifier: str, password: str) -> None:
         try:
             from supabase_client import get_supabase_client
 
             supabase = get_supabase_client()
-            authenticated = authenticate_user(
+            authenticated = await asyncio.to_thread(
+                authenticate_user,
                 supabase,
-                state["identifier"],
-                state["password"],
+                identifier,
+                password,
             )
         except AuthenticationError as error:
+            state["login_processing"] = False
             state["message"] = error.user_message
             render()
             return
         except Exception:
             logger.exception("Unexpected shared sign-in failure.")
+            state["login_processing"] = False
             state["message"] = "Unable to sign in right now. Please try again."
             render()
             return
 
         state["auth_client"] = supabase
-        state["password"] = ""
+        state["password"] = ""  # nosec B105
         role = authenticated.role
         if role == "admin":
+            state["login_processing"] = False
+            state["message"] = ""
             enter_role(role="admin", supabase=supabase)
             return
         if role == "farmer":
+            state["login_processing"] = False
+            state["message"] = ""
             enter_role(role="farmer", supabase=supabase)
             return
         if role == "auditor":
+            state["login_processing"] = False
+            state["message"] = ""
             enter_role(role="auditor", supabase=supabase)
             return
 
+        state["message"] = "Loading your buyer account..."
+        render()
         try:
-            buyer_profile = buyer_resource_service.load_own_profile(
+            buyer_profile = await asyncio.to_thread(
+                buyer_resource_service.load_own_profile,
                 supabase,
                 authenticated.user_id,
             )
         except Exception:
             try:
-                logout_user(supabase)
+                await asyncio.to_thread(logout_user, supabase)
             except Exception:
                 logger.exception(
                     "Could not clear the session after buyer profile lookup failed."
                 )
             state["auth_client"] = None
+            state["login_processing"] = False
             state["message"] = "Unable to load your buyer profile. Please try again."
             render()
             return
 
         if buyer_profile is None:
             try:
-                logout_user(supabase)
+                await asyncio.to_thread(logout_user, supabase)
             except Exception:
                 logger.exception(
                     "Could not clear the session after buyer profile was not found."
                 )
             state["auth_client"] = None
+            state["login_processing"] = False
             state["message"] = "Your buyer profile was not found. Please contact support."
             render()
             return
@@ -1188,23 +1229,25 @@ def main(
         active = buyer_profile.get("is_active")
         if not isinstance(active, bool):
             try:
-                logout_user(supabase)
+                await asyncio.to_thread(logout_user, supabase)
             except Exception:
                 logger.exception(
                     "Could not clear the session after buyer status validation failed."
                 )
             state["auth_client"] = None
+            state["login_processing"] = False
             state["message"] = "Unable to verify your buyer account status. Please contact support."
             render()
             return
         if not active:
             try:
-                logout_user(supabase)
+                await asyncio.to_thread(logout_user, supabase)
             except Exception:
                 logger.exception(
                     "Could not clear the session after inactive buyer login."
                 )
             state["auth_client"] = None
+            state["login_processing"] = False
             state["message"] = INVALID_CREDENTIALS_MESSAGE
             render()
             return
@@ -1212,12 +1255,13 @@ def main(
         verification_status = buyer_profile.get("verification_status")
         if verification_status not in account_preview.BUYER_VERIFICATION_STATUSES:
             try:
-                logout_user(supabase)
+                await asyncio.to_thread(logout_user, supabase)
             except Exception:
                 logger.exception(
                     "Could not clear the session after buyer verification validation failed."
                 )
             state["auth_client"] = None
+            state["login_processing"] = False
             state["message"] = "Unable to verify your buyer account status. Please contact support."
             render()
             return
@@ -1225,12 +1269,13 @@ def main(
         buyer_profile_id = buyer_profile.get("id")
         if not isinstance(buyer_profile_id, str):
             try:
-                logout_user(supabase)
+                await asyncio.to_thread(logout_user, supabase)
             except Exception:
                 logger.exception(
                     "Could not clear the session after buyer profile ID validation failed."
                 )
             state["auth_client"] = None
+            state["login_processing"] = False
             state["message"] = "Unable to identify your buyer profile. Please contact support."
             render()
             return
@@ -1245,7 +1290,8 @@ def main(
             and address.strip()
         ):
             try:
-                result = supabase.functions.invoke(
+                result = await asyncio.to_thread(
+                    supabase.functions.invoke,
                     "geocode-buyer-address",
                     {"body": {}, "responseType": "json"},
                 )
@@ -1294,7 +1340,8 @@ def main(
         offer_load_failed = False
         if supabase is not None:
             try:
-                offer_data = buyer_resource_service.load_current_offer(
+                offer_data = await asyncio.to_thread(
+                    buyer_resource_service.load_current_offer,
                     supabase,
                     buyer_profile_id,
                 )
@@ -1379,10 +1426,12 @@ def main(
             verification_reason=buyer_profile.get("rejection_reason") or "",
             account_identifier=authenticated.user_id,
         )
+        state["login_processing"] = False
+        state["message"] = ""
         enter_role(buyer_account, role="buyer", supabase=supabase)
 
     def on_forgot_password(_event: ft.ControlEvent) -> None:
-        state["password"] = ""
+        state["password"] = ""  # nosec B105
         state["password_visible"] = False
         try:
             ensure_recovery_callback()
@@ -1437,7 +1486,11 @@ def main(
         render()
 
     def on_registration_choice(role: str) -> None:
-        state["view"] = "farmer_registration" if role == "farmer" else "buyer_registration"
+        state["view"] = {
+            "farmer": "farmer_registration",
+            "buyer": "buyer_registration",
+            "auditor": "auditor_registration",
+        }[role]
         state["message"] = ""
         render()
 
@@ -1535,7 +1588,7 @@ def main(
 
         state["farmer_values"] = {key: "" for key in state["farmer_values"]}
         state["identifier"] = ""
-        state["password"] = ""
+        state["password"] = ""  # nosec B105
         state["view"] = "login"
         state["message"] = ""
         render()
@@ -1546,6 +1599,73 @@ def main(
                 if getattr(response, "session", None) is None
                 else "Account created. Sign in to continue."
             )
+        )
+
+    def on_register_auditor(_event: ft.ControlEvent) -> None:
+        values = state["auditor_values"]
+        error = valid_credentials(values)
+        if error:
+            state["message"] = error
+            render()
+            buyer_common.show_feedback(page, error)
+            return
+
+        try:
+            supabase = get_supabase_client()
+            response = supabase.auth.sign_up({
+                "email": values["email"].strip().lower(),
+                "password": values["password"],
+                "options": {
+                    "data": {
+                        "role": "auditor_request",
+                        "username": values["username"].strip(),
+                        "full_name": values["full_name"].strip(),
+                    },
+                },
+            })
+        except Exception as error:
+            logger.exception("Auditor access request failed during Auth signup.")
+            error_message = str(getattr(error, "message", error)).casefold()
+            error_code = getattr(error, "code", None)
+            if (
+                error_code in ("user_already_exists", "email_exists")
+                or "already registered" in error_message
+                or "already exists" in error_message
+            ):
+                message = (
+                    "That email address is already in use. Please sign in or use a "
+                    "different email address."
+                )
+            elif error_code == "23505" and "username" in error_message:
+                message = "That username is already in use."
+            else:
+                message = (
+                    "We couldn't submit your Auditor access request right now. "
+                    "Please try again."
+                )
+            state["message"] = message
+            render()
+            buyer_common.show_feedback(page, message)
+            return
+
+        if response.user is None or not response.user.identities:
+            state["message"] = (
+                "We couldn't submit a request with that email. If you already "
+                "registered, sign in or use a different email address."
+            )
+            render()
+            buyer_common.show_feedback(page, state["message"])
+            return
+
+        state["auditor_values"] = {key: "" for key in state["auditor_values"]}
+        state["identifier"] = ""
+        state["password"] = ""  # nosec B105
+        state["view"] = "login"
+        state["message"] = ""
+        render()
+        show_registration_feedback(
+            "Request submitted. Confirm your email; Auditor access stays blocked "
+            "until an Admin approves your request."
         )
 
     def on_register_buyer(_event: ft.ControlEvent) -> None:
@@ -1690,7 +1810,7 @@ def main(
                 key: "" for key in state["buyer_values"]
             }
             state["identifier"] = ""
-            state["password"] = ""
+            state["password"] = ""  # nosec B105
             state["view"] = "login"
             state["message"] = (
                 "Your account may have been created, but its Buyer profile could "
@@ -1755,7 +1875,7 @@ def main(
 
         state["buyer_values"] = {key: "" for key in state["buyer_values"]}
         state["identifier"] = ""
-        state["password"] = ""
+        state["password"] = ""  # nosec B105
         state["buyer_processing"] = False
         state["view"] = "login"
         if session is None:
@@ -1789,6 +1909,7 @@ def main(
                     ft.Text("Choose your account type", size=13 * scale, color="#FFFFFF", font_family="Inter"),
                     ft.Container(height=42 * scale, bgcolor="#245B15", border=ft.Border.all(scale, "#FFFFFF"), border_radius=24 * scale, alignment=ft.Alignment.CENTER, on_click=lambda _e: on_registration_choice("farmer"), content=ft.Text("Register as Farmer", size=14 * scale, color="#FFFFFF", font_family="Inter", weight=ft.FontWeight.W_700)),
                     ft.Container(height=42 * scale, bgcolor="#245B15", border=ft.Border.all(scale, "#FFFFFF"), border_radius=24 * scale, alignment=ft.Alignment.CENTER, on_click=lambda _e: on_registration_choice("buyer"), content=ft.Text("Register as Buyer", size=14 * scale, color="#FFFFFF", font_family="Inter", weight=ft.FontWeight.W_700)),
+                    ft.Container(height=42 * scale, bgcolor="#245B15", border=ft.Border.all(scale, "#FFFFFF"), border_radius=24 * scale, alignment=ft.Alignment.CENTER, on_click=lambda _e: on_registration_choice("auditor"), content=ft.Text("Request Auditor Access", size=14 * scale, color="#FFFFFF", font_family="Inter", weight=ft.FontWeight.W_700)),
                     ft.TextButton("Back to Sign In", on_click=lambda _e: set_view("login"), style=ft.ButtonStyle(color="#FFFFFF")),
                 ],
             ),
@@ -1949,9 +2070,56 @@ def main(
                 on_google_sign_in=on_google_sign_in, on_create_account=on_create_account,
                 identifier=state["identifier"], password=state["password"],
                 password_visible=state["password_visible"],
+                processing=state["login_processing"],
             )
             if state["message"]:
-                screen.controls.append(ft.Container(left=30*scale, top=120*scale, width=333*scale, alignment=ft.Alignment.CENTER, content=ft.Text(state["message"], size=10*scale, color="#FFFFFF", font_family="Inter", text_align=ft.TextAlign.CENTER)))
+                screen.controls.append(
+                    ft.Container(
+                        left=30 * scale,
+                        top=96 * scale,
+                        width=333 * scale,
+                        height=44 * scale,
+                        padding=ft.Padding.symmetric(
+                            horizontal=10 * scale,
+                            vertical=5 * scale,
+                        ),
+                        bgcolor=(
+                            "#214A1C"
+                            if state["login_processing"]
+                            else "#4B1E1E"
+                        ),
+                        border_radius=9 * scale,
+                        alignment=ft.Alignment.CENTER,
+                        content=ft.Row(
+                            spacing=8 * scale,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            controls=[
+                                (
+                                    ft.ProgressRing(
+                                        width=15 * scale,
+                                        height=15 * scale,
+                                        color="#FFFFFF",
+                                        stroke_width=2,
+                                    )
+                                    if state["login_processing"]
+                                    else ft.Icon(
+                                        ft.Icons.INFO_OUTLINE,
+                                        size=16 * scale,
+                                        color="#FFFFFF",
+                                    )
+                                ),
+                                ft.Text(
+                                    state["message"],
+                                    size=11 * scale,
+                                    color="#FFFFFF",
+                                    font_family="Inter",
+                                    text_align=ft.TextAlign.LEFT,
+                                    expand=True,
+                                ),
+                            ],
+                        ),
+                    )
+                )
             root.controls = [ft.Image(src=BACKGROUND_ASSET, width=width, height=height, fit=ft.BoxFit.COVER),
                              ft.Container(width=width, height=height, bgcolor=ft.Colors.with_opacity(0.38,"#6F3A3A")),
                              ft.Container(left=(width-FRAME_WIDTH*scale)/2, top=(height-FRAME_HEIGHT*scale)/2, width=FRAME_WIDTH*scale, height=FRAME_HEIGHT*scale, clip_behavior=ft.ClipBehavior.HARD_EDGE, content=screen)]
@@ -1963,6 +2131,38 @@ def main(
                 desktop_factor=1.0 if width >= 720 else 0.0,
                 values=state["farmer_values"], on_change=lambda key,event:on_registration_change("farmer_values",key,event),
                 on_submit=on_register_farmer, on_sign_in=lambda _e:set_view("login"), on_back=lambda _e:set_view("registration_choice"))
+            if state["message"]:
+                screen.controls.append(ft.Container(
+                    left=20 * scale, top=188 * scale, width=353 * scale, height=40 * scale,
+                    bgcolor=ft.Colors.with_opacity(0.48, "#080B06"),
+                    border_radius=8 * scale, alignment=ft.Alignment.CENTER,
+                    padding=ft.Padding.symmetric(horizontal=6 * scale, vertical=2 * scale),
+                    content=ft.Text(state["message"], size=10 * scale, color="#FFFFFF",
+                                    font_family="Inter", text_align=ft.TextAlign.CENTER,
+                                    style=text_shadow(scale)),
+                ))
+            root.controls = [ft.Image(src=BACKGROUND_ASSET,width=width,height=height,fit=ft.BoxFit.COVER),ft.Container(width=width,height=height,bgcolor=ft.Colors.with_opacity(0.38,"#6F3A3A")),ft.Container(left=(width-FRAME_WIDTH*scale)/2,top=(height-FRAME_HEIGHT*scale)/2,width=FRAME_WIDTH*scale,height=FRAME_HEIGHT*scale,clip_behavior=ft.ClipBehavior.HARD_EDGE,content=screen)]
+            if width >= 720:
+                root.controls.append(ft.Container(left=20 * scale, top=20 * scale, width=42 * scale,
+                    height=36 * scale, on_click=lambda _e: set_view("registration_choice"),
+                    content=ft.Image(src="register/register_back.svg", fit=ft.BoxFit.CONTAIN)))
+        elif state["view"] == "auditor_registration":
+            scale = min(width/FRAME_WIDTH,height/FRAME_HEIGHT,1.15)
+            screen = farmer_register.build_register_content(
+                scale,
+                use_reference_background=False,
+                desktop_factor=1.0 if width >= 720 else 0.0,
+                values=state["auditor_values"],
+                on_change=lambda key, event: on_registration_change(
+                    "auditor_values", key, event
+                ),
+                on_submit=on_register_auditor,
+                on_sign_in=lambda _e: set_view("login"),
+                on_back=lambda _e: set_view("registration_choice"),
+                title="Request Auditor Access",
+                subtitle="Create an account for Admin review.",
+                submit_label="Submit Request",
+            )
             if state["message"]:
                 screen.controls.append(ft.Container(
                     left=20 * scale, top=188 * scale, width=353 * scale, height=40 * scale,
