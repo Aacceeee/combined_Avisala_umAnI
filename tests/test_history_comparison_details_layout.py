@@ -8,9 +8,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import flet as ft
 import pytest
 
-from farmer_portal import buyer_details, comparison_records
-from farmer_portal import history_comparison_details as comparison_details
-from farmer_portal import comparison_history
+from views.farmer_portal import buyer_details, comparison_records
+from views.farmer_portal import history_comparison_details as comparison_details
+from views.farmer_portal import comparison_history
 
 
 def _record() -> comparison_records.ComparisonRecord:

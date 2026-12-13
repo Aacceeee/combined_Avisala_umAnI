@@ -6,14 +6,14 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(
     0,
-    str(Path(__file__).resolve().parents[1] / "src" / "farmer_portal"),
+    str(Path(__file__).resolve().parents[1] / "src" / "views" / "farmer_portal"),
 )
 
 import flet as ft
 import pytest
 
-from farmer_portal import offer_preview
-from buyer_portal import common, dashboard, login, manage_offer
+from views.farmer_portal import offer_preview
+from views.buyer_portal import common, dashboard, login, manage_offer
 
 
 class FakePage:
@@ -266,7 +266,7 @@ def _dialog_text(page: FakePage) -> str:
 
 @pytest.fixture
 def offer_flow(monkeypatch):
-    import supabase_client
+    import data.supabase_client as supabase_client
 
     captured = {"offer_forms": [], "dashboards": []}
     monkeypatch.setenv("UMANI_CONTACT_PROTECTION_ENABLED", "true")
@@ -377,7 +377,7 @@ def _fill_login_credentials(root: ft.Control) -> None:
 def test_buyer_login_profile_query_includes_id_column(monkeypatch) -> None:
     """Test that buyer_profiles SELECT includes 'id' column."""
     import main as shared_main
-    import supabase_client
+    import data.supabase_client as supabase_client
 
     buyer_profile = {
         "id": "buyer-profile-1",
@@ -415,7 +415,7 @@ def test_buyer_login_profile_query_includes_id_column(monkeypatch) -> None:
 def test_buyer_login_offer_query_uses_correct_buyer_profile_id(monkeypatch) -> None:
     """Test that buyer_offers query filters by buyer_profile.id and is_current=true."""
     import main as shared_main
-    import supabase_client
+    import data.supabase_client as supabase_client
 
     buyer_profile = {
         "id": "buyer-profile-1",
@@ -479,7 +479,7 @@ def test_buyer_login_surfaces_offer_load_failure_instead_of_no_offer(
     monkeypatch,
 ) -> None:
     import main as shared_main
-    import supabase_client
+    import data.supabase_client as supabase_client
 
     buyer_profile = {
         "id": "buyer-profile-1",
@@ -528,7 +528,7 @@ def test_buyer_login_loads_persisted_offer_status_and_review_note(
     status_note: str,
 ) -> None:
     import main as shared_main
-    import supabase_client
+    import data.supabase_client as supabase_client
 
     buyer_profile = {
         "id": "buyer-profile-1",
@@ -580,7 +580,7 @@ def test_buyer_login_loads_persisted_offer_status_and_review_note(
 def test_buyer_login_with_no_offer_succeeds(monkeypatch) -> None:
     """Test that authenticated Buyer with no offer can still log in."""
     import main as shared_main
-    import supabase_client
+    import data.supabase_client as supabase_client
 
     buyer_profile = {
         "id": "buyer-profile-2",

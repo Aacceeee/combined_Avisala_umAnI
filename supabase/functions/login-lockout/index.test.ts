@@ -21,12 +21,11 @@ Deno.test("client lockout fingerprint uses the normalized forwarded client IP", 
       return new Response(null, { status: 204 });
     },
   });
-
-  const callFailure = (ip: string) =>
+  const callFailure = (forwardedFor: string) =>
     handler(
       new Request("https://edge.example/login-lockout", {
         method: "POST",
-        headers: { "x-forwarded-for": `198.51.100.1, ${ip}` },
+        headers: { "x-forwarded-for": forwardedFor },
         body: JSON.stringify({
           action: "failure",
           email: "  Person@Example.com ",
@@ -34,19 +33,31 @@ Deno.test("client lockout fingerprint uses the normalized forwarded client IP", 
       }),
     );
 
-  const first = await callFailure("203.0.113.8");
-  const second = await callFailure("203.0.113.9");
+  const first = await callFailure("203.0.113.8, 198.51.100.1");
+  const sameClientDifferentProxy = await callFailure(
+    "203.0.113.8, 198.51.100.2",
+  );
+  const differentClient = await callFailure("203.0.113.9, 198.51.100.1");
 
   assertEquals(first.status, 200);
-  assertEquals(second.status, 200);
+  assertEquals(sameClientDifferentProxy.status, 200);
+  assertEquals(differentClient.status, 200);
   assertEquals(await first.json(), { status: "recorded" });
-  assertEquals(await second.json(), { status: "recorded" });
+  assertEquals(await sameClientDifferentProxy.json(), { status: "recorded" });
+  assertEquals(await differentClient.json(), { status: "recorded" });
   assertEquals(rpcBodies[0].target_identifier, "person@example.com");
-  assertNotEquals(
+  assertEquals(
     rpcBodies[0].target_client_fingerprint,
     rpcBodies[1].target_client_fingerprint,
   );
-  assertEquals(normalizeTrustedClientIp("198.51.100.1, 203.0.113.8"), "203.0.113.8");
+  assertNotEquals(
+    rpcBodies[0].target_client_fingerprint,
+    rpcBodies[2].target_client_fingerprint,
+  );
+  assertEquals(
+    normalizeTrustedClientIp("203.0.113.8, 198.51.100.1"),
+    "203.0.113.8",
+  );
 });
 
 Deno.test("lockout failure response does not disclose account or lock state", async () => {

@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import flet as ft
 
-from farmer_portal import comparison_history, farmer_dashboard, farmer_profile
-from farmer_portal import comparison_records
+from views.farmer_portal import comparison_history, farmer_dashboard, farmer_profile
+from views.farmer_portal import comparison_records
 
 
 class FakeProfileQuery:

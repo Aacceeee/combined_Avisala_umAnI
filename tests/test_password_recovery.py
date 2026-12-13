@@ -9,14 +9,15 @@ from urllib.request import Request, urlopen
 
 import pytest
 
-from password_recovery import (
+from services.password_recovery import (
     INVALID_RECOVERY_MESSAGE,
     RECOVERY_CALLBACK_URL,
     LocalRecoveryCallbackServer,
     RecoveryFlowError,
     RecoverySessionManager,
 )
-import supabase_client
+import data.supabase_client
+import data.supabase_client as supabase_client
 
 
 class FakeAuth:
@@ -434,8 +435,8 @@ def test_supabase_client_keeps_pkce_default_and_allows_implicit_recovery(
         lambda url, key, *, options: calls.append((url, key, options)) or "client",
     )
 
-    assert supabase_client.get_supabase_client() == "client"
-    assert supabase_client.get_supabase_client(flow_type="implicit") == "client"
+    assert data.supabase_client.get_supabase_client() == "client"
+    assert data.supabase_client.get_supabase_client(flow_type="implicit") == "client"
     assert [call[2].flow_type for call in calls] == ["pkce", "implicit"]
     for _url, _key, options in calls:
         options.httpx_client.close()
@@ -464,7 +465,7 @@ def test_staging_uses_only_staging_supabase_credentials(
         lambda url, key, *, options: calls.append((url, key, options)) or "client",
     )
 
-    assert supabase_client.get_supabase_client() == "client"
+    assert data.supabase_client.get_supabase_client() == "client"
     assert calls[0][:2] == ("https://staging.supabase.co", "staging-key")
     calls[0][2].httpx_client.close()
 
@@ -479,7 +480,7 @@ def test_staging_never_falls_back_to_production_credentials(
     monkeypatch.setattr(supabase_client, "SUPABASE_STAGING_PUBLISHABLE_KEY", None)
 
     with pytest.raises(RuntimeError, match="staging environment variables"):
-        supabase_client.get_supabase_client()
+        data.supabase_client.get_supabase_client()
 
 
 def test_supabase_client_configures_httpx_without_deprecation_warnings(
@@ -495,7 +496,7 @@ def test_supabase_client_configures_httpx_without_deprecation_warnings(
 
     with warnings.catch_warnings():
         warnings.simplefilter("error", DeprecationWarning)
-        client = supabase_client.get_supabase_client()
+        client = data.supabase_client.get_supabase_client()
         try:
             _ = client.postgrest
             _ = client.functions

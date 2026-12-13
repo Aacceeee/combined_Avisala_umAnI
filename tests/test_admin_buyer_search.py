@@ -9,11 +9,11 @@ import pytest
 
 sys.path.insert(
     0,
-    str(Path(__file__).resolve().parents[1] / "src" / "farmer_portal"),
+    str(Path(__file__).resolve().parents[1] / "src" / "views" / "farmer_portal"),
 )
 
-from admin_portal import buyers as buyer_screens
-from admin_portal.data import AdminBuyer, search_buyers
+from views.admin_portal import buyers as buyer_screens
+from data.admin_portal.data import AdminBuyer, search_buyers
 from navigation_palette import add_click_feedback
 
 

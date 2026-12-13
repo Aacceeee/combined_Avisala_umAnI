@@ -874,6 +874,7 @@ def test_admin_invitation_uses_auth_invite_and_password_setup_redirect() -> None
     login_source = (
         Path(__file__).resolve().parents[1]
         / "src"
+        / "views"
         / "admin_portal"
         / "login.py"
     ).read_text(encoding="utf-8")

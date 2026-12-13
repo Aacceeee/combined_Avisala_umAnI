@@ -1,4 +1,4 @@
-from src.farmer_portal.preference_parser import (
+from services.farmer_portal.preference_parser import (
     parse_preference,
     get_criteria_template,
     get_payment_template,
@@ -10,7 +10,7 @@ from src.farmer_portal.preference_parser import (
     CRITERIA_TEMPLATE_MAP,
     PAYMENT_TEMPLATE_MAP,
 )
-from src.farmer_portal import ahp
+from services.farmer_portal import ahp
 
 
 class TestCriteriaTemplates:
@@ -109,20 +109,20 @@ class TestPaymentTemplates:
 
 class TestCriteriaKeywordMapping:
     def test_price_explicit_keywords_exist(self):
-        from src.farmer_portal.preference_parser import CRITERIA_KEYWORDS
+        from services.farmer_portal.preference_parser import CRITERIA_KEYWORDS
         assert "offered_price" in CRITERIA_KEYWORDS
         assert "explicit" in CRITERIA_KEYWORDS["offered_price"]
         assert "mention" in CRITERIA_KEYWORDS["offered_price"]
         assert len(CRITERIA_KEYWORDS["offered_price"]["explicit"]) > 0
 
     def test_distance_explicit_keywords_exist(self):
-        from src.farmer_portal.preference_parser import CRITERIA_KEYWORDS
+        from services.farmer_portal.preference_parser import CRITERIA_KEYWORDS
         assert "distance" in CRITERIA_KEYWORDS
         assert "explicit" in CRITERIA_KEYWORDS["distance"]
         assert len(CRITERIA_KEYWORDS["distance"]["explicit"]) > 0
 
     def test_payment_conditions_explicit_keywords_exist(self):
-        from src.farmer_portal.preference_parser import CRITERIA_KEYWORDS
+        from services.farmer_portal.preference_parser import CRITERIA_KEYWORDS
         assert "payment_conditions" in CRITERIA_KEYWORDS
         assert "explicit" in CRITERIA_KEYWORDS["payment_conditions"]
         assert len(CRITERIA_KEYWORDS["payment_conditions"]["explicit"]) > 0
@@ -130,19 +130,19 @@ class TestCriteriaKeywordMapping:
 
 class TestPaymentKeywordMapping:
     def test_cash_explicit_keywords_exist(self):
-        from src.farmer_portal.preference_parser import PAYMENT_METHOD_KEYWORDS
+        from services.farmer_portal.preference_parser import PAYMENT_METHOD_KEYWORDS
         assert "cash_upon_weighing" in PAYMENT_METHOD_KEYWORDS
         assert "explicit" in PAYMENT_METHOD_KEYWORDS["cash_upon_weighing"]
         assert "acceptance" in PAYMENT_METHOD_KEYWORDS["cash_upon_weighing"]
 
     def test_bank_transfer_explicit_keywords_exist(self):
-        from src.farmer_portal.preference_parser import PAYMENT_METHOD_KEYWORDS
+        from services.farmer_portal.preference_parser import PAYMENT_METHOD_KEYWORDS
         assert "bank_transfer" in PAYMENT_METHOD_KEYWORDS
         assert "explicit" in PAYMENT_METHOD_KEYWORDS["bank_transfer"]
         assert "acceptance" in PAYMENT_METHOD_KEYWORDS["bank_transfer"]
 
     def test_cod_explicit_keywords_exist(self):
-        from src.farmer_portal.preference_parser import PAYMENT_METHOD_KEYWORDS
+        from services.farmer_portal.preference_parser import PAYMENT_METHOD_KEYWORDS
         assert "cash_on_delivery" in PAYMENT_METHOD_KEYWORDS
         assert "explicit" in PAYMENT_METHOD_KEYWORDS["cash_on_delivery"]
         assert "acceptance" in PAYMENT_METHOD_KEYWORDS["cash_on_delivery"]

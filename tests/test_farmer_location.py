@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import flet as ft
 import pytest
 
-from farmer_portal import location
+from views.farmer_portal import location
 
 
 class FakePage:

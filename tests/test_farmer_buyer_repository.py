@@ -8,9 +8,9 @@ from httpx import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from farmer_portal import buyer_contact
-from farmer_portal import buyer_details
-from farmer_portal.buyer_repository import (
+from views.farmer_portal import buyer_contact
+from views.farmer_portal import buyer_details
+from data.farmer_portal.buyer_repository import (
     FarmerBuyerRepositoryError,
     SupabaseFarmerBuyerRepository,
 )
@@ -160,7 +160,7 @@ def _records():
 def test_maps_only_verified_current_offers_for_active_verified_buyers(
     monkeypatch,
 ):
-    from farmer_portal import buyer_repository
+    from data.farmer_portal import buyer_repository
 
     monkeypatch.setattr(
         buyer_repository,
@@ -214,7 +214,7 @@ def test_maps_only_verified_current_offers_for_active_verified_buyers(
 
 
 def test_farmer_contact_uses_edge_client_without_render_url(monkeypatch):
-    from farmer_portal import buyer_repository
+    from data.farmer_portal import buyer_repository
 
     monkeypatch.delenv("UMANI_ENCRYPTION_SERVICE_URL", raising=False)
     monkeypatch.setattr(
@@ -244,7 +244,7 @@ def test_farmer_contact_uses_edge_client_without_render_url(monkeypatch):
 def test_farmer_comparison_continues_when_edge_contact_lookup_fails(
     monkeypatch,
 ):
-    from farmer_portal import buyer_repository
+    from data.farmer_portal import buyer_repository
 
     monkeypatch.setattr(
         buyer_repository,
@@ -253,7 +253,7 @@ def test_farmer_comparison_continues_when_edge_contact_lookup_fails(
     )
 
     def unavailable(*_args):
-        from encryption_client import EncryptionServiceUnavailable
+        from services.encryption_client import EncryptionServiceUnavailable
 
         raise EncryptionServiceUnavailable("Edge Function unavailable.")
 

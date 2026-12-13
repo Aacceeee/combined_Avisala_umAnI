@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from authentication import (
+from security.authentication import (
     AuthenticationError,
     INVALID_CREDENTIALS_MESSAGE,
     LOGIN_LOCKOUT_MESSAGE,
@@ -15,7 +15,7 @@ from authentication import (
     logout_user,
     reauthenticate_current_user,
 )
-from farmer_portal import account_preview
+from views.farmer_portal import account_preview
 
 
 class FakeAuth:
@@ -60,7 +60,9 @@ class FakeFunctions:
         if action == "check":
             return {"status": self.owner.check_login_lockout_result}
         if action == "failure":
-            return {"status": "recorded"}
+            if self.owner.record_login_lockout_error is not None:
+                raise self.owner.record_login_lockout_error
+            return {"status": self.owner.record_login_lockout_result}
         if action == "clear":
             return {"status": self.owner.clear_login_lockout_result}
         return {"status": "failed"}
@@ -74,6 +76,8 @@ class FakeSupabase:
         active=True,
         auth_error=None,
         check_login_lockout="ready",
+        record_login_lockout_result="recorded",
+        record_login_lockout_error=None,
         clear_login_lockout="cleared",
     ) -> None:
         self.events = []
@@ -89,6 +93,8 @@ class FakeSupabase:
         self.rpc_calls = []
         self.revoke_error = None
         self.check_login_lockout_result = check_login_lockout
+        self.record_login_lockout_result = record_login_lockout_result
+        self.record_login_lockout_error = record_login_lockout_error
         self.clear_login_lockout_result = clear_login_lockout
         self.functions = FakeFunctions(self)
 
@@ -196,6 +202,22 @@ def test_unconfirmed_email_uses_the_generic_login_failure_message() -> None:
         authenticate_user(supabase, "person@example.com", "valid-password")
 
     assert raised.value.user_message == INVALID_CREDENTIALS_MESSAGE
+    assert supabase.functions.calls[1][1]["body"] == {
+        "action": "failure",
+        "email": "person@example.com",
+    }
+
+
+def test_failed_attempt_recording_error_is_reported_as_service_unavailable() -> None:
+    supabase = FakeSupabase(
+        auth_error=FakeAuthError("invalid_credentials", "Invalid login credentials"),
+        record_login_lockout_error=RuntimeError("lockout function unavailable"),
+    )
+
+    with pytest.raises(AuthenticationError) as raised:
+        authenticate_user(supabase, "person@example.com", "wrong-password")
+
+    assert raised.value.user_message == "Unable to sign in right now. Please try again."
 
 
 def test_successful_login_uses_supabase_role_status() -> None:

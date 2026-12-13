@@ -1,11 +1,11 @@
 import flet as ft
 
-from src.farmer_portal.ai_assistant import (
+from views.farmer_portal.ai_assistant import (
     AssistantFormState,
     desktop_review,
     mobile_review,
 )
-from src.farmer_portal.preference_validation import (
+from services.farmer_portal.preference_validation import (
     INTERVIEW_QUESTIONS,
     InterviewState,
     _parse_interview_answer,

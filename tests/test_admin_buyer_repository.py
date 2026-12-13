@@ -2,9 +2,9 @@ from dataclasses import replace
 
 import pytest
 
-from admin_portal.buyer_repository import InMemoryBuyerRepository
-from admin_portal.buyer_viewmodel import BuyerRecordsViewModel
-from admin_portal.data import AdminBuyer
+from data.admin_portal.buyer_repository import InMemoryBuyerRepository
+from viewmodels.admin_portal.buyer_viewmodel import BuyerRecordsViewModel
+from data.admin_portal.data import AdminBuyer
 
 
 @pytest.fixture

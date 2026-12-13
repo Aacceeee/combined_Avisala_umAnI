@@ -3,9 +3,9 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from admin_portal.buyer_repository import InMemoryBuyerRepository
-from admin_portal.buyer_viewmodel import BuyerRecordsViewModel
-from admin_portal.data import AdminBuyer
+from data.admin_portal.buyer_repository import InMemoryBuyerRepository
+from viewmodels.admin_portal.buyer_viewmodel import BuyerRecordsViewModel
+from data.admin_portal.data import AdminBuyer
 
 
 def _buyer(name: str, email: str) -> AdminBuyer:
@@ -43,7 +43,13 @@ def test_buyer_viewmodel_updates_through_repository() -> None:
 
 
 def test_buyer_viewmodel_does_not_import_flet() -> None:
-    path = Path(__file__).resolve().parents[1] / "src" / "admin_portal" / "buyer_viewmodel.py"
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "viewmodels"
+        / "admin_portal"
+        / "buyer_viewmodel.py"
+    )
     tree = ast.parse(path.read_text(encoding="utf-8"))
     imported_modules = {
         alias.name

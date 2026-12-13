@@ -2,18 +2,18 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "farmer_portal"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "views" / "farmer_portal"))
 
 import flet as ft
 
-from admin_portal.data import AdminActivity, AdminBuyer
-from admin_portal.dashboard import (
+from data.admin_portal.data import AdminActivity, AdminBuyer
+from views.admin_portal.dashboard import (
     mobile_screen,
     _stat_card,
     _summary_table_desktop,
     _summary_table_mobile,
 )
-from admin_portal.dashboard_summary import compute_dashboard_summary
+from views.admin_portal.dashboard_summary import compute_dashboard_summary
 
 
 def _buyer(

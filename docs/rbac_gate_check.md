@@ -20,8 +20,8 @@ configuration is not verified.
 
 | Gate | Status | Evidence and remaining limitations |
 |---|---|---|
-| G1 — Password storage | **PARTIAL** | `src/main.py` uses shared Supabase Auth sign-in and signup APIs; preview identities do not store passwords or implement local verification. Local config and `src/validation.py` require at least 12 characters, lowercase/uppercase letters, digits, a supported symbol, and no more than 72 UTF-8 bytes. Supabase Auth handles password hashing. Leaked/common-password blocking uses Supabase's HaveIBeenPwned protection, which is available on Pro and above; this project is on Free, and no supported local-config property enables it. No plaintext-password lookup or local substitute is used. |
-| G2 — Login handling | **PARTIAL** | `src/authentication.py` uses generic credential failures and invokes the `login-lockout` Edge Function. The function records failures with a server-derived HMAC fingerprint of normalized email and the trusted forwarded client IP; five failures in 15 minutes lock only that email/client pair for 15 minutes. Lock status is not returned, clear-on-success requires a validated recent-password session, and direct lockout RPC execution is revoked. `supabase/config.jsonc` configures Auth throttling at 30 sign-in/sign-up requests per IP per 5-minute interval. Migration/function deployment, secret provisioning, and trusted forwarded-IP behavior remain unverified; direct Auth API clients can bypass this shared app flow. |
+| G1 — Password storage | **PARTIAL** | `src/main.py` uses shared Supabase Auth sign-in and signup APIs; preview identities do not store passwords or implement local verification. Local config and `src/services/validation.py` require at least 12 characters, lowercase/uppercase letters, digits, a supported symbol, and no more than 72 UTF-8 bytes. Supabase Auth handles password hashing. Leaked/common-password blocking uses Supabase's HaveIBeenPwned protection, which is available on Pro and above; this project is on Free, and no supported local-config property enables it. No plaintext-password lookup or local substitute is used. |
+| G2 — Login handling | **PARTIAL** | `src/security/authentication.py` uses generic credential failures and invokes the `login-lockout` Edge Function. The function records failures with a server-derived HMAC fingerprint of normalized email and the forwarded client IP; five failures in 15 minutes lock only that email/client pair for 15 minutes. Lock status is not returned, clear-on-success requires a validated recent-password session, and direct lockout RPC execution is revoked. `supabase/config.jsonc` configures Auth throttling at 30 sign-in/sign-up requests per IP per 5-minute interval. The user reports migrations and function are deployed and the HMAC secret exists; the updated IP normalization still needs redeployment, secret length and trusted forwarded-IP behavior remain unverified, and live behavior is inconsistent. Direct Auth API clients can bypass this shared app flow. |
 | G3 — Session or token | **PARTIAL** | `supabase/config.jsonc` sets a one-hour signed Supabase JWT expiry and refresh-token rotation; the JWT user identity is the Supabase `sub` claim. Logout first calls the no-argument `revoke_current_auth_session()` RPC, then calls Supabase Auth local sign-out. The deployment record includes the G3 migration, but no current replay-denial test against production was performed for this report. Immediate denial of an already-issued access JWT still depends on database checks being active. |
 | G4 — Roles and permissions as data | **PARTIAL** | `supabase/migrations/20261210000000_add_rbac_g1_g4.sql` defines the RBAC tables, permission helpers, Auditor read endpoint, audit logging, and RLS/trigger enforcement. The deployment record includes this migration. Static contract tests cover role and permission definitions; live policy behavior and account data were not exhaustively tested. |
 | G5 — Server-side enforcement | **PARTIAL** | `supabase/migrations/20261211000000_implement_rbac_g5_g7.sql` makes `has_permission()` active-account-aware and guards protected RPCs. The deployment record includes this migration. The `admin-user-management` Edge Function is recorded as deployed and JWT-verified; other hosted function behavior and live authorization across all operations still require verification. |
@@ -39,7 +39,7 @@ configuration is not verified.
 |---|---|---|
 | Minimum length, character categories, bcrypt input limit, Supabase hashing, and generic login failures | **IMPLEMENTED AND TESTED LOCALLY** | Shared validation enforces 12 characters, configured lower/upper/digit/symbol categories, and the 72-byte UTF-8 limit. Supabase Auth remains responsible for hashing and verification. Existing tests cover the four generic login rejection cases, including inactive Buyer profile handling. |
 | Common or compromised password rejection | **BLOCKED BY PLAN** | Supabase's supported HaveIBeenPwned password protection is a hosted Auth feature on Pro and above. It is unavailable on the project's Free plan and is not a supported `supabase/config.jsonc` property. The app does not send plaintext passwords to a third party or claim that a local common-password list is comprehensive. The practical alternatives are password-manager guidance and enabling the Supabase feature only after an approved plan change. |
-| Five consecutive failures and 15-minute client-scoped lockout | **IMPLEMENTED LOCALLY; HOSTED STATE UNVERIFIED** | `src/authentication.py` submits failure and authenticated clear actions to `login-lockout`; the Edge Function derives a keyed fingerprint from normalized email and the gateway-forwarded client IP. The migration stores a per-email/client counter and the service-role-only RPCs have no anon/authenticated grants. Every failed attempt is audited with a masked email, and callers receive no lock-state or account-existence result. Hosted SQL/function deployment, HMAC secret provisioning, and trusted forwarded-IP behavior are unverified. Direct Auth API clients can bypass the shared app login flow; retain Supabase IP throttling. |
+| Five consecutive failures and 15-minute client-scoped lockout | **IMPLEMENTED LOCALLY; LIVE BEHAVIOR UNVERIFIED** | `src/security/authentication.py` submits failure and authenticated clear actions to `login-lockout`; the Edge Function derives a keyed fingerprint from normalized email and the forwarded client IP. The migration stores a per-email/client counter and the service-role-only RPCs have no anon/authenticated grants. Every failed attempt is audited with a masked email, and callers receive no lock-state or account-existence result. The user reports hosted SQL/function deployment and secret presence; the updated IP normalization requires redeployment, and live lockout consistency remains unverified. Direct Auth API clients can bypass the shared app login flow; retain Supabase IP throttling. |
 | Re-authentication for sensitive Admin actions | **IMPLEMENTED LOCALLY; DEPLOYMENT NOT VERIFIED** | The Admin UI asks for the current password before sensitive writes. Reauthentication uses Supabase Auth and verifies the user remains the same account. The prepared migration and Edge Functions validate the signed JWT password-authentication `amr.timestamp` within five minutes; stale/missing claims fail closed. Covered actions: user invitation, password-reset request, activation/deactivation, role assignment/revocation, buyer record/email updates, buyer activation, verification/rejection, offer review, and geocoding retry. This is not active in Supabase until the migration and functions are deployed. |
 | Optional authenticator-app MFA (TOTP) | **NOT ENABLED; OPTIONAL** | Local `supabase/config.jsonc` sets TOTP enrollment and verification to `false`; no client enrollment/challenge/verify flow was found. The screenshot describes this as optional, so the existing sign-in flow does not require a second factor. Hosted MFA settings have not been independently checked. |
 
@@ -49,7 +49,7 @@ configuration is not verified.
   flow in `src/main.py`; the separate Buyer and Admin preview screens cannot
   authenticate or navigate to their dashboards after a sign-in attempt.
 - Sample preview dashboards remain available as previews, but
-  `src/farmer_portal/account_preview.py` has no password field, password hash,
+  `src/views/farmer_portal/account_preview.py` has no password field, password hash,
   or local verifier.
 - Supabase Auth receives registration passwords directly. The application does
   not save those passwords in its preview models or source configuration.
@@ -133,7 +133,7 @@ configuration is not verified.
 - Logout removes the local session first using Supabase Auth's `scope="local"`
   sign-out behavior; an error during server revocation is logged and shown on
   the login screen.
-- Environment-backed Supabase credentials remain in `src/supabase_client.py`;
+- Environment-backed Supabase credentials remain in `src/data/supabase_client.py`;
   no secrets or dependencies were added.
 
 ## Complete role-permission matrix
@@ -197,7 +197,7 @@ distinct permissions and canonicalizes the existing Buyer offer update
 permission, for 39 distinct keys in the intended post-S4/S5 matrix. Auditor
 has read-only permissions. `user_roles` and `role_permissions` are not
 directly writable by `anon` or `authenticated`. Auditor's application route in
-`src/auditor_portal/dashboard.py` contains read navigation only and calls a
+`src/views/auditor_portal/dashboard.py` contains read navigation only and calls a
 permission-checked RPC that exposes selected fields without a mutation
 operation.
 
@@ -289,14 +289,14 @@ documentation update.
 
 Relevant source:
 
-- `src/authentication.py`
+- `src/security/authentication.py`
 - `src/main.py`
-- `src/supabase_client.py`
-- `src/farmer_portal/account_preview.py`
-- `src/buyer_portal/login.py`
-- `src/admin_portal/login.py`
-- `src/auditor_portal/dashboard.py`
-- `src/auditor_portal/repository.py`
+- `src/data/supabase_client.py`
+- `src/views/farmer_portal/account_preview.py`
+- `src/views/buyer_portal/login.py`
+- `src/views/admin_portal/login.py`
+- `src/views/auditor_portal/dashboard.py`
+- `src/data/auditor_portal/repository.py`
 - `supabase/config.jsonc`
 - `supabase/migrations/20261210000000_add_rbac_g1_g4.sql`
 - `supabase/migrations/20261211000000_implement_rbac_g5_g7.sql`
@@ -307,13 +307,13 @@ Relevant source:
 - `supabase/functions/admin-retry-buyer-geocoding/index.ts`
 - `supabase/functions/geocode-buyer-address/index.ts`
 - `supabase/functions/geocode-farmer-location/index.ts`
-- `src/audit_logging.py`
-- `src/admin_portal/user_management.py`
-- `src/farmer_portal/comparison_records.py`
-- `src/farmer_portal/comparison_history.py`
-- `src/farmer_portal/buyer_repository.py`
-- `src/buyer_portal/resource_service.py`
-- `src/buyer_portal/login.py`
+- `src/security/audit_logging.py`
+- `src/views/admin_portal/user_management.py`
+- `src/views/farmer_portal/comparison_records.py`
+- `src/views/farmer_portal/comparison_history.py`
+- `src/data/farmer_portal/buyer_repository.py`
+- `src/services/buyer_portal/resource_service.py`
+- `src/views/buyer_portal/login.py`
 
 Tests added or updated:
 

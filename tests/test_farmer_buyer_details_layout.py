@@ -7,8 +7,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import flet as ft
 import pytest
 
-from farmer_portal import buyer_details
-from farmer_portal import history_buyer_details
+from views.farmer_portal import buyer_details
+from views.farmer_portal import history_buyer_details
 
 
 def _buyer() -> buyer_details.Buyer:

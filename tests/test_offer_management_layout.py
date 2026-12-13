@@ -5,14 +5,14 @@ from unittest.mock import patch
 
 sys.path.insert(
     0,
-    str(Path(__file__).resolve().parents[1] / "src" / "farmer_portal"),
+    str(Path(__file__).resolve().parents[1] / "src" / "views" / "farmer_portal"),
 )
 
 import flet as ft
 import pytest
 
-from admin_portal import offer_management
-from admin_portal.data import ManagedOffer
+from views.admin_portal import offer_management
+from data.admin_portal.data import ManagedOffer
 
 
 def _offer(

@@ -593,33 +593,33 @@ def main(
         logging.getLogger(__name__).exception("Page error: %s", getattr(e, "data", e))
 
     page.on_error = _on_page_error
-    farmer_portal_dir = str(Path(__file__).resolve().parent / "farmer_portal")
+    farmer_portal_dir = str(Path(__file__).resolve().parent / "views" / "farmer_portal")
     if farmer_portal_dir not in sys.path:
         sys.path.insert(0, farmer_portal_dir)
 
 
-    import validation
-    from admin_portal import login as admin_app
-    from admin_portal.buyer_repository import SupabaseBuyerRepository
-    from buyer_portal import login as buyer_app
-    from buyer_portal import common as buyer_common
-    from buyer_portal.dashboard import BuyerAccount, PurchasingOffer
-    from buyer_portal import resource_service as buyer_resource_service
-    from farmer_portal import login as shared_login
-    from farmer_portal import register as farmer_register
-    from buyer_portal import register as buyer_register
-    from farmer_portal import account_preview
-    from authentication import (
+    import services.validation
+    from views.admin_portal import login as admin_app
+    from data.admin_portal.buyer_repository import SupabaseBuyerRepository
+    from views.buyer_portal import login as buyer_app
+    from views.buyer_portal import common as buyer_common
+    from views.buyer_portal.dashboard import BuyerAccount, PurchasingOffer
+    from services.buyer_portal import resource_service as buyer_resource_service
+    from views.farmer_portal import login as shared_login
+    from views.farmer_portal import register as farmer_register
+    from views.buyer_portal import register as buyer_register
+    from views.farmer_portal import account_preview
+    from security.authentication import (
         INVALID_CREDENTIALS_MESSAGE,
         AuthenticationError,
         authenticate_user,
         logout_user,
     )
-    from password_recovery import (
+    from services.password_recovery import (
         RECOVERY_CALLBACK_URL,
         start_application_recovery_server,
     )
-    from supabase_client import get_supabase_client
+    from data.supabase_client import get_supabase_client
 
     mobile_welcome_startup = start_view == "welcome"
     if mobile_welcome_startup:
@@ -773,7 +773,7 @@ def main(
                 supabase=supabase,
             )
         elif role == "auditor":
-            from auditor_portal import dashboard as auditor_app
+            from views.auditor_portal import dashboard as auditor_app
 
             if supabase is None:
                 raise RuntimeError("Auditor portal requires an authenticated session.")
@@ -784,7 +784,7 @@ def main(
             )
         elif role == "farmer":
             state["farmer_supabase"] = supabase
-            from farmer_portal import farmer_dashboard
+            from views.farmer_portal import farmer_dashboard
             farmer_dashboard.main(
                 page,
                 supabase=supabase,
@@ -804,7 +804,7 @@ def main(
 
     def launch_farmer_screen(screen_name: str, record=None) -> None:
         page.clean()
-        from farmer_portal import ai_assistant
+        from views.farmer_portal import ai_assistant
         ai_assistant.set_navigation_callbacks(
             home=lambda _e: return_to_farmer_dashboard(),
             history=lambda _e: launch_farmer_screen("comparison_history"),
@@ -812,7 +812,7 @@ def main(
             settings=lambda _e: launch_farmer_screen("app_settings"),
         )
         if screen_name == "harvest_details":
-            from farmer_portal import harvest_details
+            from views.farmer_portal import harvest_details
 
             def continue_with_harvest(quantity: Decimal) -> None:
                 state["harvest_quantity_kg"] = quantity
@@ -833,7 +833,7 @@ def main(
                 on_settings=lambda _event: launch_farmer_screen("app_settings"),
             )
         elif screen_name == "location":
-            from farmer_portal import location
+            from views.farmer_portal import location
 
             def continue_with_location(
                 location_result: location.LocationResult,
@@ -1001,7 +1001,7 @@ def main(
                 on_settings=lambda _event: launch_farmer_screen("app_settings"),
             )
         elif screen_name == "ai_assistant":
-            from farmer_portal import ai_assistant
+            from views.farmer_portal import ai_assistant
 
             def complete_preferences(
                 _event,
@@ -1030,7 +1030,7 @@ def main(
                 supabase=state["farmer_supabase"],
             )
         elif screen_name == "comparison_results":
-            from farmer_portal import comparison_results
+            from views.farmer_portal import comparison_results
             comparison_results.main(
                 page,
                 supabase=state["farmer_supabase"],
@@ -1045,7 +1045,7 @@ def main(
                 ),
             )
         elif screen_name == "comparison_history":
-            from farmer_portal import comparison_history
+            from views.farmer_portal import comparison_history
             comparison_history.main(
                 page,
                 initial_record_id=record,
@@ -1055,7 +1055,7 @@ def main(
                 on_start=lambda _event: launch_farmer_screen("harvest_details"),
             )
         elif screen_name == "farmer_profile":
-            from farmer_portal import farmer_profile
+            from views.farmer_portal import farmer_profile
 
             def submit_profile_location(location_text, expected_location):
                 payload = _farmer_geocoding_payload(
@@ -1080,13 +1080,13 @@ def main(
                 on_settings=lambda: launch_farmer_screen("app_settings"),
             )
         elif screen_name == "app_settings":
-            from farmer_portal import app_settings
+            from views.farmer_portal import app_settings
             app_settings.main(page, on_home=lambda: return_to_farmer_dashboard(),
                               on_logout=return_to_shared_login,
                               on_about=lambda _event: launch_farmer_screen("about_umani"),
                               supabase=state["farmer_supabase"])
         elif screen_name == "about_umani":
-            from farmer_portal import about_umani
+            from views.farmer_portal import about_umani
             about_umani.main(
                 page,
                 on_back=lambda _event: launch_farmer_screen("app_settings"),
@@ -1094,7 +1094,7 @@ def main(
             )
 
     def return_to_farmer_dashboard() -> None:
-        from farmer_portal import farmer_dashboard
+        from views.farmer_portal import farmer_dashboard
         page.clean()
         farmer_dashboard.main(
             page,
@@ -1135,7 +1135,7 @@ def main(
             state["message"] = "Enter your email address."
             render()
             return
-        valid_email, email_error = validation.email(identifier)
+        valid_email, email_error = services.validation.email(identifier)
         if not valid_email:
             state["message"] = email_error or "Enter a valid email address."
             render()
@@ -1152,7 +1152,7 @@ def main(
 
     async def complete_sign_in(identifier: str, password: str) -> None:
         try:
-            from supabase_client import get_supabase_client
+            from data.supabase_client import get_supabase_client
 
             supabase = get_supabase_client()
             authenticated = await asyncio.to_thread(
@@ -1449,7 +1449,7 @@ def main(
             return
 
         email = state["identifier"].strip().lower()
-        valid_email, email_error = validation.email(email, "Email address")
+        valid_email, email_error = services.validation.email(email, "Email address")
         if not valid_email:
             state["message"] = email_error or "Enter a valid account email address."
             render()
@@ -1503,11 +1503,11 @@ def main(
         values: dict[str, str], *, check_preview_duplicates: bool = True
     ) -> str | None:
         checks = (
-            validation.person_name(values.get("full_name", ""), "Full name"),
-            validation.email(values.get("email", ""), "Email address"),
-            validation.username(values.get("username", ""), "Username"),
-            validation.password(values.get("password", ""), "Password"),
-            validation.confirm_password(
+            services.validation.person_name(values.get("full_name", ""), "Full name"),
+            services.validation.email(values.get("email", ""), "Email address"),
+            services.validation.username(values.get("username", ""), "Username"),
+            services.validation.password(values.get("password", ""), "Password"),
+            services.validation.confirm_password(
                 values.get("password", ""),
                 values.get("confirm_password", ""),
                 "Confirm password",
@@ -1534,7 +1534,7 @@ def main(
             return
 
         try:
-            from supabase_client import get_supabase_client
+            from data.supabase_client import get_supabase_client
 
             supabase = get_supabase_client()
             response = supabase.auth.sign_up({
@@ -1675,18 +1675,18 @@ def main(
             return
 
         checks = (
-            ("business_name", validation.business_name(values.get("business_name", ""))),
-            ("business_type", validation.dropdown_value(
+            ("business_name", services.validation.business_name(values.get("business_name", ""))),
+            ("business_type", services.validation.dropdown_value(
                 values.get("business_type", ""),
                 ("Palay Trader", "Rice Trader", "Rice Mill", "Cooperative", "Other"),
                 "Business type",
             )),
-            ("address", validation.address(values.get("address", ""), "Address / location")),
-            ("full_name", validation.person_name(values.get("full_name", ""), "Full name")),
-            ("email", validation.email(values.get("email", "").strip().lower(), "Email address")),
-            ("username", validation.username(values.get("username", ""), "Username")),
-            ("password", validation.password(values.get("password", ""), "Password")),
-            ("confirm_password", validation.confirm_password(
+            ("address", services.validation.address(values.get("address", ""), "Address / location")),
+            ("full_name", services.validation.person_name(values.get("full_name", ""), "Full name")),
+            ("email", services.validation.email(values.get("email", "").strip().lower(), "Email address")),
+            ("username", services.validation.username(values.get("username", ""), "Username")),
+            ("password", services.validation.password(values.get("password", ""), "Password")),
+            ("confirm_password", services.validation.confirm_password(
                 values.get("password", ""),
                 values.get("confirm_password", ""),
             )),
@@ -1709,7 +1709,7 @@ def main(
 
     async def complete_buyer_registration(values: dict[str, str]) -> None:
         try:
-            from supabase_client import get_supabase_client
+            from data.supabase_client import get_supabase_client
 
             def sign_up():
                 client = get_supabase_client()
