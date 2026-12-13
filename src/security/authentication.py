@@ -11,6 +11,9 @@ logger = logging.getLogger(__name__)
 INVALID_CREDENTIALS_MESSAGE = (
     "We couldn't sign you in. Check your email address and password, then try again."
 )
+ACCOUNT_DEACTIVATED_MESSAGE = (
+    "Your account has been deactivated by an administrator. Please contact support."
+)
 LOGIN_LOCKOUT_MESSAGE = (
     "For your security, sign-in is paused after several unsuccessful attempts. "
     "Please wait 15 minutes before trying again."
@@ -22,6 +25,11 @@ class AuthenticationError(RuntimeError):
     def __init__(self, message: str) -> None:
         super().__init__(message)
         self.user_message = message
+
+
+class AccountDeactivatedError(AuthenticationError):
+    def __init__(self) -> None:
+        super().__init__(ACCOUNT_DEACTIVATED_MESSAGE)
 
 
 @dataclass(frozen=True)
@@ -272,7 +280,7 @@ def authenticate_user(
         )
     if not active:
         _sign_out_after_rejection(supabase)
-        raise AuthenticationError(INVALID_CREDENTIALS_MESSAGE)
+        raise AccountDeactivatedError()
     return AuthenticatedAccount(user_id=user_id, role=role)
 
 

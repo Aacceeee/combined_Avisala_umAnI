@@ -8,6 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from security.authentication import (
+    ACCOUNT_DEACTIVATED_MESSAGE,
+    AccountDeactivatedError,
     AuthenticationError,
     INVALID_CREDENTIALS_MESSAGE,
     LOGIN_LOCKOUT_MESSAGE,
@@ -259,13 +261,14 @@ def test_pending_auditor_login_is_rejected_with_approval_message() -> None:
     assert supabase.auth.sign_out_options == [{"scope": "local"}]
 
 
-def test_inactive_account_is_rejected_and_local_session_cleared() -> None:
-    supabase = FakeSupabase(role="buyer", active=False)
+@pytest.mark.parametrize("role", ["farmer", "buyer", "admin", "auditor"])
+def test_inactive_account_is_rejected_and_local_session_cleared(role: str) -> None:
+    supabase = FakeSupabase(role=role, active=False)
 
-    with pytest.raises(AuthenticationError) as raised:
+    with pytest.raises(AccountDeactivatedError) as raised:
         authenticate_user(supabase, "buyer@example.com", "valid-password")
 
-    assert raised.value.user_message == INVALID_CREDENTIALS_MESSAGE
+    assert raised.value.user_message == ACCOUNT_DEACTIVATED_MESSAGE
     assert supabase.auth.sign_out_options == [{"scope": "local"}]
 
 
