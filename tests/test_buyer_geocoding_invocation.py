@@ -5,13 +5,13 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(
     0,
-    str(Path(__file__).resolve().parents[1] / "src" / "farmer_portal"),
+    str(Path(__file__).resolve().parents[1] / "src" / "views" / "farmer_portal"),
 )
 
 import flet as ft
 import pytest
 
-from buyer_portal import common, dashboard, login, profile
+from views.buyer_portal import common, dashboard, login, profile
 
 
 class FakePage:

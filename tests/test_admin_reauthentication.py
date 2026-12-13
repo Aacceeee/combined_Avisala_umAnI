@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import flet as ft
 
-from admin_portal.reauthentication import require_recent_authentication
+from security.admin_portal.reauthentication import require_recent_authentication
 
 
 class FakeAuthError(Exception):

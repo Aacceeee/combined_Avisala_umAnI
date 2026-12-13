@@ -9,12 +9,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import flet as ft
 import pytest
 
-from farmer_portal import ahp
-from farmer_portal import comparison_records
-from farmer_portal import buyer_details
-from farmer_portal import comparison_results
-from farmer_portal.distance import haversine_km
-from farmer_portal.location import LocationResult
+from services.farmer_portal import ahp
+from views.farmer_portal import comparison_records
+from views.farmer_portal import buyer_details
+from views.farmer_portal import comparison_results
+from services.farmer_portal.distance import haversine_km
+from views.farmer_portal.location import LocationResult
 
 
 class FakePage:

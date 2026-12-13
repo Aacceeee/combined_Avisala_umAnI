@@ -1,6 +1,6 @@
 """Regression tests for Gemini integration with Flet farmer portal."""
 
-from src.farmer_portal.gemini_service import (
+from services.farmer_portal.gemini_service import (
     GeminiExtractionResult,
     gemini_result_to_parsed_preference,
     ExtractedCriteria,
@@ -11,13 +11,13 @@ from src.farmer_portal.gemini_service import (
     _call_gemini_direct,
     PreferenceExtractionError,
 )
-from src.farmer_portal.ai_assistant import (
+from views.farmer_portal.ai_assistant import (
     AssistantFormState,
     _build_assistant_bubble_content,
     _prepare_ahp_from_ai_preferences,
     conversation_messages,
 )
-from src.farmer_portal.preference_validation import (
+from services.farmer_portal.preference_validation import (
     validate_template_compatibility,
 )
 
@@ -26,7 +26,7 @@ class TestGeminiIntegration:
     """Test that Gemini integration imports work correctly."""
 
     def test_staging_gemini_key_does_not_fall_back_to_production_key(self, monkeypatch):
-        from src.farmer_portal.gemini_service import _configured_gemini_api_key
+        from services.farmer_portal.gemini_service import _configured_gemini_api_key
 
         monkeypatch.setenv("SUPABASE_ENVIRONMENT", "staging")
         monkeypatch.setenv("GEMINI_API_KEY", "production-key")
@@ -37,7 +37,7 @@ class TestGeminiIntegration:
         assert _configured_gemini_api_key() == "staging-key"
 
     def test_non_staging_gemini_key_uses_generic_configuration(self, monkeypatch):
-        from src.farmer_portal.gemini_service import _configured_gemini_api_key
+        from services.farmer_portal.gemini_service import _configured_gemini_api_key
 
         monkeypatch.setenv("SUPABASE_ENVIRONMENT", "production")
         monkeypatch.setenv("GEMINI_API_KEY", "production-key")
@@ -51,7 +51,7 @@ class TestGeminiIntegration:
     def test_gemini_result_to_parsed_preference_in_ai_assistant_namespace(self):
         """Ensure the function is accessible in ai_assistant module where it's used."""
         # This test ensures the import in ai_assistant.py is correct
-        from src.farmer_portal.ai_assistant import gemini_result_to_parsed_preference as imported_func
+        from views.farmer_portal.ai_assistant import gemini_result_to_parsed_preference as imported_func
         assert imported_func is gemini_result_to_parsed_preference
 
     def _make_result(self, *, clarification_needed=False, suggested_question=None, price_explicit=False):
@@ -115,7 +115,7 @@ class TestGeminiIntegration:
         """Test conversion of a valid Gemini result to ParsedPreference."""
         result = self._make_result(price_explicit=True)
         parsed = gemini_result_to_parsed_preference(result)
-        from src.farmer_portal.preference_parser import ParsedPreference
+        from services.farmer_portal.preference_parser import ParsedPreference
         assert isinstance(parsed, ParsedPreference)
         assert parsed.criteria_template_id == "C16"
         assert parsed.payment_template_id == "P16"
@@ -399,7 +399,7 @@ class TestFollowUpConversations:
 
     def test_on_send_in_conversation_view_calls_gemini(self):
         """Follow-up messages in conversation view should call Gemini, not show placeholder."""
-        from src.farmer_portal.ai_assistant import main
+        from views.farmer_portal.ai_assistant import main
         import inspect
         source = inspect.getsource(main)
         assert "Follow-up messages will be sent to AI. This feature is being connected." not in source
@@ -409,7 +409,7 @@ class TestFollowUpConversations:
     def test_conversation_history_passed_to_gemini(self):
         """Verify conversation history is passed to extract_preferences."""
         import inspect
-        from src.farmer_portal.ai_assistant import main
+        from views.farmer_portal.ai_assistant import main
         source = inspect.getsource(main)
         assert "state.conversation_history" in source
         assert "extract_preferences" in source
@@ -454,7 +454,7 @@ class TestLanguageConsistency:
 
     def test_prompt_contains_language_rules(self):
         """Gemini prompt should contain explicit language consistency rules."""
-        from src.farmer_portal.gemini_service import PROMPT_TEMPLATE
+        from services.farmer_portal.gemini_service import PROMPT_TEMPLATE
         assert "LANGUAGE RULES" in PROMPT_TEMPLATE
         assert "same language" in PROMPT_TEMPLATE.lower()
         assert "english" in PROMPT_TEMPLATE.lower()
@@ -465,7 +465,7 @@ class TestLanguageConsistency:
     def test_gemini_receives_conversation_history_for_language_context(self):
         """Gemini should receive conversation history to maintain language consistency."""
         import inspect
-        from src.farmer_portal.gemini_service import _call_gemini_direct
+        from services.farmer_portal.gemini_service import _call_gemini_direct
         source = inspect.getsource(_call_gemini_direct)
         assert "conversation_history" in source
         assert "history_parts" in source
@@ -477,7 +477,7 @@ class TestContextAndPreferenceAccumulation:
     def test_gemini_receives_full_conversation_history(self):
         """Gemini should receive full conversation history for context."""
         import inspect
-        from src.farmer_portal.gemini_service import _call_gemini_direct
+        from services.farmer_portal.gemini_service import _call_gemini_direct
         source = inspect.getsource(_call_gemini_direct)
         assert "conversation_history" in source
         assert "history_parts" in source
@@ -584,7 +584,7 @@ class TestExistingWorkflowsIntact:
     """Test that existing farmer confirmation and validation workflows remain intact."""
 
     def test_parsed_preference_structure_unchanged(self):
-        """ParsedPreference structure should remain compatible with validation."""
+        """ParsedPreference structure should remain compatible with services.validation."""
         result = GeminiExtractionResult(
             recognized_statement="Test",
             intent="SET_PREFERENCE",
@@ -612,7 +612,7 @@ class TestExistingWorkflowsIntact:
             ),
         )
         parsed = gemini_result_to_parsed_preference(result)
-        from src.farmer_portal.preference_parser import ParsedPreference
+        from services.farmer_portal.preference_parser import ParsedPreference
         assert isinstance(parsed, ParsedPreference)
         assert hasattr(parsed, "criteria_template_id")
         assert hasattr(parsed, "payment_template_id")
@@ -623,7 +623,7 @@ class TestExistingWorkflowsIntact:
 
     def test_validation_still_works(self):
         """Preference validation should still work with new flow."""
-        from src.farmer_portal.preference_validation import validate_structure
+        from services.farmer_portal.preference_validation import validate_structure
         assert callable(validate_structure)
 
 
@@ -777,13 +777,13 @@ class TestPreferenceConfirmationCard:
 
     def test_preference_confirmation_card_exists(self):
         """preference_confirmation_card function should exist and be importable."""
-        from src.farmer_portal.ai_assistant import preference_confirmation_card
+        from views.farmer_portal.ai_assistant import preference_confirmation_card
         assert callable(preference_confirmation_card)
 
     def test_preference_confirmation_card_renders_without_ahp_pairs(self):
         """Confirmation card should not render AHP pairwise comparison controls."""
         import flet as ft
-        from src.farmer_portal.ai_assistant import preference_confirmation_card, AssistantFormState
+        from views.farmer_portal.ai_assistant import preference_confirmation_card, AssistantFormState
         state = AssistantFormState()
         state.user_message = "I want high price"
         card = preference_confirmation_card(scale=1.0, width=300, height=400, state=state)
@@ -813,8 +813,8 @@ class TestPreferenceConfirmationCard:
 
     def test_preference_confirmation_shows_extracted_preferences(self):
         """Confirmation card should display extracted preferences in natural language."""
-        from src.farmer_portal.ai_assistant import preference_confirmation_card, AssistantFormState
-        from src.farmer_portal.gemini_service import (
+        from views.farmer_portal.ai_assistant import preference_confirmation_card, AssistantFormState
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedPreferences, ExtractedCriteria, Gap
         )
         state = AssistantFormState()
@@ -876,8 +876,8 @@ class TestTemplateMatchingClarification:
 
     def test_generate_clarification_question_for_missing_payment_conditions(self):
         """Should generate natural question when payment_conditions preference is missing."""
-        from src.farmer_portal.ai_assistant import _generate_clarification_question
-        from src.farmer_portal.gemini_service import ExtractedPreferences, ExtractedCriteria
+        from views.farmer_portal.ai_assistant import _generate_clarification_question
+        from services.farmer_portal.gemini_service import ExtractedPreferences, ExtractedCriteria
         extracted = ExtractedPreferences(
             criteria={
                 "offered_price": ExtractedCriteria(type="EXPLICIT", intensity="STRONG", related_to="distance_to_buyer", direction="GREATER"),
@@ -910,8 +910,8 @@ class TestTemplateMatchingClarification:
 
     def test_generate_clarification_question_for_missing_payment_methods(self):
         """Should generate natural question when payment methods are not ranked."""
-        from src.farmer_portal.ai_assistant import _generate_clarification_question
-        from src.farmer_portal.gemini_service import ExtractedPreferences, ExtractedCriteria
+        from views.farmer_portal.ai_assistant import _generate_clarification_question
+        from services.farmer_portal.gemini_service import ExtractedPreferences, ExtractedCriteria
         extracted = ExtractedPreferences(
             criteria={
                 "offered_price": ExtractedCriteria(type="EXPLICIT", intensity="STRONG", related_to="distance_to_buyer", direction="GREATER"),
@@ -948,7 +948,7 @@ class TestEditMessageResubmission:
 
     def test_on_send_when_editing_updates_conversation_history(self):
         """When editing a message, conversation history should be updated and Gemini re-called."""
-        from src.farmer_portal.ai_assistant import AssistantFormState
+        from views.farmer_portal.ai_assistant import AssistantFormState
         state = AssistantFormState()
         state.editing = True
         state.user_message = "Original message"
@@ -981,7 +981,7 @@ class TestEditMessageResubmission:
 
     def test_on_send_when_editing_clears_response_stale(self):
         """When editing, response_stale should be set to False (new response coming)."""
-        from src.farmer_portal.ai_assistant import AssistantFormState
+        from views.farmer_portal.ai_assistant import AssistantFormState
         state = AssistantFormState()
         state.editing = True
         state.user_message = "Original"
@@ -1018,9 +1018,9 @@ class TestDesktopBuyerResultsGrid:
 
     def test_desktop_screen_calculates_rows_for_grid(self):
         """Desktop screen should calculate proper number of rows for grid layout."""
-        from src.farmer_portal.comparison_results import desktop_screen
+        from views.farmer_portal.comparison_results import desktop_screen
         import flet as ft
-        from src.farmer_portal import buyer_details
+        from views.farmer_portal import buyer_details
         from decimal import Decimal
         
         # Mock callbacks
@@ -1102,7 +1102,7 @@ class TestAHPInternalPreparation:
         """on_confirm should use _prepare_ahp_from_ai_preferences to get AHP judgments."""
         # This is tested indirectly through the AI-to-AHP integration tests
         # but we verify the function is called in on_confirm
-        from src.farmer_portal.ai_assistant import _prepare_ahp_from_ai_preferences
+        from views.farmer_portal.ai_assistant import _prepare_ahp_from_ai_preferences
         import inspect
         source = inspect.getsource(_prepare_ahp_from_ai_preferences)
         # Should contain the mapping logic
@@ -1111,7 +1111,7 @@ class TestAHPInternalPreparation:
 
     def test_no_manual_ahp_form_in_main_flow(self):
         """Main flow should not show manual AHP pairwise comparison form."""
-        from src.farmer_portal.ai_assistant import mobile_review, desktop_review
+        from views.farmer_portal.ai_assistant import mobile_review, desktop_review
         import inspect
         
         # Check mobile_review uses preference_confirmation_card
@@ -1133,7 +1133,7 @@ class TestErrorHandling:
         import asyncio
         from unittest.mock import AsyncMock, patch
         import httpx
-        from src.farmer_portal import gemini_service
+        from services.farmer_portal import gemini_service
 
         original_key = gemini_service.GEMINI_API_KEY
         gemini_service.GEMINI_API_KEY = "test-key"
@@ -1175,8 +1175,8 @@ class TestErrorHandling:
         import asyncio
         from unittest.mock import AsyncMock, patch
         import httpx
-        from src.farmer_portal import gemini_service
-        from src.farmer_portal.gemini_service import PreferenceExtractionError
+        from services.farmer_portal import gemini_service
+        from services.farmer_portal.gemini_service import PreferenceExtractionError
 
         original_key = gemini_service.GEMINI_API_KEY
         gemini_service.GEMINI_API_KEY = "test-key"
@@ -1205,8 +1205,8 @@ class TestErrorHandling:
         import asyncio
         from unittest.mock import AsyncMock, patch
         import httpx
-        from src.farmer_portal import gemini_service
-        from src.farmer_portal.gemini_service import PreferenceExtractionError
+        from services.farmer_portal import gemini_service
+        from services.farmer_portal.gemini_service import PreferenceExtractionError
 
         original_key = gemini_service.GEMINI_API_KEY
         gemini_service.GEMINI_API_KEY = "test-key"
@@ -1234,8 +1234,8 @@ class TestErrorHandling:
         import asyncio
         from unittest.mock import AsyncMock, patch
         import httpx
-        from src.farmer_portal import gemini_service
-        from src.farmer_portal.gemini_service import PreferenceExtractionError
+        from services.farmer_portal import gemini_service
+        from services.farmer_portal.gemini_service import PreferenceExtractionError
 
         for status_code in [400, 401, 403]:
             original_key = gemini_service.GEMINI_API_KEY
@@ -1263,8 +1263,8 @@ class TestErrorHandling:
         import asyncio
         from unittest.mock import AsyncMock, patch
         import httpx
-        from src.farmer_portal import gemini_service
-        from src.farmer_portal.gemini_service import PreferenceExtractionError
+        from services.farmer_portal import gemini_service
+        from services.farmer_portal.gemini_service import PreferenceExtractionError
 
         original_key = gemini_service.GEMINI_API_KEY
         gemini_service.GEMINI_API_KEY = "test-key"
@@ -1291,8 +1291,8 @@ class TestErrorHandling:
         import asyncio
         from unittest.mock import AsyncMock, patch
         import httpx
-        from src.farmer_portal import gemini_service
-        from src.farmer_portal.gemini_service import PreferenceExtractionError
+        from services.farmer_portal import gemini_service
+        from services.farmer_portal.gemini_service import PreferenceExtractionError
 
         for status_code in [500, 503]:
             original_key = gemini_service.GEMINI_API_KEY
@@ -1320,8 +1320,8 @@ class TestErrorHandling:
         import asyncio
         from unittest.mock import AsyncMock, patch
         import httpx
-        from src.farmer_portal import gemini_service
-        from src.farmer_portal.gemini_service import PreferenceExtractionError
+        from services.farmer_portal import gemini_service
+        from services.farmer_portal.gemini_service import PreferenceExtractionError
 
         original_key = gemini_service.GEMINI_API_KEY
         gemini_service.GEMINI_API_KEY = "test-key"
@@ -1348,8 +1348,8 @@ class TestErrorHandling:
         import asyncio
         from unittest.mock import AsyncMock, patch
         import httpx
-        from src.farmer_portal import gemini_service
-        from src.farmer_portal.gemini_service import PreferenceExtractionError
+        from services.farmer_portal import gemini_service
+        from services.farmer_portal.gemini_service import PreferenceExtractionError
 
         original_key = gemini_service.GEMINI_API_KEY
         gemini_service.GEMINI_API_KEY = "test-key"
@@ -1382,8 +1382,8 @@ class TestErrorHandling:
         import json
         from unittest.mock import AsyncMock, patch
         import httpx
-        from src.farmer_portal import gemini_service
-        from src.farmer_portal.gemini_service import PreferenceExtractionError
+        from services.farmer_portal import gemini_service
+        from services.farmer_portal.gemini_service import PreferenceExtractionError
 
         original_key = gemini_service.GEMINI_API_KEY
         gemini_service.GEMINI_API_KEY = "test-key"
@@ -1416,8 +1416,8 @@ class TestErrorHandling:
         import asyncio
         from unittest.mock import AsyncMock, patch
         import httpx
-        from src.farmer_portal import gemini_service
-        from src.farmer_portal.gemini_service import (
+        from services.farmer_portal import gemini_service
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, _gemini_cache,
             _conversation_cache_key,
         )
@@ -1472,7 +1472,7 @@ class TestErrorHandling:
 
     def _make_extracted_criteria(self, offered_price=None, distance_to_buyer=None, payment_reliability=None):
         """Helper to create ExtractedPreferences with specific criteria."""
-        from src.farmer_portal.gemini_service import ExtractedPreferences
+        from services.farmer_portal.gemini_service import ExtractedPreferences
         
         criteria = {
             "offered_price": offered_price,
@@ -1510,8 +1510,8 @@ class TestErrorHandling:
 
     def test_accumulated_preferences_preserve_price_and_distance_when_payment_corrected(self):
         """Test that price and distance preferences are preserved when payment is corrected."""
-        from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
-        from src.farmer_portal.gemini_service import (
+        from views.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences, Gap
         )
         
@@ -1735,7 +1735,7 @@ class TestErrorHandling:
         assert "cash_upon_weighing" not in accepted_methods, "cash_upon_weighing should NOT be accepted (rejection takes precedence)"
         
         # - Criteria template should match (price and distance explicit)
-        from src.farmer_portal.ai_assistant import _prepare_ahp_from_ai_preferences
+        from views.farmer_portal.ai_assistant import _prepare_ahp_from_ai_preferences
         criteria_judgments, payment_judgments, criteria_tid, payment_tid = _prepare_ahp_from_ai_preferences(state)
         
         assert criteria_judgments is not None, "Criteria judgments should be extracted from accumulated state"
@@ -1748,8 +1748,8 @@ class TestErrorHandling:
 
     def test_payment_correction_replaces_not_merges(self):
         """Test that correcting payment method replaces the old one, doesn't keep both."""
-        from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
-        from src.farmer_portal.gemini_service import (
+        from views.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
         
@@ -1840,8 +1840,8 @@ class TestErrorHandling:
 
     def test_explicit_rejection_of_cash_upon_weighing(self):
         """Test that explicit rejection of cash_upon_weighing is recorded correctly."""
-        from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
-        from src.farmer_portal.gemini_service import (
+        from views.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedPreferences
         )
         
@@ -1884,8 +1884,8 @@ class TestErrorHandling:
 
     def test_farmer_changes_mind_about_payment(self):
         """Test that farmer can change their mind about payment method."""
-        from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
-        from src.farmer_portal.gemini_service import (
+        from views.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
         
@@ -1976,8 +1976,8 @@ class TestErrorHandling:
 
     def test_multiple_followups_without_losing_preferences(self):
         """Test that multiple follow-up messages don't lose previous preferences."""
-        from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
-        from src.farmer_portal.gemini_service import (
+        from views.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences, Gap
         )
         
@@ -2105,8 +2105,8 @@ class TestErrorHandling:
 
     def test_unrelated_new_message_does_not_overwrite_existing(self):
         """Test that a new message about payment doesn't erase price/distance."""
-        from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
-        from src.farmer_portal.gemini_service import (
+        from views.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
         
@@ -2198,8 +2198,8 @@ class TestErrorHandling:
 
     def test_no_contradictory_accepted_rejected(self):
         """Test that a payment method cannot be both accepted and rejected."""
-        from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
-        from src.farmer_portal.gemini_service import (
+        from views.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
         
@@ -2286,8 +2286,8 @@ class TestErrorHandling:
 
     def test_review_uses_complete_accumulated_state(self):
         """Test that review screen uses the complete accumulated state."""
-        from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences, _prepare_ahp_from_ai_preferences
-        from src.farmer_portal.gemini_service import (
+        from views.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences, _prepare_ahp_from_ai_preferences
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences, Gap
         )
         
@@ -2420,7 +2420,7 @@ class TestErrorHandling:
 
     def test_english_conversation_remains_english(self):
         """Test that English conversation language is maintained."""
-        from src.farmer_portal.gemini_service import PROMPT_TEMPLATE
+        from services.farmer_portal.gemini_service import PROMPT_TEMPLATE
         
         # The prompt should contain language rules for English
         assert "ENGLISH" in PROMPT_TEMPLATE.upper()
@@ -2431,8 +2431,8 @@ class TestErrorHandling:
 
     def test_no_stale_gemini_response_overwrites_correction(self):
         """Test that a stale Gemini response doesn't overwrite a newer correction."""
-        from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
-        from src.farmer_portal.gemini_service import (
+        from views.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
         
@@ -2528,8 +2528,8 @@ class TestErrorHandling:
         import asyncio
         from unittest.mock import AsyncMock, patch
         import httpx
-        from src.farmer_portal import gemini_service
-        from src.farmer_portal.gemini_service import (
+        from services.farmer_portal import gemini_service
+        from services.farmer_portal.gemini_service import (
             PreferenceExtractionError, extract_preferences,
         )
 
@@ -2560,8 +2560,8 @@ class TestErrorHandling:
         import json
         from unittest.mock import AsyncMock, patch
         import httpx
-        from src.farmer_portal import gemini_service
-        from src.farmer_portal.gemini_service import (
+        from services.farmer_portal import gemini_service
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, _gemini_cache,
         )
 
@@ -2632,8 +2632,8 @@ class TestErrorHandling:
         import asyncio
         from unittest.mock import AsyncMock, patch
         import httpx
-        from src.farmer_portal import gemini_service
-        from src.farmer_portal.gemini_service import PreferenceExtractionError
+        from services.farmer_portal import gemini_service
+        from services.farmer_portal.gemini_service import PreferenceExtractionError
 
         original_key = gemini_service.GEMINI_API_KEY
         gemini_service.GEMINI_API_KEY = "test-key"
@@ -2661,8 +2661,8 @@ class TestErrorHandling:
         import asyncio
         from unittest.mock import AsyncMock, patch, MagicMock
         import httpx
-        from src.farmer_portal import gemini_service
-        from src.farmer_portal.gemini_service import (
+        from services.farmer_portal import gemini_service
+        from services.farmer_portal.gemini_service import (
             PreferenceExtractionError, _retry_after_seconds,
         )
 
@@ -2698,8 +2698,8 @@ class TestErrorHandling:
         import asyncio
         from unittest.mock import AsyncMock, patch
         import httpx
-        from src.farmer_portal import gemini_service
-        from src.farmer_portal.gemini_service import (
+        from services.farmer_portal import gemini_service
+        from services.farmer_portal.gemini_service import (
             PreferenceExtractionError, GEMINI_MAX_RETRIES,
         )
 
@@ -2758,8 +2758,8 @@ class TestErrorHandling:
         import asyncio
         from unittest.mock import AsyncMock, patch
         import httpx
-        from src.farmer_portal import gemini_service
-        from src.farmer_portal.gemini_service import PreferenceExtractionError
+        from services.farmer_portal import gemini_service
+        from services.farmer_portal.gemini_service import PreferenceExtractionError
 
         for status_code in [400, 500]:
             original_key = gemini_service.GEMINI_API_KEY
@@ -2788,7 +2788,7 @@ class TestLiveTestingBugFixes:
 
     def test_edit_message_dialog_closes_properly(self):
         """Test that Edit Message button closes dialog and restores message for editing."""
-        from src.farmer_portal.ai_assistant import AssistantFormState, _close_dialog_and_edit
+        from views.farmer_portal.ai_assistant import AssistantFormState, _close_dialog_and_edit
         from unittest.mock import MagicMock
 
         state = AssistantFormState()
@@ -2819,7 +2819,7 @@ class TestLiveTestingBugFixes:
 
     def test_cash_on_delivery_recognized_as_distinct_payment_method(self):
         """Test that 'Cash on Delivery' is correctly extracted as cash_on_delivery, not cash_upon_weighing."""
-        from src.farmer_portal.gemini_service import PAYMENT_TEMPLATES, PROMPT_TEMPLATE
+        from services.farmer_portal.gemini_service import PAYMENT_TEMPLATES, PROMPT_TEMPLATE
 
         # Verify cash_on_delivery is in the valid payment methods list
         assert "cash_on_delivery" in PAYMENT_TEMPLATES
@@ -2835,8 +2835,8 @@ class TestLiveTestingBugFixes:
 
     def test_payment_method_keys_match_ahp_order(self):
         """Test that PAYMENT_TEMPLATES matches PAYMENT_METHOD_ORDER from ahp.py."""
-        from src.farmer_portal.gemini_service import PAYMENT_TEMPLATES
-        from src.farmer_portal.ahp import PAYMENT_METHOD_ORDER
+        from services.farmer_portal.gemini_service import PAYMENT_TEMPLATES
+        from services.farmer_portal.ahp import PAYMENT_METHOD_ORDER
 
         # The payment method keys should match exactly
         assert list(PAYMENT_TEMPLATES) == list(PAYMENT_METHOD_ORDER)
@@ -2847,7 +2847,7 @@ class TestPhase2ConversationalIntelligence:
 
     def test_prompt_guides_vague_requests(self):
         """Test that PROMPT_TEMPLATE contains guidance for vague requests."""
-        from src.farmer_portal.gemini_service import PROMPT_TEMPLATE
+        from services.farmer_portal.gemini_service import PROMPT_TEMPLATE
 
         # Should contain guidance about key selling factors
         assert "offered price" in PROMPT_TEMPLATE.lower()
@@ -2859,7 +2859,7 @@ class TestPhase2ConversationalIntelligence:
 
     def test_prompt_contains_payment_method_descriptions(self):
         """Test that PROMPT_TEMPLATE contains accurate payment method descriptions."""
-        from src.farmer_portal.gemini_service import PROMPT_TEMPLATE
+        from services.farmer_portal.gemini_service import PROMPT_TEMPLATE
 
         # Should contain the three supported payment methods with descriptions
         assert "Cash Upon Weighing" in PROMPT_TEMPLATE
@@ -2872,7 +2872,7 @@ class TestPhase2ConversationalIntelligence:
 
     def test_prompt_instructs_avoid_repeated_questions(self):
         """Test that PROMPT_TEMPLATE instructs to avoid repeated questions."""
-        from src.farmer_portal.gemini_service import PROMPT_TEMPLATE
+        from services.farmer_portal.gemini_service import PROMPT_TEMPLATE
 
         # Should instruct to check conversation history
         assert "conversation history" in PROMPT_TEMPLATE.lower()
@@ -2881,7 +2881,7 @@ class TestPhase2ConversationalIntelligence:
 
     def test_prompt_handles_greetings(self):
         """Test that PROMPT_TEMPLATE handles greetings appropriately."""
-        from src.farmer_portal.gemini_service import PROMPT_TEMPLATE
+        from services.farmer_portal.gemini_service import PROMPT_TEMPLATE
 
         # Should mention greetings handling
         assert "greeting" in PROMPT_TEMPLATE.lower() or "hi" in PROMPT_TEMPLATE.lower() or "hello" in PROMPT_TEMPLATE.lower()
@@ -2890,7 +2890,7 @@ class TestPhase2ConversationalIntelligence:
 
     def test_prompt_handles_jokes_playful(self):
         """Test that PROMPT_TEMPLATE handles jokes/playful messages."""
-        from src.farmer_portal.gemini_service import PROMPT_TEMPLATE
+        from services.farmer_portal.gemini_service import PROMPT_TEMPLATE
 
         # Should mention jokes/playful handling
         assert "joke" in PROMPT_TEMPLATE.lower() or "playful" in PROMPT_TEMPLATE.lower() or "humor" in PROMPT_TEMPLATE.lower()
@@ -2899,28 +2899,28 @@ class TestPhase2ConversationalIntelligence:
 
     def test_prompt_handles_unrelated_questions(self):
         """Test that PROMPT_TEMPLATE handles unrelated questions."""
-        from src.farmer_portal.gemini_service import PROMPT_TEMPLATE
+        from services.farmer_portal.gemini_service import PROMPT_TEMPLATE
 
         # Should mention unrelated questions handling
         assert "unrelated" in PROMPT_TEMPLATE.lower() or "redirect" in PROMPT_TEMPLATE.lower()
 
     def test_prompt_handles_unclear_messages(self):
         """Test that PROMPT_TEMPLATE handles unclear/nonsensical messages."""
-        from src.farmer_portal.gemini_service import PROMPT_TEMPLATE
+        from services.farmer_portal.gemini_service import PROMPT_TEMPLATE
 
         # Should mention unclear/nonsensical handling
         assert "unclear" in PROMPT_TEMPLATE.lower() or "nonsensical" in PROMPT_TEMPLATE.lower() or "clarification" in PROMPT_TEMPLATE.lower()
 
     def test_prompt_handles_mixed_joke_preference(self):
         """Test that PROMPT_TEMPLATE handles mixed jokes and genuine preferences."""
-        from src.farmer_portal.gemini_service import PROMPT_TEMPLATE
+        from services.farmer_portal.gemini_service import PROMPT_TEMPLATE
 
         # Should mention mixed message handling
         assert "mixed" in PROMPT_TEMPLATE.lower() or "joke" in PROMPT_TEMPLATE.lower() and "preference" in PROMPT_TEMPLATE.lower()
 
     def test_prompt_never_auto_accept_suggestions(self):
         """Test that PROMPT_TEMPLATE explicitly states suggestions are not auto-accepted."""
-        from src.farmer_portal.gemini_service import PROMPT_TEMPLATE
+        from services.farmer_portal.gemini_service import PROMPT_TEMPLATE
 
         # Should explicitly state suggestions are not auto-accepted
         assert "never auto-accept" in PROMPT_TEMPLATE.lower() or "never auto accept" in PROMPT_TEMPLATE.lower()
@@ -2929,7 +2929,7 @@ class TestPhase2ConversationalIntelligence:
 
     def test_prompt_preserves_existing_preferences(self):
         """Test that PROMPT_TEMPLATE instructs to preserve existing preferences."""
-        from src.farmer_portal.gemini_service import PROMPT_TEMPLATE
+        from services.farmer_portal.gemini_service import PROMPT_TEMPLATE
 
         # Should mention preserving existing preferences
         assert "preserve" in PROMPT_TEMPLATE.lower() or "existing preference" in PROMPT_TEMPLATE.lower()
@@ -2937,8 +2937,8 @@ class TestPhase2ConversationalIntelligence:
 
     def test_greeting_extracts_no_preferences(self):
         """Test that a greeting message results in no extracted preferences."""
-        from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
-        from src.farmer_portal.gemini_service import (
+        from views.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedPreferences
         )
 
@@ -2986,8 +2986,8 @@ class TestPhase2ConversationalIntelligence:
 
     def test_playful_message_with_genuine_preference_extracts_only_genuine(self):
         """Test that a joke with genuine preference only extracts the genuine part."""
-        from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
-        from src.farmer_portal.gemini_service import (
+        from views.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
 
@@ -3031,8 +3031,8 @@ class TestPhase2ConversationalIntelligence:
 
     def test_unrelated_message_preserves_existing_preferences(self):
         """Test that an unrelated message doesn't erase existing preferences."""
-        from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
-        from src.farmer_portal.gemini_service import (
+        from views.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
 
@@ -3112,8 +3112,8 @@ class TestPhase2ConversationalIntelligence:
 
     def test_suggestion_not_auto_accepted(self):
         """Test that AI suggestions in assistant_reply don't become extracted preferences."""
-        from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
-        from src.farmer_portal.gemini_service import (
+        from views.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences, Gap
         )
 
@@ -3165,8 +3165,8 @@ class TestPhase2ConversationalIntelligence:
 
     def test_vague_request_guides_to_criteria(self):
         """Test that vague request like 'good buyer' gets guidance on criteria."""
-        from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
-        from src.farmer_portal.gemini_service import (
+        from views.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedPreferences, Gap
         )
 
@@ -3211,8 +3211,8 @@ class TestWorkflowBugFixes:
 
     def test_greeting_with_clarification_true_no_modal(self):
         """Test that greeting with clarification_needed=True but no extracted prefs doesn't trigger modal logic."""
-        from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
-        from src.farmer_portal.gemini_service import (
+        from views.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedPreferences
         )
 
@@ -3258,8 +3258,8 @@ class TestWorkflowBugFixes:
 
     def test_price_distance_with_pairwise_shows_in_review(self):
         """Test that price and distance with pairwise comparisons are displayed in review."""
-        from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences, _format_ai_preferences_for_display
-        from src.farmer_portal.gemini_service import (
+        from views.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences, _format_ai_preferences_for_display
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
 
@@ -3334,14 +3334,14 @@ class TestConfirmationPathRegression:
         The test simulates the full flow: merge → _prepare_ahp_from_ai_preferences → 
         validate_template_compatibility → build_confirmed_preferences
         """
-        from src.farmer_portal.ai_assistant import (
+        from views.farmer_portal.ai_assistant import (
             AssistantFormState, _merge_extracted_preferences, 
             _prepare_ahp_from_ai_preferences, build_confirmed_preferences
         )
-        from src.farmer_portal.gemini_service import (
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
-        from src.farmer_portal.preference_validation import validate_template_compatibility
+        from services.farmer_portal.preference_validation import validate_template_compatibility
         
         state = AssistantFormState()
 
@@ -3458,13 +3458,13 @@ class TestConfirmationPathRegression:
         This specifically tests the bug where related_to="distance_to_buyer" 
         would cause CRITERIA_ORDER.index("distance_to_buyer") to fail.
         """
-        from src.farmer_portal.ai_assistant import (
+        from views.farmer_portal.ai_assistant import (
             AssistantFormState, _merge_extracted_preferences
         )
-        from src.farmer_portal.gemini_service import (
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
-        from src.farmer_portal.preference_validation import validate_template_compatibility
+        from services.farmer_portal.preference_validation import validate_template_compatibility
         
         state = AssistantFormState()
 
@@ -3537,14 +3537,14 @@ class TestConfirmationPathRegression:
         End-to-end test: Farmer expresses all three preferences with pairwise comparisons,
         clicks Review, then Confirm - should complete without any crashes.
         """
-        from src.farmer_portal.ai_assistant import (
+        from views.farmer_portal.ai_assistant import (
             AssistantFormState, _merge_extracted_preferences, 
             _prepare_ahp_from_ai_preferences, build_confirmed_preferences
         )
-        from src.farmer_portal.gemini_service import (
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
-        from src.farmer_portal.preference_validation import validate_template_compatibility
+        from services.farmer_portal.preference_validation import validate_template_compatibility
         
         state = AssistantFormState()
 
@@ -3645,8 +3645,8 @@ class TestConfirmationPathRegression:
 
     def test_readiness_requires_template_match(self):
         """Test that ai_preferences_ready is False when no template matches."""
-        from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences, _prepare_ahp_from_ai_preferences
-        from src.farmer_portal.gemini_service import (
+        from views.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences, _prepare_ahp_from_ai_preferences
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
 
@@ -3703,8 +3703,8 @@ class TestConfirmationPathRegression:
 
     def test_readiness_true_with_pairwise_and_template_match(self):
         """Test that ai_preferences_ready is True when pairwise comparisons enable template match."""
-        from src.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences, _prepare_ahp_from_ai_preferences
-        from src.farmer_portal.gemini_service import (
+        from views.farmer_portal.ai_assistant import AssistantFormState, _merge_extracted_preferences, _prepare_ahp_from_ai_preferences
+        from services.farmer_portal.gemini_service import (
             GeminiExtractionResult, ExtractedCriteria, ExtractedPreferences
         )
 
@@ -3760,8 +3760,8 @@ class TestConfirmationPathRegression:
 
     def test_payment_method_display_labels_updated(self):
         """Test that payment method labels use the 3 supported methods."""
-        from src.farmer_portal.ai_assistant import _format_ai_preferences_for_display
-        from src.farmer_portal.gemini_service import ExtractedPreferences, ExtractedCriteria
+        from views.farmer_portal.ai_assistant import _format_ai_preferences_for_display
+        from services.farmer_portal.gemini_service import ExtractedPreferences, ExtractedCriteria
 
         extracted = ExtractedPreferences(
             criteria={k: None for k in [
@@ -3809,7 +3809,7 @@ class TestInterviewCachedInterpretationSafety:
 
     def test_interview_interpretation_result_has_is_cached_field(self):
         """InterviewInterpretationResult dataclass has is_cached and cached_at fields."""
-        from farmer_portal.gemini_service import InterviewInterpretationResult
+        from services.farmer_portal.gemini_service import InterviewInterpretationResult
         result = InterviewInterpretationResult(
             direction="LEFT",
             intensity="STRONG",
@@ -3822,7 +3822,7 @@ class TestInterviewCachedInterpretationSafety:
 
     def test_cached_interview_interpretation_marked_is_cached(self):
         """A cached interview interpretation has is_cached=True."""
-        from farmer_portal.gemini_service import InterviewInterpretationResult
+        from services.farmer_portal.gemini_service import InterviewInterpretationResult
         result = InterviewInterpretationResult(
             direction="LEFT",
             intensity="STRONG",
@@ -3838,7 +3838,7 @@ class TestInterviewCachedInterpretationSafety:
     def test_handle_interview_text_answer_blocks_cached_set_answer(self):
         """_handle_interview_text_answer does not call set_answer when interpretation.is_cached."""
         import inspect
-        from src.farmer_portal import ai_assistant
+        from views.farmer_portal import ai_assistant
         source = inspect.getsource(ai_assistant.main)
         # Verify the is_cached check exists before set_answer in the source
         is_cached_idx = source.find("if interpretation.is_cached:")
@@ -3852,7 +3852,7 @@ class TestInterviewCachedInterpretationSafety:
     def test_handle_interview_text_answer_preserves_existing_answers_on_cached(self):
         """Cached interpretation preserves existing interview answers."""
         import inspect
-        from src.farmer_portal import ai_assistant
+        from views.farmer_portal import ai_assistant
         source = inspect.getsource(ai_assistant.main)
         # Verify render() is called (preserving current state) and return happens before set_answer
         is_cached_block = source[source.find("if interpretation.is_cached:"):source.find("return", source.find("if interpretation.is_cached:"))]
@@ -3861,8 +3861,8 @@ class TestInterviewCachedInterpretationSafety:
 
     def test_build_assistant_bubble_shows_offline_label_for_cached(self):
         """_build_assistant_bubble_content shows PREVIOUS RESPONSE (OFFLINE) for cached gemini_result."""
-        from src.farmer_portal.ai_assistant import _build_assistant_bubble_content
-        from farmer_portal.gemini_service import GeminiExtractionResult, ExtractedPreferences, ExtractedCriteria
+        from views.farmer_portal.ai_assistant import _build_assistant_bubble_content
+        from services.farmer_portal.gemini_service import GeminiExtractionResult, ExtractedPreferences, ExtractedCriteria
 
         criteria = {
             "offered_price": ExtractedCriteria(type="EXPLICIT", intensity="MODERATE", related_to=None, direction="GREATER"),
@@ -3949,8 +3949,8 @@ class TestInterviewCachedInterpretationSafety:
 
     def test_build_assistant_bubble_does_not_show_offline_label_for_fresh(self):
         """_build_assistant_bubble_content does NOT show offline label for fresh gemini_result."""
-        from src.farmer_portal.ai_assistant import _build_assistant_bubble_content
-        from farmer_portal.gemini_service import GeminiExtractionResult, ExtractedPreferences, ExtractedCriteria
+        from views.farmer_portal.ai_assistant import _build_assistant_bubble_content
+        from services.farmer_portal.gemini_service import GeminiExtractionResult, ExtractedPreferences, ExtractedCriteria
 
         criteria = {
             "offered_price": ExtractedCriteria(type="EXPLICIT", intensity="MODERATE", related_to=None, direction="GREATER"),

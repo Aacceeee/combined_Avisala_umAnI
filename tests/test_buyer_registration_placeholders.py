@@ -5,7 +5,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import flet as ft
 
-from buyer_portal import register
+from views.buyer_portal import register
 
 
 def _walk(control):

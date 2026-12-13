@@ -1,11 +1,11 @@
 from decimal import Decimal
 
-from admin_portal.dashboard_summary import (
+from views.admin_portal.dashboard_summary import (
     DashboardSummary,
     compute_dashboard_summary,
     format_price,
 )
-from admin_portal.data import AdminBuyer
+from data.admin_portal.data import AdminBuyer
 
 
 def _buyer(

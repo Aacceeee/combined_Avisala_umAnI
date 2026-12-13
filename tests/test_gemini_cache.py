@@ -19,13 +19,13 @@ from pathlib import Path
 
 import pytest
 
-from farmer_portal.gemini_cache import (
+from services.farmer_portal.gemini_cache import (
     CacheEntry,
     GeminiCache,
     _sanitize_key,
     _user_cache_dir,
 )
-from farmer_portal.gemini_service import _conversation_cache_key, _interview_cache_key
+from services.farmer_portal.gemini_service import _conversation_cache_key, _interview_cache_key
 
 
 class TestCacheDirectory:
@@ -527,7 +527,7 @@ class TestValidateBeforeCache:
     def test_call_gemini_direct_validates_before_caching(self):
         """_call_gemini_direct parses response before saving to cache."""
         import inspect
-        from farmer_portal.gemini_service import _call_gemini_direct
+        from services.farmer_portal.gemini_service import _call_gemini_direct
         source = inspect.getsource(_call_gemini_direct)
         # Parsing must happen before saving
         parse_idx = source.index("_parse_extraction_response(parsed)")
@@ -537,7 +537,7 @@ class TestValidateBeforeCache:
     def test_interpret_interview_answer_validates_before_caching(self):
         """interpret_interview_answer parses response before saving to cache."""
         import inspect
-        from farmer_portal.gemini_service import interpret_interview_answer
+        from services.farmer_portal.gemini_service import interpret_interview_answer
         source = inspect.getsource(interpret_interview_answer)
         parse_idx = source.index("_parse_interview_interpretation(parsed)")
         save_idx = source.index("_gemini_cache.save(cache_key, parsed)")
@@ -550,7 +550,7 @@ class TestMalformedJsonCacheFallback:
     def test_call_gemini_direct_has_jsondecodeerror_fallback(self):
         """_call_gemini_direct handles json.JSONDecodeError with cache fallback."""
         import inspect
-        from farmer_portal.gemini_service import _call_gemini_direct
+        from services.farmer_portal.gemini_service import _call_gemini_direct
         source = inspect.getsource(_call_gemini_direct)
         assert "json.JSONDecodeError" in source
         assert "_return_cached()" in source
@@ -558,7 +558,7 @@ class TestMalformedJsonCacheFallback:
     def test_interpret_interview_answer_has_jsondecodeerror_fallback(self):
         """interpret_interview_answer handles json.JSONDecodeError with cache fallback."""
         import inspect
-        from farmer_portal.gemini_service import interpret_interview_answer
+        from services.farmer_portal.gemini_service import interpret_interview_answer
         source = inspect.getsource(interpret_interview_answer)
         assert "json.JSONDecodeError" in source
         assert "_return_cached()" in source

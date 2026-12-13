@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 from cryptography.fernet import Fernet
 
-from data_protection import (
+from security.data_protection import (
     DecryptionError,
     FernetKeyRing,
     encrypt_contact_number,
@@ -15,7 +15,7 @@ from data_protection import (
     mask_phone,
     mask_email,
 )
-from encryption_service import EncryptionService
+from services.encryption_service import EncryptionService
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -167,7 +167,7 @@ class FakeEncryptionSupabase:
         return Query()
 
 
-@patch("encryption_service.create_client")
+@patch("services.encryption_service.create_client")
 def test_encryption_service_rejects_inactive_account(create_client) -> None:
     fake = FakeEncryptionSupabase(active=False)
     create_client.return_value = fake
@@ -201,7 +201,7 @@ def test_encryption_service_denies_permission() -> None:
         key_ring=ring,
     )
     fake = FakeEncryptionSupabase(allowed=False)
-    with patch("encryption_service.create_client", return_value=fake) as create_client:
+    with patch("services.encryption_service.create_client", return_value=fake) as create_client:
         with pytest.raises(PermissionError, match="not permitted"):
             service.get_own_contact("test-token")
         create_client.call_args.kwargs["options"].httpx_client.close()

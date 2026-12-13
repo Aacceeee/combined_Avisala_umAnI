@@ -21,15 +21,7 @@ dependencies = [
 package-dir = {"" = "src"}
 py-modules = [
     "app_metadata",
-    "authentication",
-    "data_protection",
-    "encryption_client",
-    "encryption_service",
-    "error_handling",
     "main",
-    "password_recovery",
-    "supabase_client",
-    "validation",
 ]
 
 [tool.setuptools.dynamic]
@@ -37,7 +29,7 @@ version = {attr = "app_metadata.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["admin_portal*", "auditor_portal*", "buyer_portal*", "farmer_portal*"]
+include = ["data*", "security*", "services*", "viewmodels*", "views*"]
 
 [tool.flet.app]
 path = "src"

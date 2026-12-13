@@ -9,18 +9,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import flet as ft
 import pytest
 
-from farmer_portal import ahp
-from farmer_portal import ai_assistant
-from farmer_portal.buyer_repository import (
+from services.farmer_portal import ahp
+from views.farmer_portal import ai_assistant
+from data.farmer_portal.buyer_repository import (
     FarmerBuyerRepositoryError,
 )
 import main as shared_main
-from farmer_portal.preference_validation import (
+from services.farmer_portal.preference_validation import (
     InterviewState,
     INTERVIEW_QUESTIONS,
     _parse_interview_answer,
 )
-from farmer_portal.gemini_service import (
+from services.farmer_portal.gemini_service import (
     InterviewInterpretationResult,
     InterviewInterpretationError,
 )
@@ -206,7 +206,7 @@ def test_ai_assistant_auto_starts_interview():
 
 
 # --- Verification Point 2: Connect Gemini to interview answers ---
-@patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
+@patch("views.farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
 def test_interview_routes_natural_language_to_gemini(mock_interpret):
     """Natural-language interview answers are routed to Gemini for interpretation."""
     mock_interpret.return_value = InterviewInterpretationResult(
@@ -231,7 +231,7 @@ def test_interview_routes_natural_language_to_gemini(mock_interpret):
 # --- Verification Point 3: Interview UI renders correctly ---
 def test_interview_card_renders():
     """interview_card renders with text input, Previous/Next buttons, progress bar."""
-    from farmer_portal.ai_assistant import interview_card
+    from views.farmer_portal.ai_assistant import interview_card
     state = ai_assistant.AssistantFormState()
     state.view = "interview"
     state.interview_state = InterviewState()
@@ -452,7 +452,7 @@ def test_interview_completion_uses_interview_judgments():
 
 
 # --- Verification Point 8: Unclear answers → re-ask same question ---
-@patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
+@patch("views.farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
 def test_unclear_answer_reasks_same_question(mock_interpret):
     """Low-confidence Gemini interpretation re-asks the same question without storing."""
     mock_interpret.return_value = InterviewInterpretationResult(
@@ -474,7 +474,7 @@ def test_unclear_answer_reasks_same_question(mock_interpret):
 
 
 # --- Verification Point 9: Interpretation error → preserve state, offer retry ---
-@patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
+@patch("views.farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
 def test_interpretation_error_preserves_state(mock_interpret):
     """Gemini failure preserves all existing answers and offers retry."""
     mock_interpret.side_effect = InterviewInterpretationError("Gemini API unavailable")
@@ -527,7 +527,7 @@ def test_validate_interview_criteria_failure_reports_criteria_layer():
             direction=direction, intensity=intensity,
         ))
 
-    from farmer_portal.preference_validation import validate_interview
+    from services.farmer_portal.preference_validation import validate_interview
     result = validate_interview(interview_state)
 
     assert result.valid is True
@@ -552,7 +552,7 @@ def test_validate_interview_payment_failure_reports_payment_layer():
             direction=direction, intensity=intensity,
         ))
 
-    from farmer_portal.preference_validation import validate_interview
+    from services.farmer_portal.preference_validation import validate_interview
     result = validate_interview(interview_state)
 
     assert result.valid is True
@@ -615,7 +615,7 @@ def test_layer_preserving_clearing_logic_in_source():
     """Validation failure handler selects the failed layer for clearing (not the current question)."""
     import inspect
     source = inspect.getsource(ai_assistant.main)
-    # The handler checks validation.errors for "criteria" or "payment"
+    # The handler checks validation errors for "criteria" or "payment".
     assert 'any("criteria" in e.lower() for e in validation.errors)' in source
     assert 'any("payment" in e.lower() for e in validation.errors)' in source
     # It iterates answer keys in reverse to find the last answer in the failed layer
@@ -694,7 +694,7 @@ def test_stage1_opening_renders_greeting_and_first_question_in_chatbox():
     assert send_button is not None
 
 
-@patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
+@patch("views.farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
 def test_stage1_chat_input_invokes_gemini_passes_history_and_advances(mock_interpret):
     """Sending a valid answer via chat input calls Gemini with history, stores answer, and shows Q2."""
     mock_interpret.return_value = InterviewInterpretationResult(
@@ -726,7 +726,7 @@ def test_stage1_chat_input_invokes_gemini_passes_history_and_advances(mock_inter
     assert texts.count(INTERVIEW_QUESTIONS[1]["question"]) == 1
 
 
-@patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
+@patch("views.farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
 def test_stage1_yes_no_answer_requests_a_specific_choice_without_advancing(mock_interpret):
     mock_interpret.return_value = InterviewInterpretationResult(
         direction="EQUAL",
@@ -755,7 +755,7 @@ def test_stage1_yes_no_answer_requests_a_specific_choice_without_advancing(mock_
     assert INTERVIEW_QUESTIONS[1]["question"] in texts
 
 
-@patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
+@patch("views.farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
 def test_stage1_unclear_answer_repeats_same_question_without_advancing(mock_interpret):
     """Low-confidence interpretation shows clarification, repeats Q1, and does not advance to Q2."""
     mock_interpret.return_value = InterviewInterpretationResult(
@@ -777,7 +777,7 @@ def test_stage1_unclear_answer_repeats_same_question_without_advancing(mock_inte
     assert texts.count(INTERVIEW_QUESTIONS[0]["question"]) == 1
 
 
-@patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
+@patch("views.farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
 def test_stage1_gemini_failure_preserves_prior_answers_and_allows_retry(mock_interpret):
     """Gemini error after Q1 preserves Q1 answer, shows error, and retries Q2 successfully."""
     mock_interpret.side_effect = [
@@ -854,7 +854,7 @@ def _find_action_button(page: FakePage, label: str):
     return None
 
 
-@patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
+@patch("views.farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
 def test_stage2_review_button_hidden_until_all_six_valid_and_final_cod_vs_bank_transfer(mock_interpret):
     """Review Preferences is hidden for Q1-Q5; Confirm Preferences appears directly after valid Q6 (CoD > Bank Transfer)."""
     # C2: price > dist (STRONG=5), price > pay (STRONG=5), dist == pay (EQUAL)
@@ -897,8 +897,8 @@ def test_stage2_review_button_hidden_until_all_six_valid_and_final_cod_vs_bank_t
 
 
 
-@patch("farmer_portal.ai_assistant.RANKING_PREVIEW_SECONDS", 0)
-@patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
+@patch("views.farmer_portal.ai_assistant.RANKING_PREVIEW_SECONDS", 0)
+@patch("views.farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
 def test_stage2_inconsistent_answers_open_incomplete_buyer_results(mock_interpret):
     """Unmatched, inconsistent answers still open results without definitive ranks."""
     mock_interpret.side_effect = [
@@ -938,8 +938,8 @@ def test_stage2_inconsistent_answers_open_incomplete_buyer_results(mock_interpre
     assert not confirmed.payment_method_consistency.passes_consistency
 
 
-@patch("farmer_portal.ai_assistant.RANKING_PREVIEW_SECONDS", 0)
-@patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
+@patch("views.farmer_portal.ai_assistant.RANKING_PREVIEW_SECONDS", 0)
+@patch("views.farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
 def test_consistent_confirmation_transitions_to_buyer_results(mock_interpret):
     mock_interpret.side_effect = [
         InterviewInterpretationResult("EQUAL", "EQUAL", 0.95, "Equal.", "clear")
@@ -971,7 +971,7 @@ def test_consistent_confirmation_transitions_to_buyer_results(mock_interpret):
     assert captured["confirmed"].payment_method_consistency.passes_consistency
 
 
-@patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
+@patch("views.farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
 def test_stage2_ranking_error_surfaces_feedback_instead_of_silent_hang(mock_interpret):
     """If buyer evaluation/ranking raises an error, UI returns to review and displays the error."""
     mock_interpret.side_effect = [
@@ -1001,7 +1001,7 @@ def test_stage2_ranking_error_surfaces_feedback_instead_of_silent_hang(mock_inte
 
 # --- Regression test: natural-language Q6 completion transitions to "review" ---
 
-@patch("farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
+@patch("views.farmer_portal.ai_assistant.interpret_interview_answer", new_callable=AsyncMock)
 def test_interview_completion_natural_language_transitions_to_review(mock_interpret):
     """Completing all 6 interview questions via natural language transitions view to 'review'
     with Confirm Preferences directly available (no separate Review Preferences click required).

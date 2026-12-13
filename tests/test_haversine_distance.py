@@ -5,10 +5,10 @@ import pytest
 
 sys.path.insert(
     0,
-    str(Path(__file__).resolve().parents[1] / "src" / "farmer_portal"),
+    str(Path(__file__).resolve().parents[1] / "src" / "views" / "farmer_portal"),
 )
 
-from distance import haversine_km
+from services.farmer_portal.distance import haversine_km
 
 
 @pytest.mark.parametrize(

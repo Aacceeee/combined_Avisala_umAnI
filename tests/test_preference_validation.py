@@ -1,7 +1,7 @@
 """Tests for preference_validation.py"""
 
 from decimal import Decimal
-from src.farmer_portal.preference_validation import (
+from services.farmer_portal.preference_validation import (
     validate_structure,
     validate_template_compatibility,
     ValidationResult,
@@ -23,7 +23,7 @@ class TestValidateStructure:
     """Gate 1: Structure Validation tests."""
 
     def test_valid_response_passes(self):
-        """A complete valid response should pass validation."""
+        """A complete valid response should pass services.validation."""
         response = self._minimal_valid_response()
         result = validate_structure(response)
         assert result.valid is True
@@ -440,7 +440,7 @@ class TestRuntimeErrorRegression:
 
     def test_validate_structure_accepts_gemini_criteria_keys(self):
         """Structure validation should accept all 12 Gemini criterion keys."""
-        from src.farmer_portal.preference_validation import validate_structure
+        from services.farmer_portal.preference_validation import validate_structure
         
         response = {
             "recognized_statement": "test",
@@ -480,7 +480,7 @@ class TestRuntimeErrorRegression:
 
     def test_validate_structure_rejects_invalid_gemini_related_to(self):
         """Structure validation should reject invalid related_to values for criteria."""
-        from src.farmer_portal.preference_validation import validate_structure
+        from services.farmer_portal.preference_validation import validate_structure
         
         response = {
             "recognized_statement": "test",

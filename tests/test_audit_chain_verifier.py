@@ -213,7 +213,7 @@ def test_postgresql_canonicalization_matches_python_for_numeric_edges() -> None:
                 (
                     1,
                     timestamp,
-                    "authentication",
+                    "security.authentication",
                     "login",
                     "auth.users",
                     "success",
@@ -228,7 +228,7 @@ def test_postgresql_canonicalization_matches_python_for_numeric_edges() -> None:
                 "created_at": timestamp,
                 "actor_user_id": None,
                 "actor_identifier": None,
-                "event_type": "authentication",
+                "event_type": "security.authentication",
                 "action": "login",
                 "resource": "auth.users",
                 "resource_id": None,

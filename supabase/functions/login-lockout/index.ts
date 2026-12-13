@@ -40,8 +40,8 @@ const normalizeEmail = (email: string): string =>
 export function normalizeTrustedClientIp(header: string | null): string | null {
   if (!header) return null;
 
-  // Supabase's gateway appends the connected client's address to this chain.
-  const forwardedIp = header.split(",").at(-1)?.trim().toLowerCase();
+  // Supabase's Edge Function example uses the first forwarded address as the client IP.
+  const forwardedIp = header.split(",")[0]?.trim().toLowerCase();
   if (!forwardedIp) return null;
 
   const unwrapped = forwardedIp.startsWith("[") && forwardedIp.endsWith("]")

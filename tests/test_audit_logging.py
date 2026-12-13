@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from audit_logging import (
+from security.audit_logging import (
     PermissionDeniedError,
     require_permission,
 )

@@ -3,14 +3,14 @@ from pathlib import Path
 
 sys.path.insert(
     0,
-    str(Path(__file__).resolve().parents[1] / "src" / "farmer_portal"),
+    str(Path(__file__).resolve().parents[1] / "src" / "views" / "farmer_portal"),
 )
 
 import flet as ft
 import pytest
 
-from admin_portal import offer_verification
-from admin_portal.data import PendingOffer
+from views.admin_portal import offer_verification
+from data.admin_portal.data import PendingOffer
 
 
 def _offer(payment_conditions: str, requirements: str) -> PendingOffer:

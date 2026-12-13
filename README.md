@@ -1,35 +1,164 @@
-# umAnI
+# Combined project: CCCS 106 + CS 319 (IAS Track B1) — umAnI
 
-umAnI is a Flet application with farmer, buyer, and administrator portals for
-palay offer comparison and buyer management.
+umAnI is a responsive Flet application for palay farmers, buyers, administrators, and auditors. Farmers can compare buyer offers using price, distance, and payment terms; buyers manage offers; administrators verify users and offers; and auditors have read-only views. The application uses Supabase APIs for authentication and persistence, with database policies, RPCs, and Edge Functions for protected operations.
 
-> **Checklist note:** The supplied requirements refer to README headings in
-> Section 8.2, but that heading list was not included in the screenshots. This
-> README uses standard project sections for now and should be reconciled with
-> the Section 8.2 image when it is available.
+## IAS one-sentence test
 
-## Features
+For each protected operation, can the team demonstrate that Supabase checks the authenticated identity, required permission, resource ownership where applicable, and recent authentication for sensitive actions, while recording security-relevant events?
 
-- Farmer registration, profile and location workflows, buyer comparison, and
-  comparison history.
-- Buyer registration, offer submission, and profile management.
-- Administrator buyer/offer verification and computed dashboard summaries.
-- Supabase-backed persistence and Flet responsive layouts.
+## Unlisted project videos
 
-## Requirements
+Add the final unlisted YouTube links before submission. Do not publish credentials or personal data in either recording.
 
-- Python 3.12 or newer for development.
-- Flet 0.86.5 (pinned in `pyproject.toml` and `requirements.txt`).
-- A configured Supabase project for live portal workflows.
-- Windows 10/11 x64 and the Flet build prerequisites to produce a Windows
-  desktop package.
+| Course component | Unlisted video |
+|---|---|
+| CCCS 106 — App Development | Pending: add the team-approved link |
+| CS 319 — IAS Track B1 | Pending: add the team-approved link |
 
-The published Windows package includes its Python runtime and does not require
-Python to be installed on the user's computer.
+## Screenshots
 
-## Setup
+The repository does not currently contain submission screenshots. Add redacted screenshots showing both phone-width and desktop-width layouts before submission. Do not include real account credentials, contact details, or other personal data.
 
-From the repository root in PowerShell:
+| Viewport | Screenshot |
+|---|---|
+| Phone width | Pending: capture and add to `docs/screenshots/` |
+| Desktop width | Pending: capture and add to `docs/screenshots/` |
+
+## Problem, organization, and SDG
+
+**Problem.** Palay farmers need to compare buyer offers and their terms; locating current, verified information about price, accepted quantity, payment conditions, and distance can be difficult.
+
+**Organization.** This is a student project by the AVISALA team. No external partner organization is identified in the repository.
+
+**SDG alignment.** The project supports **UN Sustainable Development Goal 2: Zero Hunger** by improving farmers’ access to market information. This is an intended contribution, not a measured impact or guarantee of income or food security.
+
+## Features, integration, and IAS track
+
+- **App Development (CCCS 106):** Flet screens for registration, profiles, buyer offers, farmer comparisons and history, administrator workflows, and auditor views; responsive phone and desktop layouts; Windows packaging.
+- **Integration:** Supabase **API** integration (Auth, Postgres through the Supabase client, RLS, RPCs, and Edge Functions). The app does not use a local database as its production persistence layer.
+- **IAS (CS 319, Track A):** role and permission checks, resource-ownership rules, session and recent-authentication controls, audit logging, selected contact-field encryption, input validation, dependency scanning, and security tests. See [the security requirements and threat model](docs/security-requirements-and-threat-model.md) and [the test and pentest report](docs/test_and_pentest_report.md).
+
+## Roles and permitted responsibilities
+
+| Role | Main responsibilities | Access boundary |
+|---|---|---|
+| Farmer | Manage own profile and location; compare verified buyer offers; view own comparison history. | Own account and permitted comparison data. |
+| Buyer | Manage own buyer profile and submit or maintain offers. | Own profile and offers; protected contact operations use the Edge Function. |
+| Admin | Verify buyers and offers; manage user access; review administrative dashboards. | Permission-gated; selected sensitive actions require recent authentication. |
+| Auditor | Review audit and reporting views. | Read-only; no ordinary record-management actions. |
+
+Server-side policies and function checks are the authorization boundary; hiding a UI control alone is not authorization.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    user[Farmer, Buyer, Admin, Auditor]
+    entry["Flet entry point<br/>src/main.py"]
+    views["Role screens<br/>src/views/"]
+    vm["UI-independent state<br/>src/viewmodels/"]
+    services["Application services<br/>src/services/"]
+    data["Supabase client, models,<br/>and repositories<br/>src/data/"]
+    security["Authentication, authorization,<br/>audit, and protection<br/>src/security/"]
+    supabase["Supabase Auth, Postgres/RLS,<br/>RPCs, and Edge Functions"]
+
+    user --> entry --> views
+    views --> vm
+    views --> services
+    views --> data
+    vm --> services
+    services --> data
+    security --> data
+    data --> supabase
+```
+
+### Source layout
+
+- `src/main.py` starts the app and handles shared routing and session lifecycle.
+- `src/views/` contains role-based Flet screens.
+- `src/viewmodels/` contains UI-independent state and commands.
+- `src/services/` contains application services, validation, and domain helpers.
+- `src/data/` contains the Supabase client, data models, and repositories.
+- `src/security/` contains authentication, authorization helpers, audit logging, and data-protection code.
+- `supabase/migrations/` and `supabase/functions/` remain in the locations expected by the Supabase CLI.
+- `tests/` contains the Python tests; `scripts/` contains build and maintenance tools.
+
+The administrator buyer-record ViewModel is in
+[`src/viewmodels/admin_portal/buyer_viewmodel.py`](src/viewmodels/admin_portal/buyer_viewmodel.py)
+and delegates persistence to
+[`src/data/admin_portal/buyer_repository.py`](src/data/admin_portal/buyer_repository.py).
+Some existing screens still coordinate workflows directly; keep new data access,
+services, and UI-independent state in their corresponding layers.
+
+## Data privacy and secret storage
+
+| Data or key | Where it belongs | Handling |
+|---|---|---|
+| Application records and accounts | The configured Supabase project (managed Postgres and Supabase Auth). | The project region is not documented in this repository; confirm it in the Supabase dashboard before submission. Use a development or staging project for testing. |
+| Supabase client configuration | Local `.env` / `.env.staging` files, excluded from Git. | The client uses a publishable key. Never put a service-role key in the app, source code, package, or README. |
+| Buyer contact-encryption keys | Supabase Edge Function secrets. | Keep active and historical keys needed for existing ciphertext; do not log keys or plaintext contact data. |
+| Gemini API key | Local environment configuration for the desktop app. | A key used by a desktop application is accessible to that device’s user; do not treat it as a server-side secret or send sensitive personal data in prompts. |
+| Demo account passwords | Not in this README or source control. | Share credentials only through the team’s approved private channel. |
+
+Buyer contact updates, offer submissions, and authorized contact views use the
+authenticated `buyer-contact-protection` Edge Function. Selected contact fields
+use the existing Fernet token format and S7 encrypted profile storage. The
+function keys belong in Supabase Function secrets, not in this repository.
+Configure `UMANI_FERNET_ACTIVE_KEY_ID` and each required
+`UMANI_FERNET_KEY_<ID>` in Supabase Edge Function secrets. Retain historical
+keys needed to decrypt existing contact values; do not generate a replacement
+for an existing key ID. Deploy with:
+
+```powershell
+supabase functions deploy buyer-contact-protection
+```
+
+Set `UMANI_CONTACT_PROTECTION_ENABLED=true` only after the Edge Function,
+secrets, and required migrations are ready in the selected environment. Before
+enabling offer submission or Farmer contact retrieval, confirm S7 and
+`20261220000000_secure_buyer_contact_offer_flow.sql` are applied in migration
+order. The migration restricts Farmer contact retrieval to active, verified
+Buyers with a current verified offer; contact values are not copied into
+comparison snapshots. The project’s deployment history and remaining
+verification gaps are summarized in the
+[security documents](docs/security-requirements-and-threat-model.md).
+
+The Windows password-recovery callback uses
+`http://127.0.0.1:8765/auth/recovery`. For hosted projects, that exact URL must
+be allowlisted in Supabase Auth. Reset requests explicitly use this URL; the
+existing Site URL is not changed. Hosted redirects, SMTP delivery, key
+provisioning, and function settings require separate verification. Password
+recovery is unavailable while another process occupies port 8765.
+
+## Download and install
+
+**Release page:** [GitHub Releases](https://github.com/Aacceeee/combined_Avisala_umAnI/releases). No public GitHub release is currently documented; the local `dist/` build output is not a published download.
+
+The available packaging script targets **Windows 10/11 x64**. A packaged
+Windows app includes its Python runtime. Running from source requires Python
+3.12 or newer and an internet connection to the configured Supabase project.
+There is no macOS/Linux packaging script in this repository; those platforms
+can run from source if Flet’s platform requirements are met.
+
+When a release is published, download its ZIP and `SHA256SUMS.txt` from the
+same release. Verify the archive before installation:
+
+```powershell
+Get-FileHash .\umani-windows-v1.0.0.zip -Algorithm SHA256
+```
+
+Compare the displayed SHA-256 value with the matching line in
+`SHA256SUMS.txt`. On macOS/Linux, use `shasum -a 256 <archive.zip>` or
+`sha256sum <archive.zip>`.
+
+## Set up the environment and run from source
+
+Use a development or staging Supabase project. The repository currently has no
+`scripts/seed_demo.py`; the fictional accounts reported in the production
+project are not a reproducible staging seed and must not be reseeded by these
+instructions.
+
+### Windows PowerShell
 
 ```powershell
 py -3.12 -m venv .venv
@@ -37,234 +166,136 @@ py -3.12 -m venv .venv
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt -r requirements-dev.txt
 Copy-Item .env.example .env
+Copy-Item .env.example .env.staging
 ```
 
-For staging, set `SUPABASE_ENVIRONMENT=staging` in the process that launches
-the app, and provide `SUPABASE_STAGING_URL` plus
-`SUPABASE_STAGING_PUBLISHABLE_KEY` in `.env.staging`. This is important when
-`.env` selects production: do not launch a staging test without explicitly
-selecting staging. Staging mode never falls back to the generic Supabase
-credentials. For development or production, set `SUPABASE_ENVIRONMENT`
-accordingly and provide `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. Set
-`GEMINI_API_KEY` only when using Gemini-powered features. In staging, set
-`GEMINI_STAGING_API_KEY` in `.env.staging`; staging does not fall back to
-`GEMINI_API_KEY`. Prefer a separate Gemini key for staging to keep usage and
-quotas isolated. Do not commit `.env` or `.env.staging`; use only a Supabase
-publishable key in the client. Never put a service-role key, password, or token
-in source code or packaged assets.
-Buyer registration does not require an encryption service. Buyer contact
-numbers are not collected during signup, sent as Auth metadata, or written to
-the plaintext `buyer_profiles.contact_number` column. Buyer contact updates,
-offer submissions, and authorized contact views use the authenticated
-`buyer-contact-protection` Supabase Edge Function. It preserves the existing
-Python Fernet token format and S7 encrypted profile storage. The forward
-migration restricts Farmer contact retrieval to active, verified Buyers with a
-current verified offer. Contact values are not copied into comparison
-snapshots. Farmer signup currently does not collect a phone number or location,
-so the public-signup migration makes those profile fields optional during
-account creation.
-Preview account credentials are verified using salted PBKDF2 hashes; passwords
-are not embedded as plaintext in the source.
+### macOS/Linux
 
-## Supabase Edge Function contact protection
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt -r requirements-dev.txt
+cp .env.example .env
+cp .env.example .env.staging
+```
 
-The desktop application invokes `buyer-contact-protection` with the signed-in
-user session; no Render URL is needed. For staging, set
-`UMANI_CONTACT_PROTECTION_ENABLED=true` in `.env.staging` only after the staging
-function, secrets, and required migrations are ready. The app uses staging
-Supabase credentials for this feature and does not fall back to production.
-For production, set the flag in `.env` only after production is ready. The
-function uses the active and historical Fernet keys
-as Supabase Function secrets. Configure
-`UMANI_FERNET_ACTIVE_KEY_ID` and each required `UMANI_FERNET_KEY_<ID>` in the
-Supabase Dashboard under **Edge Functions > Secrets** or with
-`supabase secrets set`. Reuse the existing production Fernet key for the
-matching key ID; do not generate a replacement for existing ciphertext.
-Retain every old key needed to decrypt existing contacts and keep secure
-backups. Never commit or log key values or plaintext contact numbers.
+Edit the local environment files with **staging-only** values:
 
-Deploy the function with:
+1. Keep `SUPABASE_ENVIRONMENT=staging` in `.env`.
+2. Set `SUPABASE_STAGING_URL` and `SUPABASE_STAGING_PUBLISHABLE_KEY` in `.env.staging`.
+3. Add `GEMINI_STAGING_API_KEY` only if you need Gemini features.
+4. Leave `UMANI_CONTACT_PROTECTION_ENABLED=false` until the staging Edge Function, required secrets, and migrations are ready.
+
+Staging mode does not fall back to production credentials. Do not commit
+`.env` or `.env.staging`, and do not use a production service-role key in a
+desktop client.
+
+### Demo accounts
+
+The team reports that fictional accounts already exist in the production
+Supabase project. Do not use production accounts for automated tests or run a
+seeding command against production. No seed script is currently present, so
+reproducible staging account setup remains a project task. Add only approved
+**usernames** below before submission; keep passwords out of the README.
+
+| Role | Demo username |
+|---|---|
+| Farmer | Pending: team to supply approved username |
+| Buyer | Pending: team to supply approved username |
+| Admin | Pending: team to supply approved username |
+| Auditor | Pending: team to supply approved username |
+
+### Run the app
 
 ```powershell
-supabase functions deploy buyer-contact-protection
+flet run src\main.py
 ```
 
-Before enabling Buyer offer submission or Farmer contact retrieval, confirm
-that S7 and the forward migration
-`20261220000000_secure_buyer_contact_offer_flow.sql` have been applied to the
-target database in migration order. This repository change does not apply
-migrations or deploy the function. The legacy Render service files are retained
-for rollback/reference, but the desktop app no longer calls that service.
+On macOS/Linux:
 
-## Run
+```bash
+flet run src/main.py
+```
+
+The entry point is `src/main.py`; assets are under `src/assets/`.
+
+## Tests and security scans
+
+Install the tools with `requirements-dev.txt`, then run:
 
 ```powershell
-python src\main.py
+ruff check .
+pytest -q
+pytest --cov=src --cov-report=term-missing:skip-covered --cov-report=xml:build/coverage.xml
+bandit -r src scripts
+pip-audit -r requirements.txt -r requirements-dev.txt -r requirements-encryption-service.txt
 ```
 
-The application entry point is guarded by `if __name__ == "__main__"` and
-starts Flet with the assets under `src/assets`.
+GitHub Actions runs Ruff, Bandit, pytest with coverage, and `pip-audit` on
+Python 3.12. Review scan output and resolve or formally document findings;
+listing a scan command is not evidence that the scan is clean. The test suite
+uses mocked Supabase clients and local/in-memory fixtures and must not contact
+production services.
 
-### Desktop password recovery
+## Build the package
 
-The Windows app starts a loopback-only recovery callback at
-`http://127.0.0.1:8765/auth/recovery`. Open password-reset email links on the
-same Windows device while umAnI is running. The callback validates the
-Supabase recovery session and updates the password through Supabase Auth; it
-does not store plaintext passwords or use the service-role key.
-
-The local Supabase config allowlists this exact URL. For a hosted project,
-add `http://127.0.0.1:8765/auth/recovery` under Supabase Auth's Redirect URLs
-allowlist. Reset requests explicitly use this URL; the existing Site URL is
-not changed. Hosted redirects, SMTP delivery, and deployment of the updated
-Admin user-management Edge Function require separate configuration and
-approval. If port 8765 is already occupied, password recovery is unavailable
-until the conflict is resolved.
-
-## Data and architecture
-
-### High-level architecture
-
-```mermaid
-flowchart LR
-    user[Farmer, Buyer, Admin, Auditor]
-    entry["Flet entry point<br/>src/main.py<br/>routing and session lifecycle"]
-
-    subgraph portals["Portal packages under src/"]
-        farmer["farmer_portal/<br/>screens and feature workflows"]
-        buyer["buyer_portal/<br/>screens and feature workflows"]
-        admin_view["admin_portal/buyers.py<br/>Admin buyer View"]
-        admin_vm["admin_portal/buyer_viewmodel.py<br/>Flet-independent state, validation, derived values"]
-        admin_repo["admin_portal/buyer_repository.py<br/>Supabase queries"]
-        auditor["auditor_portal/<br/>screens and feature workflows"]
-        admin_view --> admin_vm --> admin_repo
-    end
-
-    user --> entry
-    entry --> farmer
-    entry --> buyer
-    entry --> admin_view
-    entry --> auditor
-
-    subgraph data_access["Feature services and repositories, colocated in portal packages"]
-        portal_data["Farmer, Buyer, and Auditor integrations"]
-    end
-    farmer --> portal_data
-    buyer --> portal_data
-    auditor --> portal_data
-
-    client["src/supabase_client.py<br/>src/authentication.py"]
-    portal_data --> client
-    admin_repo --> client
-    farmer -. some legacy screens call services directly .-> client
-    buyer -. some legacy screens call services directly .-> client
-
-    subgraph supabase["Supabase"]
-        auth["Auth"]
-        postgres["Postgres<br/>RLS policies"]
-        functions["RPCs and Edge Functions"]
-    end
-    client --> auth
-    client --> postgres
-    client --> functions
-```
-
-Folder map for the walkthrough:
-
-- `src/main.py` owns application startup, portal routing, and shared session
-  handling.
-- `src/farmer_portal/`, `src/buyer_portal/`, `src/admin_portal/`, and
-  `src/auditor_portal/` contain each portal's screens and feature code.
-  Repositories and services are colocated with their portal rather than in one
-  shared repository folder.
-- `supabase/functions/` contains Edge Functions; `supabase/migrations/`
-  contains database schema and policy changes.
-- `tests/` contains the Python test suite.
-
-Supabase is the app's API integration option. The farmer comparison repository
-reads `buyer_profiles` and `buyer_offers`; the `buyer_offers.buyer_id` foreign
-key links offers to buyer profiles. Registration creates accounts through
-Supabase Auth and its configured profile trigger. Offer submission/review and
-profile changes use the existing Supabase RPC/function/query-builder APIs.
-Buyer deactivation is a soft-delete so comparison history and audit context are
-preserved.
-
-The Section 5.3 security requirements traceability and source-derived threat
-model are documented in
-[docs/security-requirements-and-threat-model.md](docs/security-requirements-and-threat-model.md).
-
-The checked-in migrations extend the existing Supabase project schema. Apply
-them with the Supabase CLI from a correctly linked project before deploying.
-Do not use raw SQL assembled from user input.
-
-The administrator buyer-record ViewModel in `src/admin_portal/buyer_viewmodel.py`
-contains no Flet imports and delegates persistence to
-`src/admin_portal/buyer_repository.py`. Several legacy portal screens still
-contain orchestration and service calls; see the project checklist and review
-those boundaries before extending them.
-
-## Tests and quality
-
-```powershell
-python -m ruff check .
-python -m pytest -q
-python -m pytest --cov=src --cov-report=term-missing:skip-covered --cov-report=xml:build/coverage.xml
-```
-
-The GitHub Actions workflow runs Ruff and pytest on Python 3.12 and uploads the
-coverage report as a workflow artifact. The test suite uses mocked Supabase
-clients and local/in-memory fixtures; tests must not open a Flet window or
-contact production services.
-
-## Windows standalone build
-
-With the development environment activated, run:
+The supported package build is Windows x64. From an activated Python 3.12
+environment on Windows PowerShell, run:
 
 ```powershell
 .\scripts\build_windows.ps1
 ```
 
-The script uses Flet Pack and PyInstaller to build a single-file Windows
-desktop executable with its embedded Python runtime, archives it under
-`dist/windows/`, and writes the ZIP archive and SHA-256 checksum file under
-`dist/`. Test the executable on a clean Windows machine without Python before
-distributing it.
+The script calls `flet pack src\main.py`, creates
+`dist\windows\umani.exe`, archives it as
+`dist\umani-windows-v<version>.zip`, and writes
+`dist\SHA256SUMS.txt`. These local `dist/` files are ignored by Git; publish
+them through a reviewed GitHub Release before describing them as downloads.
 
-## Releases and support
+## Definition of done and collaboration
 
-The current application version is **1.0.0**. The project version is sourced
-from `src/app_metadata.py`; About displays that same value. For a release, tag
-the reviewed main branch with `v1.0.0`, publish the Windows archive and
-`SHA256SUMS.txt` on the GitHub Releases page, and include setup instructions
-and known system requirements. No GitHub Release has been published yet.
+A feature is done when:
 
-Report bugs through the repository's
-[GitHub Issues](https://github.com/Aacceeee/combined_Avisala_umAnI/issues).
-Include the app version, operating system, reproducible steps, and redacted
-logs; do not attach credentials or personal data.
+- its acceptance criteria are met and directly related documentation is updated;
+- `ruff check .`, the relevant pytest suite, Bandit, and `pip-audit` have been run and their results reviewed;
+- security-sensitive changes have focused tests and do not expose secrets or production personal data;
+- the change is on a topic branch, reviewed by another team member, and merged only after required CI checks pass.
 
-## Collaboration
+Use Conventional Commit subjects such as `feat(scope): summary` or
+`fix(scope): summary`. Open a pull request from a feature branch; do not merge
+unreviewed work directly to the main branch. Repository branch-protection
+settings must be verified by an administrator; this README does not prove that
+they are enabled.
 
-Use Conventional Commit messages such as `feat(scope): summary` and
-`fix(scope): summary`. Submit feature branches through pull requests and have a
-different team member review them before merge. Repository administrators
-should enable branch protection requiring a review and passing CI. These
-settings and genuine peer reviews must be completed by the team; this local
-repository change does not create them.
+## Team roles and feature ownership
 
-## Credits and asset attribution
+Confirm names and ownership with the team before submission. Commit history
+alone does not establish who currently owns or completed a feature.
 
-The team roster is intentionally anonymized in the About page. Confirm the
-creator and license for each bundled image, font, icon, and other borrowed
-snippet in `src/assets` before publishing; add the required attributions here.
-No third-party attribution is invented in this document.
+| Project responsibility | Feature area | Owner(s) |
+|---|---|---|
+| App Development | Flet UI, responsive layouts, navigation, and Windows package | Pending: team to assign |
+| IAS / security | Authorization, session controls, audit evidence, encryption, and security testing | Pending: team to assign |
+| Supabase / backend | Schema migrations, RLS, RPCs, and Edge Functions | Pending: team to assign |
+| QA / documentation / release | Test evidence, README, demo materials, and release checklist | Pending: team to assign |
 
-## AI use disclosure
+## Credits, license, and AI disclosure
 
-AI tools, including Copilot, assisted with code analysis, implementation, and
-documentation. Project maintainers remain responsible for reviewing,
-validating, and approving the resulting work.
+The repository is distributed under the [MIT License](LICENSE). The creator
+and license for every bundled image, font, icon, and borrowed snippet must be
+confirmed before release; the repository does not invent missing attribution.
 
-## License
+See the team’s
+[Contribution and AI-Use Statement](docs/contribution_and_ai_statement.md)
+for Git contribution evidence and the project’s AI-use disclosure. Contributors
+must review and accept responsibility for submitted work.
 
-This project is distributed under the MIT License. See [LICENSE](LICENSE).
+## Known limitations and submission checklist
+
+- The unlisted YouTube links and phone/desktop screenshots are not yet in the repository.
+- Approved demo usernames and team-owner names still need to be added.
+- `scripts/seed_demo.py` does not exist; production demo accounts do not provide repeatable staging data.
+- No public GitHub Release is currently documented; the checked-in build script only packages Windows x64.
+- The Supabase project region and hosted deployment settings must be confirmed by the project maintainers.
+- The desktop Gemini integration’s API key is accessible to the device user; use a server-side proxy if it must remain confidential.

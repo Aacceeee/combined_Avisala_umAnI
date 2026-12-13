@@ -6,31 +6,31 @@ from types import SimpleNamespace
 
 sys.path.insert(
     0,
-    str(Path(__file__).resolve().parents[1] / "src" / "farmer_portal"),
+    str(Path(__file__).resolve().parents[1] / "src" / "views" / "farmer_portal"),
 )
 
 import flet as ft
 import pytest
 from supabase_functions.errors import FunctionsHttpError
 
-from farmer_portal import account_preview, offer_preview
-from admin_portal import (
+from views.farmer_portal import account_preview, offer_preview
+from data.admin_portal import data
+from views.admin_portal import (
     buyer_details,
     buyers,
     common,
-    data,
     dashboard,
     edit_buyer as edit_buyer_screen,
     login,
     offer_management,
     offer_verification,
     pending_offer_submissions,
-    reauthentication,
     user_management,
 )
-from admin_portal.buyer_details import _has_submitted_offer
-from admin_portal.buyer_repository import SupabaseBuyerRepository
-from admin_portal.data import AdminBuyer
+from security.admin_portal import reauthentication
+from views.admin_portal.buyer_details import _has_submitted_offer
+from data.admin_portal.buyer_repository import SupabaseBuyerRepository
+from data.admin_portal.data import AdminBuyer
 
 
 class FakePage:
@@ -199,7 +199,7 @@ def test_live_buyer_load_failure_is_logged(
             raise RuntimeError("private database detail")
 
     page = FakePage()
-    with caplog.at_level(logging.ERROR, logger="admin_portal.login"):
+    with caplog.at_level(logging.ERROR, logger="views.admin_portal.login"):
         login.main(
             page,
             initial_view="dashboard",
@@ -225,7 +225,7 @@ def test_retry_buyer_load_failure_logs_and_shows_safe_feedback(
         lambda _page, message: messages.append(message),
     )
     page = FakePage()
-    with caplog.at_level(logging.ERROR, logger="admin_portal.login"):
+    with caplog.at_level(logging.ERROR, logger="views.admin_portal.login"):
         login.main(
             page,
             initial_view="dashboard",

@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from auditor_portal import dashboard
-from auditor_portal.repository import AuditorRepository
+from views.auditor_portal import dashboard
+from data.auditor_portal.repository import AuditorRepository
 
 
 class FakeSupabase:
@@ -45,11 +45,11 @@ def test_auditor_repository_reads_only_named_datasets_through_checked_rpc() -> N
 
 
 def test_auditor_repository_reads_authentication_audit_events() -> None:
-    supabase = FakeSupabase(SimpleNamespace(data=[{"event_type": "authentication"}]))
+    supabase = FakeSupabase(SimpleNamespace(data=[{"event_type": "security.authentication"}]))
 
     records = AuditorRepository(supabase).list_records("audit_events")
 
-    assert records == [{"event_type": "authentication"}]
+    assert records == [{"event_type": "security.authentication"}]
     assert supabase.calls == [("auditor_read_events", None)]
 
 
