@@ -1177,7 +1177,7 @@ def main(
             )
         except AccountDeactivatedError:
             state["login_processing"] = False
-            state["password"] = ""
+            state["password"] = ""  # nosec B105
             state["message"] = ""
             render()
             show_account_deactivated_snackbar()
@@ -1269,7 +1269,7 @@ def main(
                 )
             state["auth_client"] = None
             state["login_processing"] = False
-            state["password"] = ""
+            state["password"] = ""  # nosec B105
             state["message"] = ""
             render()
             show_account_deactivated_snackbar()
