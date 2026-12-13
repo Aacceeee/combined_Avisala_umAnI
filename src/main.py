@@ -610,7 +610,8 @@ def main(
     from views.buyer_portal import register as buyer_register
     from views.farmer_portal import account_preview
     from security.authentication import (
-        INVALID_CREDENTIALS_MESSAGE,
+        ACCOUNT_DEACTIVATED_MESSAGE,
+        AccountDeactivatedError,
         AuthenticationError,
         authenticate_user,
         logout_user,
@@ -1125,6 +1126,19 @@ def main(
         state["password_visible"] = not state["password_visible"]
         render()
 
+    def show_account_deactivated_snackbar() -> None:
+        page.show_dialog(
+            ft.SnackBar(
+                content=ft.Text(
+                    ACCOUNT_DEACTIVATED_MESSAGE,
+                    color="#173D12",
+                    font_family="Inter",
+                ),
+                bgcolor="#D9D9D9",
+                duration=4500,
+            )
+        )
+
     def on_sign_in(_event: ft.ControlEvent) -> None:
         if state["login_processing"]:
             return
@@ -1161,6 +1175,13 @@ def main(
                 identifier,
                 password,
             )
+        except AccountDeactivatedError:
+            state["login_processing"] = False
+            state["password"] = ""
+            state["message"] = ""
+            render()
+            show_account_deactivated_snackbar()
+            return
         except AuthenticationError as error:
             state["login_processing"] = False
             state["message"] = error.user_message
@@ -1248,8 +1269,10 @@ def main(
                 )
             state["auth_client"] = None
             state["login_processing"] = False
-            state["message"] = INVALID_CREDENTIALS_MESSAGE
+            state["password"] = ""
+            state["message"] = ""
             render()
+            show_account_deactivated_snackbar()
             return
 
         verification_status = buyer_profile.get("verification_status")
