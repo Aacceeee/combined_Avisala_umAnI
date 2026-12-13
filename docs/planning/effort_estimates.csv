@@ -1,0 +1,11 @@
+item,estimate_hours,actual_hours,variance_hours,reason
+Requirements Analysis and SRS,12,18,6,"Additional time to identify organize clarify and revise system requirements."
+Architecture and UI/UX Design,16,24,8,"Additional time to plan system architecture database structure portal layouts and user interface designs."
+Application Development,96,144,48,"More time to develop the main application features for Farmer Buyer Admin and Auditor portals."
+System Development and Implementation,24,48,24,"Additional time to connect system components and implement planned application workflows."
+Database and API Integration,24,30,6,"Additional time to configure Supabase and integrate external services such as geocoding and Google Gemini."
+Security Implementation,30,30,0,"Time allocated to implement and improve authentication role-based access input validation and audit logging."
+Testing and Debugging,20,30,10,"More time to execute automated tests identify defects fix errors and verify application behavior."
+Documentation and Finalization,12,16,4,"Additional time to prepare review and revise SRS testing reports and other project documentation."
+Demo Preparation and Presentation,8,6,-2,"The screenshot reports 8 estimated and 6 actual hours; variance is recalculated as actual minus estimate."
+TOTAL,242,346,104,"Totals are sums of the supplied per-workstream estimates and actuals."

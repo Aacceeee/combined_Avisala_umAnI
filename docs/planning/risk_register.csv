@@ -1,0 +1,7 @@
+id,risk,likelihood,impact,score,response,status
+R-01,"Unauthorized access to another user's records.",3,4,12,"Mitigate through role/permission checks RLS and ownership validation; verify hosted behavior.","Open until live tests"
+R-02,"Sensitive buyer contact data is exposed.",2,5,10,"Use contact-protection function encryption eligibility checks and redaction; verify key deployment and cutover.","Deployment verification"
+R-03,"External AI/geocoding provider is unavailable.",3,3,9,"Handle failures validate responses and avoid corrupting persisted data.","Monitor"
+R-04,"Incorrect or outdated buyer offer information affects comparison.",3,4,12,"Use offer review/verification and show source/status freshness information where implemented.","Team to assess"
+R-05,"Login abuse compromises an account.",3,5,15,"Use generic errors configured rate limiting and server-side lockout; verify hosted secret and migration.","Deployment verification"
+R-06,"Migration or configuration mismatch prevents a workflow from operating.",3,4,12,"Apply migrations in order in staging; verify functions and secrets before enabling features.","Open until deployment checklist"

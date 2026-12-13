@@ -1,0 +1,6 @@
+Command: python -m pytest -q tests/test_farmer_ahp.py
+Interpreter: Python 3.14.10
+Result: 96 passed in 4.40s
+
+The project requires Python >=3.12. This focused local run used Python 3.14.10;
+release validation should also run in the documented Python 3.12 environment.

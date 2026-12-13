@@ -1,0 +1,8 @@
+req_id,description
+SR-01,"Enforce authorization on the server for every protected record and operation; deny by default and verify resource ownership."
+SR-02,"Never store application passwords in plaintext; protect confidential fields with encryption and keep cryptographic keys out of source control."
+SR-03,"Pass untrusted values as query/RPC parameters and validate inputs; never build executable SQL by concatenating user input."
+SR-04,"Use non-enumerating login errors, a strong password policy, bounded sessions, and throttling; enforce lockout state in the shared login flow."
+SR-05,"Record security-relevant authentication, authorization, and data changes; redact sensitive values and protect audit integrity."
+SR-06,"Pin application dependencies and regularly identify known vulnerable or outdated packages."
+SR-07,"Use secure defaults: no default administrator password, no committed secrets, and no exposed debug configuration in production."

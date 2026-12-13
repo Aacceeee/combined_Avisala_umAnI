@@ -1,0 +1,7 @@
+tc_id,requirement,steps,expected_result,actual_result,reported_result
+TC-MAN-01,REQ-F-002/003,"Log in using a valid account for each role.","User is routed to the correct authorized portal.","Run",PASS
+TC-MAN-02,REQ-F-007/009,"Enter supported and unsupported selling preferences.","Supported values are parsed; invalid values are handled safely.","Run",PASS
+TC-MAN-03,REQ-F-011/012,"Run comparison using known test coordinates and offer alternatives.","Distance and AHP evaluation are produced as expected.","Run",PASS
+TC-MAN-04,REQ-F-016,"Submit a valid buyer offer, then submit invalid data.","Valid offer is submitted; invalid offer is rejected.","Run",PASS
+TC-MAN-05,REQ-F-018,"Log in as Admin and review a submitted offer.","Authorized verification action updates the offer state.","Run",PASS
+TC-MAN-06,REQ-NF-SEC-02,"Attempt to access another user's protected record.","Access is denied.","Run",PASS

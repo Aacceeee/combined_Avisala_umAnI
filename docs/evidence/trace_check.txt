@@ -1,0 +1,17 @@
+Requirement     Tests                                                                                              Result
+SR-01           TC-SR01-RBAC-MIGRATION-CONTRACT, TC-SR01-RESOURCE-OWNERSHIP-SERVICE, TC-SR01-HOSTED-RLS-OWNERSHIP  NOT YET PASSING
+SR-02           TC-SR02-AUTHENTICATION, TC-SR02-FERNET-S6-S7, TC-SR02-HOSTED-KEY-PROVISIONING                      NOT YET PASSING
+SR-03           TC-SR03-INPUT-VALIDATION, TC-SR03-LIVE-INJECTION-TEST                                              NOT YET PASSING
+SR-04           TC-SR04-AUTHENTICATION, TC-SR04-LOCKOUT-CONTRACT, TC-SR04-HOSTED-LOCKOUT-RETEST                    NOT YET PASSING
+SR-05           TC-SR05-AUDIT-LOGGING, TC-SR05-CHAIN-VERIFIER, TC-SR05-HOSTED-CHAIN-VERIFICATION                   NOT YET PASSING
+SR-06           TC-SR06-DEPENDENCY-AUDIT                                                                           NOT YET PASSING
+SR-07           TC-SR07-SECURE-DEFAULTS-REVIEW                                                                     NOT YET PASSING
+
+Requirement test coverage : 100.0%
+Test pass rate (executed) : 100.0%  {'BLOCKED': 5, 'NOT RUN': 2, 'PASS': 9}
+Untested requirements     : none
+Requirements not passing  : ['SR-01', 'SR-02', 'SR-03', 'SR-04', 'SR-05', 'SR-06', 'SR-07']
+Unknown requirement links : none
+Invalid status values     : none
+
+Trace checker exit code: 1 (expected nonzero while BLOCKED and NOT RUN cases remain).
