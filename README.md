@@ -192,8 +192,7 @@ Staging mode does not fall back to production credentials. Do not commit
 desktop client.
 
 ### Demo accounts
-
-The team reports that fictional accounts already exist in the production
+Our team reports that fictional accounts already exist in the production
 Supabase project. Do not use production accounts for automated tests or run a
 seeding command against production. No seed script is currently present, so
 reproducible staging account setup remains a project task. Add only approved
@@ -275,10 +274,10 @@ alone does not establish who currently owns or completed a feature.
 
 | Project responsibility | Feature area | Owner(s) |
 |---|---|---|
-| App Development | Flet UI, responsive layouts, navigation, and Windows package | Pending: team to assign |
-| IAS / security | Authorization, session controls, audit evidence, encryption, and security testing | Pending: team to assign |
-| Supabase / backend | Schema migrations, RLS, RPCs, and Edge Functions | Pending: team to assign |
-| QA / documentation / release | Test evidence, README, demo materials, and release checklist | Pending: team to assign |
+| App Development | Flet UI, responsive layouts, navigation, and Windows package | Marc Ace Evangelista |
+| IAS / security | Authorization, session controls, audit evidence, encryption, and security testing | Mark Paul Calvelo |
+| Supabase / backend | Schema migrations, RLS, RPCs, and Edge Functions | Mark Paul Calvelo |
+| QA / documentation / release | Test evidence, README, demo materials, and release checklist | Janline Lerio |
 
 ## Credits, license, and AI disclosure
 
