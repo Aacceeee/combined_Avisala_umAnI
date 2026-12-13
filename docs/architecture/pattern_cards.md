@@ -3,14 +3,14 @@
 ## Scope note: GoF requirement
 
 The supplied course template asks for at least three Gang of Four (GoF)
-patterns, with a pattern card and UML class diagram for each. The three
-patterns evidenced in the current project materials are **Repository**,
-**Model-View-ViewModel (MVVM)**, and **Service Layer**. They are architectural
-or application patterns, not three verified GoF patterns. This document
-records the implementation honestly; it does **not** claim that the GoF
-requirement is satisfied. Select and document three actual GoF patterns only
-after verifying their implementation and obtaining any required course
-approval.
+patterns, with a pattern card and UML class diagram for each. This document
+records four patterns evidenced in the project: **Repository**,
+**Model-View-ViewModel (MVVM)**, **Service Layer**, and the **Supabase client
+simple factory**. The first three are architectural/application patterns. The
+factory is implemented as a factory function, not the GoF Factory Method with
+subclasses, as noted in the supplied class-diagram image. Do not count it as a
+GoF Factory Method unless the instructor accepts the simple-factory variant.
+Together, these documented patterns do not establish three GoF patterns.
 
 ## Card 1 — Repository
 
@@ -109,10 +109,76 @@ The service operations are module-level functions in
 the diagram shows that module boundary rather than claiming a concrete service
 class exists.
 
+## Card 4 — Supabase client simple factory
+
+- **Category:** Creational pattern / simple factory function.
+- **Intent:** Centralize Supabase credential selection and construction of
+  configured clients for application callers.
+- **Evidence:** [`supabase_client.py`](../../src/data/supabase_client.py)
+  provides `get_supabase_client()`, which selects credentials through
+  `_supabase_credentials()`, builds `ClientOptions`, and delegates client
+  construction to the Supabase SDK's `create_client()`. It also provides
+  `create_supabase_http_client()` for the configured redirect-guard HTTP
+  client.
+- **Products:** Supabase `Client`, `ClientOptions`, and the custom HTTP client
+  used in the client options.
+- **Configuration rule:** `staging` selects the staging URL and publishable
+  key; `default`, `development`, and `production` select the main URL and
+  publishable key. Missing credentials raise a configuration error, and an
+  unsupported environment value raises an error rather than silently falling
+  back.
+- **Benefit:** Callers use one configuration boundary instead of duplicating
+  environment selection and client setup.
+- **Trade-off:** `get_supabase_client()` creates a new Supabase client on each
+  call; the current design does not cache client instances.
+- **GoF note:** This is a simple factory function. It is not the GoF Factory
+  Method structure with a creator hierarchy and subclass overrides.
+
+```mermaid
+classDiagram
+    class ApplicationCallers {
+        <<repositories and screens>>
+    }
+    class SupabaseClientFactory {
+        <<module>>
+        +SUPABASE_ENVIRONMENT: str
+        +SUPABASE_URL: str | None
+        +SUPABASE_PUBLISHABLE_KEY: str | None
+        +SUPABASE_STAGING_URL: str | None
+        +SUPABASE_STAGING_PUBLISHABLE_KEY: str | None
+        +get_supabase_client(flow_type): Client
+        +create_supabase_http_client(): HttpxClient
+        +supabase_credentials_configured(): bool
+        -_supabase_credentials(): tuple[str, str]
+    }
+    class Client {
+        <<product>>
+    }
+    class ClientOptions {
+        <<product configuration>>
+    }
+    class RedirectGuardClient {
+        <<HTTP client>>
+    }
+    class SupabaseSDKCreateClient {
+        <<external SDK factory>>
+    }
+    ApplicationCallers --> SupabaseClientFactory : uses
+    SupabaseClientFactory ..> SupabaseSDKCreateClient : delegates
+    SupabaseClientFactory ..> ClientOptions : creates
+    SupabaseClientFactory ..> RedirectGuardClient : creates
+    SupabaseSDKCreateClient ..> Client : returns
+```
+
+The diagram represents the module and its dependencies; it does not imply a
+`SupabaseClientFactory` Python class exists. `flow_type` currently accepts
+`"pkce"` or `"implicit"` and defaults to `"pkce"`. The configured HTTP client
+uses a 120-second timeout, follows redirects, and enables HTTP/2.
+
 ## GoF completion action
 
-The implementation evidence reviewed here does not establish three GoF
-patterns. Do not relabel Repository, MVVM, or Service Layer as GoF patterns.
-If the course rubric requires three, identify patterns actually present in
-code, add only justified implementation/documentation, and provide one
-verified class diagram per selected GoF pattern.
+The current cards document real structures but do not establish three GoF
+patterns. Do not relabel Repository, MVVM, Service Layer, or the simple factory
+as GoF patterns without instructor approval. If the rubric strictly requires
+three GoF patterns, identify or implement the remaining patterns with evidence
+and provide one verified class diagram per selected pattern.
