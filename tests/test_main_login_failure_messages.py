@@ -602,8 +602,10 @@ def test_farmer_signup_failure_is_logged(
     assert "Database error saving new user" in caplog.text
 
 
-def test_inactive_buyer_profile_uses_generic_login_failure_message(
+@pytest.mark.parametrize("deactivation_stage", ["auth_status", "buyer_profile"])
+def test_deactivated_account_shows_snackbar(
     monkeypatch: pytest.MonkeyPatch,
+    deactivation_stage: str,
 ) -> None:
     monkeypatch.setenv("UMANI_CONTACT_PROTECTION_ENABLED", "false")
     supabase = FakeSupabase()
@@ -613,14 +615,24 @@ def test_inactive_buyer_profile_uses_generic_login_failure_message(
         lambda _client_factory: None,
     )
     monkeypatch.setattr(supabase_client, "get_supabase_client", lambda: supabase)
-    monkeypatch.setattr(
-        authentication,
-        "authenticate_user",
-        lambda *_args: authentication.AuthenticatedAccount(
-            user_id="buyer-user-id",
-            role="buyer",
-        ),
-    )
+    if deactivation_stage == "auth_status":
+        def reject_deactivated_account(*_args):
+            raise authentication.AccountDeactivatedError()
+
+        monkeypatch.setattr(
+            authentication,
+            "authenticate_user",
+            reject_deactivated_account,
+        )
+    else:
+        monkeypatch.setattr(
+            authentication,
+            "authenticate_user",
+            lambda *_args: authentication.AuthenticatedAccount(
+                user_id="buyer-user-id",
+                role="buyer",
+            ),
+        )
 
     page = FakePage()
     main.main(page, start_view="login")
@@ -650,8 +662,15 @@ def test_inactive_buyer_profile_uses_generic_login_failure_message(
         for control in _walk(page.controls[0])
         if isinstance(control, ft.Text)
     }
-    assert authentication.INVALID_CREDENTIALS_MESSAGE in visible_messages
-    assert supabase.signed_out
+    assert authentication.ACCOUNT_DEACTIVATED_MESSAGE not in visible_messages
+    assert len(page.dialogs) == 1
+    assert isinstance(page.dialogs[0], ft.SnackBar)
+    assert (
+        page.dialogs[0].content.value
+        == authentication.ACCOUNT_DEACTIVATED_MESSAGE
+    )
+    if deactivation_stage == "buyer_profile":
+        assert supabase.signed_out
 
 
 def test_login_shows_lockout_feedback_and_ignores_duplicate_clicks(
