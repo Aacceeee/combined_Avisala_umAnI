@@ -21,8 +21,8 @@ The repository does not currently contain submission screenshots. Add redacted s
 
 | Viewport      | Screenshot                                        |
 | ------------- | ------------------------------------------------- |
-| Phone width   | ![1797175271722](image/README/1797175271722.png)  |
-| Desktop width | ![1797175288516](image/README/1797175288516.png)  |
+| Phone width   | ![phone](docs/screenshots/phone-width.png)  |
+| Desktop width | ![desktop](docs/screenshots/desktop-width.png)  |
 
 ## Problem, organization, and SDG
 
