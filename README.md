@@ -10,19 +10,19 @@ For each protected operation, can the team demonstrate that Supabase checks the 
 
 Add the final unlisted YouTube links before submission. Do not publish credentials or personal data in either recording.
 
-| Course component | Unlisted video |
-|---|---|
-| CCCS 106 — App Development | Pending: add the team-approved link |
-| CS 319 — IAS Track B1 | Pending: add the team-approved link |
+| Course component            | Unlisted video                                       |
+| --------------------------- | ---------------------------------------------------- |
+| CCCS 106 — App Development | [youtu.be/VyAtL9g-gEI](https://youtu.be/VyAtL9g-gEI)  |
+| CS 319 — IAS Track B1      | [youtu.be/1N8i6Xtil7A](https://youtu.be/1N8i6Xtil7A)  |
 
 ## Screenshots
 
 The repository does not currently contain submission screenshots. Add redacted screenshots showing both phone-width and desktop-width layouts before submission. Do not include real account credentials, contact details, or other personal data.
 
-| Viewport | Screenshot |
-|---|---|
-| Phone width | Pending: capture and add to `docs/screenshots/` |
-| Desktop width | Pending: capture and add to `docs/screenshots/` |
+| Viewport      | Screenshot                                        |
+| ------------- | ------------------------------------------------- |
+| Phone width   | ![1797175271722](image/README/1797175271722.png)  |
+| Desktop width | ![1797175288516](image/README/1797175288516.png)  |
 
 ## Problem, organization, and SDG
 
@@ -40,12 +40,12 @@ The repository does not currently contain submission screenshots. Add redacted s
 
 ## Roles and permitted responsibilities
 
-| Role | Main responsibilities | Access boundary |
-|---|---|---|
-| Farmer | Manage own profile and location; compare verified buyer offers; view own comparison history. | Own account and permitted comparison data. |
-| Buyer | Manage own buyer profile and submit or maintain offers. | Own profile and offers; protected contact operations use the Edge Function. |
-| Admin | Verify buyers and offers; manage user access; review administrative dashboards. | Permission-gated; selected sensitive actions require recent authentication. |
-| Auditor | Review audit and reporting views. | Read-only; no ordinary record-management actions. |
+| Role    | Main responsibilities                                                                        | Access boundary                                                             |
+| ------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Farmer  | Manage own profile and location; compare verified buyer offers; view own comparison history. | Own account and permitted comparison data.                                  |
+| Buyer   | Manage own buyer profile and submit or maintain offers.                                      | Own profile and offers; protected contact operations use the Edge Function. |
+| Admin   | Verify buyers and offers; manage user access; review administrative dashboards.              | Permission-gated; selected sensitive actions require recent authentication. |
+| Auditor | Review audit and reporting views.                                                            | Read-only; no ordinary record-management actions.                           |
 
 Server-side policies and function checks are the authorization boundary; hiding a UI control alone is not authorization.
 
@@ -92,13 +92,13 @@ services, and UI-independent state in their corresponding layers.
 
 ## Data privacy and secret storage
 
-| Data or key | Where it belongs | Handling |
-|---|---|---|
+| Data or key                      | Where it belongs                                                      | Handling                                                                                                                                                           |
+| -------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Application records and accounts | The configured Supabase project (managed Postgres and Supabase Auth). | The project region is not documented in this repository; confirm it in the Supabase dashboard before submission. Use a development or staging project for testing. |
-| Supabase client configuration | Local `.env` / `.env.staging` files, excluded from Git. | The client uses a publishable key. Never put a service-role key in the app, source code, package, or README. |
-| Buyer contact-encryption keys | Supabase Edge Function secrets. | Keep active and historical keys needed for existing ciphertext; do not log keys or plaintext contact data. |
-| Gemini API key | Local environment configuration for the desktop app. | A key used by a desktop application is accessible to that device’s user; do not treat it as a server-side secret or send sensitive personal data in prompts. |
-| Demo account passwords | Not in this README or source control. | Share credentials only through the team’s approved private channel. |
+| Supabase client configuration    | Local `.env` / `.env.staging` files, excluded from Git.           | The client uses a publishable key. Never put a service-role key in the app, source code, package, or README.                                                       |
+| Buyer contact-encryption keys    | Supabase Edge Function secrets.                                       | Keep active and historical keys needed for existing ciphertext; do not log keys or plaintext contact data.                                                         |
+| Gemini API key                   | Local environment configuration for the desktop app.                  | A key used by a desktop application is accessible to that device’s user; do not treat it as a server-side secret or send sensitive personal data in prompts.      |
+| Demo account passwords           | Not in this README or source control.                                 | Share credentials only through the team’s approved private channel.                                                                                               |
 
 Buyer contact updates, offer submissions, and authorized contact views use the
 authenticated `buyer-contact-protection` Edge Function. Selected contact fields
@@ -192,17 +192,18 @@ Staging mode does not fall back to production credentials. Do not commit
 desktop client.
 
 ### Demo accounts
+
 Our team reports that fictional accounts already exist in the production
 Supabase project. Do not use production accounts for automated tests or run a
 seeding command against production. No seed script is currently present, so
 reproducible staging account setup remains a project task. Add only approved
 **usernames** below before submission; keep passwords out of the README.
 
-| Role | Demo username |
-|---|---|
-| Farmer | Pending: team to supply approved username |
-| Buyer | Pending: team to supply approved username |
-| Admin | Pending: team to supply approved username |
+| Role    | Demo username                             |
+| ------- | ----------------------------------------- |
+| Farmer  | Pending: team to supply approved username |
+| Buyer   | Pending: team to supply approved username |
+| Admin   | Pending: team to supply approved username |
 | Auditor | Pending: team to supply approved username |
 
 ### Run the app
@@ -272,12 +273,12 @@ they are enabled.
 Confirm names and ownership with the team before submission. Commit history
 alone does not establish who currently owns or completed a feature.
 
-| Project responsibility | Feature area | Owner(s) |
-|---|---|---|
-| App Development | Flet UI, responsive layouts, navigation, and Windows package | Marc Ace Evangelista |
-| IAS / security | Authorization, session controls, audit evidence, encryption, and security testing | Mark Paul Calvelo |
-| Supabase / backend | Schema migrations, RLS, RPCs, and Edge Functions | Mark Paul Calvelo |
-| QA / documentation / release | Test evidence, README, demo materials, and release checklist | Janline Lerio |
+| Project responsibility       | Feature area                                                                      | Owner(s)             |
+| ---------------------------- | --------------------------------------------------------------------------------- | -------------------- |
+| App Development              | Flet UI, responsive layouts, navigation, and Windows package                      | Marc Ace Evangelista |
+| IAS / security               | Authorization, session controls, audit evidence, encryption, and security testing | Mark Paul Calvelo    |
+| Supabase / backend           | Schema migrations, RLS, RPCs, and Edge Functions                                  | Mark Paul Calvelo    |
+| QA / documentation / release | Test evidence, README, demo materials, and release checklist                      | Janline Lerio        |
 
 ## Credits, license, and AI disclosure
 
@@ -292,9 +293,6 @@ must review and accept responsibility for submitted work.
 
 ## Known limitations and submission checklist
 
-- The unlisted YouTube links and phone/desktop screenshots are not yet in the repository.
-- Approved demo usernames and team-owner names still need to be added.
 - `scripts/seed_demo.py` does not exist; production demo accounts do not provide repeatable staging data.
-- No public GitHub Release is currently documented; the checked-in build script only packages Windows x64.
 - The Supabase project region and hosted deployment settings must be confirmed by the project maintainers.
 - The desktop Gemini integration’s API key is accessible to the device user; use a server-side proxy if it must remain confidential.

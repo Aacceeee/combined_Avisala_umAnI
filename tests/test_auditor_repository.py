@@ -3,6 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+import flet as ft
 
 from views.auditor_portal import dashboard
 from data.auditor_portal.repository import AuditorRepository
@@ -31,6 +32,18 @@ class FakePage:
 
     def update(self) -> None:
         self.updates += 1
+
+
+def _text_values(control) -> list[str]:
+    values = []
+    if isinstance(control, ft.Text):
+        values.append(control.value)
+    for child in getattr(control, "controls", None) or []:
+        values.extend(_text_values(child))
+    content = getattr(control, "content", None)
+    if content is not None:
+        values.extend(_text_values(content))
+    return values
 
 
 def test_auditor_repository_reads_only_named_datasets_through_checked_rpc() -> None:
@@ -73,6 +86,30 @@ def test_auditor_dashboard_loads_read_only_data_through_the_auditor_rpc() -> Non
     ]
     assert len(page.controls) == 1
     assert page.updates == 1
+
+
+def test_auditor_dashboard_displays_records_as_labeled_cards_with_light_theme() -> None:
+    record = {
+        "id": "comparison-1",
+        "created_at": "2026-12-11T05:18:20Z",
+        "crop": "Palay",
+        "farmer_id": "farmer-1",
+        "quantity_kg": 3000,
+        "top_buyer_name": "Ranking incomplete",
+    }
+    supabase = FakeSupabase(SimpleNamespace(data=[record]))
+    page = FakePage()
+
+    dashboard.main(page, supabase=supabase, on_shared_logout=lambda: None)
+
+    visible_text = _text_values(page.controls[0])
+    assert page.theme_mode == ft.ThemeMode.LIGHT
+    assert "Crop: Palay" in visible_text
+    assert "Quantity (kg)" in visible_text
+    assert "3000" in visible_text
+    assert "Top Buyer Name" in visible_text
+    assert "Ranking incomplete" in visible_text
+    assert str(record) not in visible_text
 
 
 def test_auditor_repository_rejects_invalid_record_shapes() -> None:
