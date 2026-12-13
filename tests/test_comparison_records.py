@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from farmer_portal import comparison_records
+from views.farmer_portal import comparison_records
 
 
 class MissingColumnError(RuntimeError):
@@ -223,7 +223,7 @@ def test_legacy_history_loads_and_caches_missing_snapshot_columns(
         [_row("legacy-record", "farmer-id", 600)],
         fail_extended=True,
     )
-    caplog.set_level(logging.DEBUG, logger="farmer_portal.comparison_records")
+    caplog.set_level(logging.DEBUG, logger="views.farmer_portal.comparison_records")
 
     records = comparison_records.load_comparison_records(client)
     comparison_records.load_comparison_records(client)

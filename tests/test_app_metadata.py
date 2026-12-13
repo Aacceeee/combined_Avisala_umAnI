@@ -9,15 +9,15 @@ import flet as ft
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-sys.path.insert(0, str(ROOT / "src" / "farmer_portal"))
+sys.path.insert(0, str(ROOT / "src" / "views" / "farmer_portal"))
 
-from admin_portal import settings as admin_settings
+from views.admin_portal import settings as admin_settings
 from app_metadata import __version__
-from buyer_portal import common as buyer_common
-from buyer_portal import settings as buyer_settings
-from farmer_portal import about_umani
-from farmer_portal import app_settings as farmer_settings
-from farmer_portal.about_umani import _about_content
+from views.buyer_portal import common as buyer_common
+from views.buyer_portal import settings as buyer_settings
+from views.farmer_portal import about_umani
+from views.farmer_portal import app_settings as farmer_settings
+from views.farmer_portal.about_umani import _about_content
 
 
 def _text_values(control) -> set[str]:

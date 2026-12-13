@@ -2,11 +2,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from admin_portal.buyer_repository import (
+from data.admin_portal.buyer_repository import (
     SupabaseBuyerRepository,
     UserAccessLoadError,
 )
-from admin_portal.data import AdminBuyer
+from data.admin_portal.data import AdminBuyer
 
 
 def _client_with_records(records: list[dict[str, object]]) -> Mock:
@@ -54,7 +54,7 @@ def test_list_buyers_maps_geocoding_status_from_rpc(monkeypatch) -> None:
         [_buyer_record(geocoding_status="success")]
     )
     monkeypatch.setattr(
-        "admin_portal.buyer_repository.encryption_service_configured",
+        "data.admin_portal.buyer_repository.encryption_service_configured",
         lambda: False,
     )
 
@@ -473,7 +473,7 @@ def test_add_buyer_remains_unsupported() -> None:
 def test_update_buyer_updates_profile_without_plaintext_contact(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import admin_portal.buyer_repository as buyer_repository
+    import data.admin_portal.buyer_repository as buyer_repository
 
     monkeypatch.setattr(
         buyer_repository,
@@ -528,7 +528,7 @@ def test_update_buyer_updates_profile_without_plaintext_contact(
 def test_update_buyer_without_encryption_rejects_contact_change(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import admin_portal.buyer_repository as buyer_repository
+    import data.admin_portal.buyer_repository as buyer_repository
 
     monkeypatch.setattr(
         buyer_repository,

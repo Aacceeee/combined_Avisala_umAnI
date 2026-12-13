@@ -46,8 +46,8 @@ and to the Farmer, Buyer, Admin, and Auditor application roles.
 - Common/compromised-password blocking is not enabled. Optional TOTP MFA is
   disabled in local configuration; do not describe MFA as enforced.
 
-Evidence: [`validation.py`](../src/validation.py),
-[`authentication.py`](../src/authentication.py),
+Evidence: [`validation.py`](../src/services/validation.py),
+[`authentication.py`](../src/security/authentication.py),
 [`config.jsonc`](../supabase/config.jsonc), and
 [`rbac_gate_check.md`](./rbac_gate_check.md).
 
@@ -89,7 +89,7 @@ and [`security-requirements-and-threat-model.md`](./security-requirements-and-th
   feature and approved for that purpose.
 
 Evidence: [`.env.example`](../.env.example),
-[`data_protection.py`](../src/data_protection.py), and
+[`data_protection.py`](../src/security/data_protection.py), and
 [`s6_s7_field_classification.md`](./s6_s7_field_classification.md).
 
 ## Secure development and changes

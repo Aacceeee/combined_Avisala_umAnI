@@ -10,14 +10,14 @@ import flet as ft
 import pytest
 from supabase_functions.errors import FunctionsHttpError
 
-from farmer_portal import ai_assistant
-from farmer_portal import app_settings
-from farmer_portal import comparison_results
-from farmer_portal import farmer_dashboard
-from farmer_portal import harvest_details
-from farmer_portal import location
+from views.farmer_portal import ai_assistant
+from views.farmer_portal import app_settings
+from views.farmer_portal import comparison_results
+from views.farmer_portal import farmer_dashboard
+from views.farmer_portal import harvest_details
+from views.farmer_portal import location
 import main as shared_main
-import supabase_client
+import data.supabase_client as supabase_client
 
 
 class FakePage:

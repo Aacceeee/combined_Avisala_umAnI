@@ -97,7 +97,7 @@ def test_on_register_buyer_polls_for_profile_creation(monkeypatch):
     def mock_get_supabase_client():
         return client
     
-    monkeypatch.setattr("supabase_client.get_supabase_client", mock_get_supabase_client)
+    monkeypatch.setattr("data.supabase_client.get_supabase_client", mock_get_supabase_client)
     
     # Simulate the polling logic directly (extracted from on_register_buyer)
     user_id = "test-user-id"
@@ -699,7 +699,7 @@ def test_registration_geocoding_invokes_with_authenticated_client(monkeypatch):
     def mock_get_supabase_client():
         return client
 
-    monkeypatch.setattr("supabase_client.get_supabase_client", mock_get_supabase_client)
+    monkeypatch.setattr("data.supabase_client.get_supabase_client", mock_get_supabase_client)
 
     # Simulate the registration flow
     response = client.auth().sign_up({})

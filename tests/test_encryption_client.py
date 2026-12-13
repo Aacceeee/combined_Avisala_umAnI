@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import pytest
 
-import encryption_client
-import encryption_service
-import supabase_client
+import services.encryption_client
+import services.encryption_service
+import services.encryption_service as encryption_service
+import data.supabase_client
+import data.supabase_client as supabase_client
 
 
 @pytest.fixture(autouse=True)
@@ -48,8 +50,8 @@ def test_contact_protection_uses_supabase_configuration_not_render(
     monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "publishable-test-key")
     monkeypatch.delenv("UMANI_ENCRYPTION_SERVICE_URL", raising=False)
 
-    assert encryption_client.encryption_service_configured()
-    encryption_client.ensure_encryption_service_available()
+    assert services.encryption_client.encryption_service_configured()
+    services.encryption_client.ensure_encryption_service_available()
 
 
 def test_contact_protection_requires_supabase_configuration(
@@ -61,12 +63,12 @@ def test_contact_protection_requires_supabase_configuration(
     monkeypatch.setattr(supabase_client, "SUPABASE_URL", None)
     monkeypatch.setattr(supabase_client, "SUPABASE_PUBLISHABLE_KEY", None)
 
-    assert not encryption_client.encryption_service_configured()
+    assert not services.encryption_client.encryption_service_configured()
     with pytest.raises(
-        encryption_client.EncryptionServiceUnavailable,
+        services.encryption_client.EncryptionServiceUnavailable,
         match="not configured",
     ):
-        encryption_client.ensure_encryption_service_available()
+        services.encryption_client.ensure_encryption_service_available()
 
 
 def test_contact_protection_uses_staging_credentials(
@@ -93,8 +95,8 @@ def test_contact_protection_uses_staging_credentials(
         "staging-publishable-key",
     )
 
-    assert encryption_client.encryption_service_configured()
-    assert supabase_client._supabase_credentials() == (
+    assert services.encryption_client.encryption_service_configured()
+    assert data.supabase_client._supabase_credentials() == (
         "https://staging.supabase.co",
         "staging-publishable-key",
     )
@@ -105,7 +107,7 @@ def test_get_own_contact_invokes_authenticated_edge_function() -> None:
         {"status": "success", "contact_number": "+639171234567"}
     )
 
-    contact_number = encryption_client.get_own_contact_number(supabase)
+    contact_number = services.encryption_client.get_own_contact_number(supabase)
 
     assert contact_number == "+639171234567"
     assert supabase.functions.calls == [
@@ -122,7 +124,7 @@ def test_get_own_contact_invokes_authenticated_edge_function() -> None:
 def test_update_own_contact_only_sends_to_edge_function() -> None:
     supabase = FakeSupabase()
 
-    encryption_client.update_own_contact_number(supabase, "+639171234567")
+    services.encryption_client.update_own_contact_number(supabase, "+639171234567")
 
     assert supabase.functions.calls[0][1]["body"] == {
         "action": "update_own",
@@ -136,13 +138,13 @@ def test_authorized_contact_operations_use_buyer_profile_id() -> None:
     )
 
     assert (
-        encryption_client.get_authorized_contact_number(
+        services.encryption_client.get_authorized_contact_number(
             supabase,
             "buyer-profile-id",
         )
         == "+639171234567"
     )
-    encryption_client.update_authorized_contact_number(
+    services.encryption_client.update_authorized_contact_number(
         supabase,
         "buyer-profile-id",
         "+639171234567",
@@ -166,7 +168,7 @@ def test_submit_offer_with_contact_requires_success_and_offer_id() -> None:
         {"status": "success", "offer_id": "new-offer-id"}
     )
 
-    offer_id = encryption_client.submit_buyer_offer_with_contact(
+    offer_id = services.encryption_client.submit_buyer_offer_with_contact(
         supabase,
         price=23.75,
         max_quantity=2500,
@@ -192,10 +194,10 @@ def test_edge_function_failure_is_not_reported_as_success() -> None:
     )
 
     with pytest.raises(
-        encryption_client.EncryptionServiceUnavailable,
+        services.encryption_client.EncryptionServiceUnavailable,
         match="Secure contact storage is unavailable",
     ):
-        encryption_client.get_own_contact_number(supabase)
+        services.encryption_client.get_own_contact_number(supabase)
 
 
 def test_legacy_encryption_service_uses_render_host_and_port(
@@ -220,8 +222,8 @@ def test_legacy_encryption_service_uses_render_host_and_port(
     monkeypatch.setenv("UMANI_ENCRYPTION_SERVICE_PORT", "8766")
     monkeypatch.setenv("PORT", "10000")
 
-    encryption_service.main()
+    services.encryption_service.main()
 
     assert server_arguments == [
-        (("0.0.0.0", 10000), encryption_service.EncryptionRequestHandler)
+        (("0.0.0.0", 10000), services.encryption_service.EncryptionRequestHandler)
     ]

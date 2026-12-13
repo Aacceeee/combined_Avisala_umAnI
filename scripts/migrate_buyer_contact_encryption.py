@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import psycopg
 
-from data_protection import FernetKeyRing
+from security.data_protection import FernetKeyRing
 
 
 def _database_url() -> str:

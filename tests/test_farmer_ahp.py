@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from farmer_portal import ahp
+from services.farmer_portal import ahp
 
 
 CRITERIA_JUDGMENTS_9_3_1 = {

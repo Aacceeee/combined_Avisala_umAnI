@@ -6,10 +6,10 @@ from types import SimpleNamespace
 import flet as ft
 import pytest
 
-import authentication
+import security.authentication as authentication
 import main
-import password_recovery
-import supabase_client
+import services.password_recovery as password_recovery
+import data.supabase_client as supabase_client
 
 
 class FakePage:
@@ -149,7 +149,7 @@ def test_buyer_signup_does_not_require_contact_encryption_service(
 
     page = FakePage()
     main.main(page, start_view="buyer_registration")
-    from buyer_portal import common as buyer_common
+    from views.buyer_portal import common as buyer_common
 
     feedback: list[str] = []
     monkeypatch.setattr(
@@ -213,7 +213,7 @@ def test_buyer_signup_can_be_retried_after_auth_failure(
 
     page = FakePage()
     main.main(page, start_view="buyer_registration")
-    from buyer_portal import common as buyer_common
+    from views.buyer_portal import common as buyer_common
 
     feedback: list[str] = []
     monkeypatch.setattr(
@@ -395,7 +395,7 @@ def test_farmer_signup_validates_name_and_username_before_auth(
 def test_farmer_signup_maps_duplicate_username_to_friendly_message(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from farmer_portal import account_preview
+    from views.farmer_portal import account_preview
 
     monkeypatch.setattr(account_preview, "find_account", lambda _identifier: None)
     error = RuntimeError(
@@ -445,7 +445,7 @@ def test_farmer_signup_maps_duplicate_username_to_friendly_message(
 def test_farmer_signup_sends_required_auth_metadata(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from farmer_portal import account_preview
+    from views.farmer_portal import account_preview
 
     monkeypatch.setattr(account_preview, "find_account", lambda _identifier: False)
     signup_payloads = []
@@ -504,7 +504,7 @@ def test_farmer_signup_sends_required_auth_metadata(
 def test_auditor_registration_creates_a_pending_request_without_a_role(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from farmer_portal import account_preview
+    from views.farmer_portal import account_preview
 
     monkeypatch.setattr(account_preview, "find_account", lambda _identifier: False)
     signup_payloads = []
@@ -562,7 +562,7 @@ def test_farmer_signup_failure_is_logged(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    from farmer_portal import account_preview
+    from views.farmer_portal import account_preview
 
     monkeypatch.setattr(account_preview, "find_account", lambda _identifier: False)
 

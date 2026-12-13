@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import flet as ft
 
-from admin_portal.register_buyer import success_modal
+from views.admin_portal.register_buyer import success_modal
 
 
 def _text_values(control: ft.Control) -> set[str]:

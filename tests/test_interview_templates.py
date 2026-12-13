@@ -18,14 +18,14 @@ import pytest
 from decimal import Decimal
 import math
 
-from src.farmer_portal.preference_validation import (
+from services.farmer_portal.preference_validation import (
     _find_template_match,
     _judgments_match,
     _intensity_to_ratio,
     _extract_criteria_judgments,
     _extract_payment_judgments,
 )
-from src.farmer_portal.preference_parser import (
+from services.farmer_portal.preference_parser import (
     CRITERIA_TEMPLATE_MAP,
     PAYMENT_TEMPLATE_MAP,
 )
@@ -192,7 +192,7 @@ def test_find_template_match_excludes_C22_via_pending_filter():
     """_find_template_match explicitly skips C22 via its internal pending set."""
     # The function defines pending = {"C22"} internally for criteria layer
     # Verify by checking the function's internal logic
-    import src.farmer_portal.preference_validation as pv
+    import services.farmer_portal.preference_validation as pv
     import inspect
     source = inspect.getsource(pv._find_template_match)
     assert 'pending = {"C22"}' in source, "Function should have pending set for C22"
@@ -209,7 +209,7 @@ def test_find_template_match_excludes_C22_via_pending_filter():
 
 def test_find_template_match_excludes_P20_P21_P22_via_pending_filter():
     """_find_template_match explicitly skips P20, P21, P22 via its internal pending set."""
-    import src.farmer_portal.preference_validation as pv
+    import services.farmer_portal.preference_validation as pv
     import inspect
     source = inspect.getsource(pv._find_template_match)
     assert 'pending = {"P20", "P21", "P22"}' in source, "Function should have pending set for P20-P22"
@@ -361,7 +361,7 @@ def test_extract_payment_judgments_handles_explicit_preferences():
 # 9. IMPLEMENTED INTERVIEW LOGIC — Executable tests
 # ============================================================
 
-from src.farmer_portal.preference_validation import (
+from services.farmer_portal.preference_validation import (
     InterviewState,
     InterviewAnswer,
     validate_interview,
@@ -751,7 +751,7 @@ class TestOnEditInvalidation:
             state.set_answer(answer)
         
         # Validate to set completed=True
-        from src.farmer_portal.preference_validation import validate_interview
+        from services.farmer_portal.preference_validation import validate_interview
         validate_interview(state)
         assert state.completed is True
         
@@ -800,7 +800,7 @@ class TestOnConfirmWithInterview:
             state.set_answer(answer)
         
         # Validate
-        from src.farmer_portal.preference_validation import validate_interview
+        from services.farmer_portal.preference_validation import validate_interview
         result = validate_interview(state)
         assert result.valid is True
         
@@ -879,7 +879,7 @@ class TestOnConfirmWithInterview:
 
 def test_validate_template_compatibility_still_works():
     """Existing validate_template_compatibility function still works."""
-    from src.farmer_portal.preference_validation import validate_template_compatibility
+    from services.farmer_portal.preference_validation import validate_template_compatibility
     
     # Valid balanced state
     state = {

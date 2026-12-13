@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from buyer_portal import resource_service
+from services.buyer_portal import resource_service
 
 
 class FakeQuery:
