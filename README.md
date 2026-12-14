@@ -2,6 +2,8 @@
 
 umAnI is a responsive Flet application for palay farmers, buyers, administrators, and auditors. Farmers can compare buyer offers using price, distance, and payment terms; buyers manage offers; administrators verify users and offers; and auditors have read-only views. The application uses Supabase APIs for authentication and persistence, with database policies, RPCs, and Edge Functions for protected operations.
 
+## Github repository link: [github.com/Aacceeee/combined_Avisala_umAnI](https://github.com/Aacceeee/combined_Avisala_umAnI)
+
 ## IAS one-sentence test
 
 For each protected operation, can the team demonstrate that Supabase checks the authenticated identity, required permission, resource ownership where applicable, and recent authentication for sensitive actions, while recording security-relevant events?
@@ -10,19 +12,20 @@ For each protected operation, can the team demonstrate that Supabase checks the 
 
 Add the final unlisted YouTube links before submission. Do not publish credentials or personal data in either recording.
 
-| Course component            | Unlisted video                                       |
-| --------------------------- | ---------------------------------------------------- |
-| CCCS 106 — App Development | [youtu.be/VyAtL9g-gEI](https://youtu.be/VyAtL9g-gEI)  |
-| CS 319 — IAS Track B1      | [youtu.be/1N8i6Xtil7A](https://youtu.be/1N8i6Xtil7A)  |
+| Course component                 | Unlisted video                                                          |
+| -------------------------------- | ----------------------------------------------------------------------- |
+| CCCS 106 — App Development      | [youtu.be/VyAtL9g-gEI](https://youtu.be/VyAtL9g-gEI)                     |
+| CS 319 — IAS Track B1           | [youtu.be/1N8i6Xtil7A](https://youtu.be/1N8i6Xtil7A)                     |
+| CS 3110 — Software Engineering | [youtu.be/fjWbzy0Ee6Q](https://youtu.be/fjWbzy0Ee6Q?si=hVWhko3jSANWXHqP) |
 
 ## Screenshots
 
 The repository does not currently contain submission screenshots. Add redacted screenshots showing both phone-width and desktop-width layouts before submission. Do not include real account credentials, contact details, or other personal data.
 
-| Viewport      | Screenshot                                        |
-| ------------- | ------------------------------------------------- |
-| Phone width   | ![phone](docs/screenshots/phone-width.png)  |
-| Desktop width | ![desktop](docs/screenshots/desktop-width.png)  |
+| Viewport      | Screenshot                                     |
+| ------------- | ---------------------------------------------- |
+| Phone width   | ![phone](docs/screenshots/phone-width.png)     |
+| Desktop width | ![desktop](docs/screenshots/desktop-width.png) |
 
 ## Problem, organization, and SDG
 
@@ -191,20 +194,25 @@ Staging mode does not fall back to production credentials. Do not commit
 `.env` or `.env.staging`, and do not use a production service-role key in a
 desktop client.
 
-### Demo accounts
+## Software Engineering (CS 3110)
+
+- Capstone manuscript (PDF): [CS3110_Avisala_Capstone_Manuscript.pdf](docs/CS3110_Avisala_Capstone_Manuscript.pdf)
+
+### How the evidence files were produced
+
+Run from the repository root with the virtual environment active:
+
+```powershell
+python -m coverage run --branch -m pytest -q > docs/evidence/pytest.txt
+python -m coverage report -m --include="src/services/*"> docs/evidence/coverage.txt
+python tools/check_layers.py src > docs/evidence/check_layers.txt
+python tools/trace_check.py docs/testing/requirements.csv docs/testing/test_cases.csv > docs/evidence/trace_check.txt
+```
 
 Our team reports that fictional accounts already exist in the production
 Supabase project. Do not use production accounts for automated tests or run a
 seeding command against production. No seed script is currently present, so
-reproducible staging account setup remains a project task. Add only approved
-**usernames** below before submission; keep passwords out of the README.
-
-| Role    | Demo username                             |
-| ------- | ----------------------------------------- |
-| Farmer  | Pending: team to supply approved username |
-| Buyer   | Pending: team to supply approved username |
-| Admin   | Pending: team to supply approved username |
-| Auditor | Pending: team to supply approved username |
+reproducible staging account setup remains a project task. 
 
 ### Run the app
 
