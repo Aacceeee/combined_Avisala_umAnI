@@ -196,8 +196,7 @@ desktop client.
 
 ## Software Engineering (CS 3110)
 
-- **Capstone manuscript (PDF):** [docs/CS3110_<TeamName></teamname>_Capstone_Manuscript.pdf](<docs/CS3110_<TeamName></teamname>_Capstone_Manuscript.pdf>)
-- **Self-review issues (milestone M2):** <link to the GitHub issues filtered by the `self-review` label>
+- Capstone manuscript (PDF): [CS3110_Avisala_Capstone_Manuscript.pdf](docs/CS3110_Avisala_Capstone_Manuscript.pdf)
 
 ### How the evidence files were produced
 
